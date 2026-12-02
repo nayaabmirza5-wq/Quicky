@@ -27,6 +27,7 @@ export type ReturnReasonCode =
 
 export type ReturnFaultAttribution =
   | 'seller_fault'
+  | 'customer_fault'
   | 'delivery_partner_fault'
   | 'no_fault';
 
@@ -275,6 +276,9 @@ export interface User {
   phoneE164?: string;
   name?: string;
   email?: string;
+  gender?: 'female' | 'male' | 'non_binary' | 'prefer_not_to_say';
+  dateOfBirth?: string;
+  profilePhotoUrl?: string;
   role: Role;
   assignedCity?: string;
   serviceableLocalities?: string[];
@@ -288,6 +292,12 @@ export interface User {
   };
   savedAddresses?: Address[];
   bankAccount?: CustomerBankAccount;
+  profileCompleted?: boolean;
+  notificationPrefs?: {
+    orderUpdates: boolean;
+    promotions: boolean;
+  };
+  savedProductIds?: string[];
   residentialAddress?: string;
   aadhaarNumber?: string;
   compensationRate?: string;
@@ -337,6 +347,20 @@ export interface SellerPickupSnapshot {
   panNumber?: string;
 }
 
+export interface PickupStop {
+  stopIndex: number;
+  sellerId?: string;
+  sellerName: string;
+  phoneE164?: string;
+  address: string;
+  city?: string;
+  latitude: number;
+  longitude: number;
+  items?: Array<{ productName: string; quantity: number }>;
+  pickedUp?: boolean;
+  pickedUpAt?: string;
+}
+
 export interface Address {
   id?: string;
   _id?: string;
@@ -381,6 +405,104 @@ export interface Variant {
   sku?: string;
   attributes: Record<string, string>;
   stock: number;
+  pricePaise?: number;
+}
+
+export interface HydratedCartLine {
+  productId: string;
+  variantId: string | null;
+  sellerId: string | null;
+  shopName: string;
+  productName: string;
+  slug: string;
+  imageUrl: string | null;
+  quantity: number;
+  addedUnitPricePaise: number;
+  currentUnitPricePaise: number;
+  lineTotalPaise: number;
+  priceChanged: boolean;
+  priceIncreased: boolean;
+  priceDeltaPaise: number;
+  availableStock: number;
+  isOutOfStock: boolean;
+  isUnavailable: boolean;
+  isShopOpen: boolean;
+  nextOpenTime: string | null;
+  effectiveMinQuantity: number;
+  meetsMinSubtotal: boolean;
+  shopLatitude: number | null;
+  shopLongitude: number | null;
+  blockerReason: string | null;
+}
+
+export interface HydratedCart {
+  items: HydratedCartLine[];
+  itemsSubtotalPaise: number;
+  distinctSellerCount: number;
+  hasPriceIncrease: boolean;
+  priceIncreasedItems: HydratedCartLine[];
+  blockers: Array<{ productId: string; productName: string; code: string; message: string }>;
+  canCheckout: boolean;
+  minLineSubtotalPaise: number;
+}
+
+export interface DeliveryCalculationSuccess {
+  status: 'calculated';
+  farthestShopDistanceKm: number;
+  farthestShopName: string | null;
+  shopCount: number;
+  applicableSlabLabel: string;
+  applicableSlabType: 'base' | 'additional';
+  customerDeliveryFeePaise: number;
+  configVersion: number | null;
+  calculatedAt: string;
+}
+
+export interface DeliveryCalculationError {
+  status: 'error';
+  code: string;
+  message: string;
+}
+
+export type DeliveryCalculationQuote = DeliveryCalculationSuccess | DeliveryCalculationError;
+
+export interface HydratedCartQuote extends HydratedCart {
+  farthestShopDistanceKm: number | null;
+  deliveryFeePaise: number | null;
+  totalPaise: number | null;
+  deliveryCalculation: DeliveryCalculationQuote;
+}
+
+export interface CustomerNotificationItem {
+  id: string;
+  category: 'order' | 'delivery' | 'return' | 'refund' | 'shop' | 'system';
+  title: string;
+  body: string;
+  orderId: string | null;
+  orderReference: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface CustomerNotificationsResponse {
+  items: CustomerNotificationItem[];
+  unreadCount: number;
+  windowDays: number;
+}
+
+export interface PublicShop {
+  sellerId: string;
+  shopName: string;
+  category: string;
+  locality: string;
+  city: string;
+  distanceKm: number | null;
+  isShopOpen: boolean;
+  nextOpenTime: string | null;
+  operatingHoursLabel: string;
+  closedReason?: string | null;
+  productCount: number;
+  imageUrl: string | null;
 }
 
 export interface Product {
@@ -389,6 +511,19 @@ export interface Product {
   id?: string;
   sellerId?: string | null;
   sellerName?: string | null;
+  shopName?: string | null;
+  shopLocality?: string | null;
+  shopCity?: string | null;
+  distanceKm?: number | null;
+  isShopOpen?: boolean;
+  nextOpenTime?: string | null;
+  operatingHoursLabel?: string;
+  shopClosedReason?: string;
+  totalStock?: number;
+  isOutOfStock?: boolean;
+  effectiveMinQuantity?: number;
+  brand?: string;
+  specifications?: Record<string, string>;
   name: string;
   slug: string;
   description: string;
@@ -532,6 +667,28 @@ export interface Order {
   items: OrderItem[];
   subtotalPaise: number;
   deliveryFeePaise: number;
+  deliveryDistanceKm?: number;
+  deliveryPartnerPayoutPaise?: number;
+  deliveryPricingSnapshot?: {
+    farthestShopDistanceKm: number;
+    farthestShopName?: string;
+    shopCount: number;
+    applicableSlabLabel: string;
+    applicableSlabType: 'base' | 'additional';
+    customerDeliveryFeePaise: number;
+    deliveryPartnerPayoutPaise?: number;
+    configVersion?: number | null;
+  };
+  riderPickupRoute?: {
+    orderedStops: Array<{
+      stopIndex: number;
+      sellerId: string;
+      sellerName?: string;
+      distanceFromPreviousKm: number;
+    }>;
+    finalDeliveryLegKm: number;
+    totalRouteDistanceKm: number;
+  };
   totalPaise: number;
   paymentMethod: 'upi' | 'cash' | 'card' | 'netbanking' | 'doorstep_upi' | string;
   paymentStatus: 'pending_verification' | 'confirmed' | 'rejected' | 'refunded';
@@ -542,6 +699,7 @@ export interface Order {
   adminResolution?: AdminResolution;
   address?: OrderAddressSnapshot;
   sellerPickup?: SellerPickupSnapshot;
+  pickupStops?: PickupStop[];
   cityAdminDetails?: {
     id?: string;
     _id?: string;
@@ -747,6 +905,36 @@ export interface Locality {
   coveredLocalities?: string[];
 }
 
+export interface DeliveryPricingSlab {
+  label?: string;
+  minDistanceKm: number;
+  maxDistanceKm: number | null;
+  customerFeePaise: number;
+  partnerPayoutPaise: number;
+}
+
+export interface DeliveryPricingConfig {
+  baseDistanceKm: number;
+  baseCustomerFeePaise: number | null;
+  basePartnerPayoutPaise: number | null;
+  perAdditionalKmCustomerFeePaise?: number | null;
+  perAdditionalKmPartnerPayoutPaise?: number | null;
+  additionalSlabs: DeliveryPricingSlab[];
+  isActive: boolean;
+  effectiveFrom: string | null;
+  version?: number;
+  updatedAt?: string | null;
+}
+
+export interface DeliveryPricingSummary {
+  configured: boolean;
+  isActive: boolean;
+  baseDistanceKm: number;
+  effectiveFrom: string | null;
+  slabCount: number;
+  version: number;
+}
+
 export interface Settings {
   businessName: string;
   phone?: string;
@@ -754,6 +942,7 @@ export interface Settings {
   address?: string;
   city: string;
   state: string;
+  deliveryPricing?: DeliveryPricingConfig;
   serviceableLocalities: Locality[];
   pickupEnabled: boolean;
   deliveryEnabled: boolean;
@@ -773,6 +962,7 @@ export interface Settings {
 export interface ServiceArea extends Partial<Settings> {
   configured: boolean;
   deliveryUnavailableReason?: string;
+  deliveryPricingSummary?: DeliveryPricingSummary;
   paymentMethods?: {
     upi?: { upiId?: string; qrImageUrl?: string; instructions?: string };
     cash?: { instructions?: string };
@@ -813,6 +1003,7 @@ export interface SuperAdminOrder {
   customerName: string;
   address?: { city: string };
   sellerPickup?: SellerPickupSnapshot;
+  pickupStops?: PickupStop[];
   sellerDetails?: {
     sellerId?: string;
     sellerName: string;
@@ -1075,6 +1266,28 @@ export interface CityAdminOrder {
   items: Array<{ productName: string; sellerName?: string | null; quantity?: number; sellerId?: string | null }>;
   subtotalPaise: number;
   deliveryFeePaise: number;
+  deliveryDistanceKm?: number;
+  deliveryPartnerPayoutPaise?: number;
+  deliveryPricingSnapshot?: {
+    farthestShopDistanceKm: number;
+    farthestShopName?: string;
+    shopCount: number;
+    applicableSlabLabel: string;
+    applicableSlabType: 'base' | 'additional';
+    customerDeliveryFeePaise: number;
+    deliveryPartnerPayoutPaise?: number;
+    configVersion?: number | null;
+  };
+  riderPickupRoute?: {
+    orderedStops: Array<{
+      stopIndex: number;
+      sellerId: string;
+      sellerName?: string;
+      distanceFromPreviousKm: number;
+    }>;
+    finalDeliveryLegKm: number;
+    totalRouteDistanceKm: number;
+  };
   totalPaise: number;
   paymentMethod: 'upi' | 'cash' | 'card' | 'netbanking' | 'doorstep_upi' | string;
   paymentStatus: 'pending_verification' | 'confirmed' | 'rejected' | 'refunded';
@@ -1085,6 +1298,7 @@ export interface CityAdminOrder {
   adminResolution?: AdminResolution;
   address?: OrderAddressSnapshot;
   sellerPickup?: SellerPickupSnapshot;
+  pickupStops?: PickupStop[];
   deliveryPartner?: {
     userId?: string;
     name: string;
@@ -1287,12 +1501,15 @@ export interface SellerOnboardingPayload {
     email: string;
   };
   pickupAddress: {
+    addressType?: 'shop' | 'warehouse' | 'home';
     streetAddress: string;
     locality?: string;
     city: string;
     state: string;
     pincode: string;
     landmark?: string;
+    latitude?: number;
+    longitude?: number;
   };
   bankDetails: {
     accountHolderName: string;
@@ -1300,16 +1517,25 @@ export interface SellerOnboardingPayload {
     accountNumber: string;
     ifscCode: string;
     accountType: 'SAVINGS' | 'CURRENT';
+    upiId?: string;
   };
   supplierDetails: {
     shgCode?: string;
     shgName: string;
+    storeDisplayName?: string;
+    storeDescription?: string;
     shgLeaderName: string;
     numberOfMembers: number;
     category: 'HANDICRAFT' | 'TEXTILES' | 'FOOD' | 'HERBAL';
     isFoodSeller: boolean;
     fssaiNumber?: string;
     district: string;
+  };
+  operatingHours?: {
+    openTime: string;
+    closeTime: string;
+    weeklyOffDays?: string[];
+    isClosedOverride?: boolean;
   };
 }
 

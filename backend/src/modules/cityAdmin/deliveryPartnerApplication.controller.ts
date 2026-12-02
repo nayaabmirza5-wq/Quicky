@@ -71,6 +71,7 @@ export const submitDeliveryPartnerApplication: RequestHandler = async (req, res)
     applicantNote: input.applicantNote,
     vehicleType: input.vehicleType,
     maxDeliveryRadiusKm: input.vehicleType === 'BICYCLE' ? 3.0 : 15.0,
+    status: 'pending',
   };
 
   if (input.selfieUrl) applicationDoc.selfieUrl = input.selfieUrl;
@@ -93,58 +94,8 @@ export const submitDeliveryPartnerApplication: RequestHandler = async (req, res)
   if (input.passbookDocUrl) applicationDoc.passbookDocUrl = input.passbookDocUrl;
   if (bankDetailsPayload) applicationDoc.bankDetails = bankDetailsPayload;
 
-  // Instant Auto-Provisioning: User account is activated immediately with zero manual bottleneck
-  const partnerUser = await User.findOneAndUpdate(
-    { phoneE164: input.phone },
-    {
-      $set: {
-        role: 'delivery_partner',
-        status: 'active',
-        assignedCity: input.city,
-        serviceableLocalities: input.requestedLocalities && input.requestedLocalities.length ? input.requestedLocalities : [input.city],
-        name: input.name,
-        isOnline: true,
-        availabilityStatus: 'available',
-        currentLocation: { latitude: 23.8415, longitude: 79.445, updatedAt: new Date() },
-      },
-      $setOnInsert: { phoneE164: input.phone },
-    },
-    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-  );
-
-  let existingPartner = await DeliveryPartner.findOne({ userId: partnerUser._id });
-  const partnerId = existingPartner ? existingPartner.partnerId : await generatePartnerId();
-
-  await DeliveryPartner.findOneAndUpdate(
-    { userId: partnerUser._id },
-    {
-      $set: {
-        userId: partnerUser._id,
-        partnerId,
-        operatingCity: input.city,
-        status: 'ACTIVE',
-        isAvailable: true,
-        personalDetails: {
-          fullName: input.name,
-          phone: input.phone,
-          emergencyPhone: input.emergencyContactPhone || input.phone,
-          dob: new Date('1995-01-01'),
-        },
-        vehicleDetails: {
-          vehicleType: input.vehicleType === 'BICYCLE' ? 'CYCLE' : 'MOTORCYCLE',
-          dlNumber: input.dlNumber || undefined,
-          rcNumber: input.vehicleRcNumber || undefined,
-          isVerified: true,
-        },
-      },
-    },
-    { upsert: true, new: true },
-  );
-
-  applicationDoc.status = 'approved';
-  applicationDoc.reviewedAt = new Date();
-  applicationDoc.reviewNote = 'Auto-approved instantly upon registration (zero-supervision onboarding).';
-
+  // Controlled Onboarding: Delivery Partner account is NOT auto-activated.
+  // It enters the City Admin review queue and requires formal City Admin approval.
   const created = await DeliveryPartnerApplication.create([applicationDoc]);
   const application = created[0];
   if (!application) {
@@ -155,9 +106,8 @@ export const submitDeliveryPartnerApplication: RequestHandler = async (req, res)
     res,
     {
       applicationId: String(application._id),
-      status: 'approved',
-      partnerId,
-      message: 'Welcome to eSakhi Fleet! Your delivery partner account is active and verified.',
+      status: 'pending',
+      message: 'Application submitted successfully. Awaiting City Admin verification and hub induction.',
     },
     201,
   );
@@ -232,6 +182,12 @@ export const reviewCityAdminDeliveryPartnerApplication: RequestHandler = async (
         );
         if (!partner) throw new AppError(500, 'INTERNAL_ERROR', 'The delivery partner account could not be provisioned.');
         partnerId = partner.id;
+
+        await DeliveryPartner.findOneAndUpdate(
+          { userId: partner._id },
+          { $set: { status: 'ACTIVE', isAvailable: true } },
+          { session },
+        );
       }
 
       application.status = decision;
@@ -320,22 +276,16 @@ export const completeDeliveryPartnerOnboarding: RequestHandler = async (req, res
     throw new AppError(400, 'USER_IDENTIFICATION_REQUIRED', 'Please sign in or provide a valid contact phone number.');
   }
 
-  user.role = 'delivery_partner';
-  user.status = 'active';
+  // Controlled Onboarding: Account status remains pending verification until City Admin reviews and approves.
   user.name = input.fullName.trim();
   user.assignedCity = 'Damoh';
   user.serviceableLocalities = ['Damoh'];
-  user.isOnline = true;
-  user.availabilityStatus = 'available';
-  if (!user.currentLocation) {
-    user.currentLocation = { latitude: 23.8415, longitude: 79.445, updatedAt: new Date() };
-  }
   user.bankAccount = {
     accountHolderName: input.bankDetails.accountHolderName.trim(),
     bankName: input.bankDetails.bankName.trim(),
     accountNumber: input.bankDetails.accountNumber.trim(),
     ifscCode: input.bankDetails.ifscCode.trim().toUpperCase(),
-    verified: true,
+    verified: false,
     linkedAt: new Date(),
   };
   await user.save();
@@ -355,8 +305,8 @@ export const completeDeliveryPartnerOnboarding: RequestHandler = async (req, res
         userId: user._id,
         partnerId,
         operatingCity: 'Damoh',
-        status: 'ACTIVE',
-        isAvailable: true,
+        status: 'PENDING_APPROVAL',
+        isAvailable: false,
         personalDetails: {
           fullName: input.fullName.trim(),
           phone: input.phone.trim(),
@@ -367,13 +317,13 @@ export const completeDeliveryPartnerOnboarding: RequestHandler = async (req, res
           vehicleType: input.vehicleType,
           dlNumber: input.vehicleType === 'CYCLE' ? undefined : input.dlNumber?.trim().toUpperCase(),
           rcNumber: input.vehicleType === 'CYCLE' ? undefined : input.rcNumber?.trim().toUpperCase(),
-          isVerified: true,
+          isVerified: false,
         },
         kycDetails: {
           panNumber: input.panNumber.trim().toUpperCase(),
           aadharNumber: input.aadharNumber.trim(),
-          isPanVerified: true,
-          isAadharVerified: true,
+          isPanVerified: false,
+          isAadharVerified: false,
         },
         bankDetails: {
           accountHolderName: input.bankDetails.accountHolderName.trim(),
@@ -381,7 +331,7 @@ export const completeDeliveryPartnerOnboarding: RequestHandler = async (req, res
           branchName: input.bankDetails.branchName.trim(),
           accountNumber: input.bankDetails.accountNumber.trim(),
           ifscCode: input.bankDetails.ifscCode.trim().toUpperCase(),
-          isVerified: true,
+          isVerified: false,
         },
       },
     },
@@ -400,9 +350,9 @@ export const completeDeliveryPartnerOnboarding: RequestHandler = async (req, res
         city: 'Damoh',
         requestedLocalities: ['Damoh'],
         vehicleType: input.vehicleType === 'CYCLE' ? 'BICYCLE' : 'MOTORCYCLE',
-        status: 'approved',
-        reviewNote: 'Instant Auto-Activation on Damoh Onboarding Completion',
-        reviewedAt: new Date(),
+        status: 'pending',
+        reviewNote: 'Submitted via applicant portal; awaiting City Admin hub verification and approval.',
+        reviewedAt: null,
         emergencyContactPhone: input.emergencyPhone.trim(),
         dlNumber: input.vehicleType === 'CYCLE' ? undefined : input.dlNumber?.trim().toUpperCase(),
         vehicleRcNumber: input.vehicleType === 'CYCLE' ? undefined : input.rcNumber?.trim().toUpperCase(),
@@ -413,7 +363,7 @@ export const completeDeliveryPartnerOnboarding: RequestHandler = async (req, res
           ifscCode: input.bankDetails.ifscCode.trim().toUpperCase(),
           bankName: input.bankDetails.bankName.trim(),
           branchName: input.bankDetails.branchName.trim(),
-          isVerified: true,
+          isVerified: false,
         },
       },
     },

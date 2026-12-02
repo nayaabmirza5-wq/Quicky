@@ -11,6 +11,7 @@ import {
   getSuperAdminCityAdmins,
   getSuperAdminSeller,
   getSuperAdminSellers,
+  createSuperAdminSeller,
   getSuperAdminSettlementsLedger,
   listSuperAdminAuditLogs,
   listSuperAdminCities,
@@ -56,5 +57,6 @@ superAdminRoutes.get('/city-admins/:userId', getSuperAdminCityAdmin);
 superAdminRoutes.post('/city-admins', createSuperAdminCityAdmin);
 superAdminRoutes.patch('/city-admins/:userId', updateSuperAdminCityAdmin);
 superAdminRoutes.get('/sellers', getSuperAdminSellers);
+superAdminRoutes.post('/sellers', createSuperAdminSeller);
 superAdminRoutes.get('/sellers/:userId', getSuperAdminSeller);
 superAdminRoutes.get('/audit-logs', listSuperAdminAuditLogs);

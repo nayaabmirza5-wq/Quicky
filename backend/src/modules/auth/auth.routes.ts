@@ -1,10 +1,15 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
+  changePhoneController,
   logoutController,
   createSavedAddressController,
   deleteSavedAddressController,
+  emailLoginController,
+  emailRegisterController,
+  getNotificationPrefsController,
   listSavedAddressesController,
+  listSavedProductsController,
   meController,
   reverseAddressController,
   refreshController,
@@ -12,6 +17,8 @@ import {
   replaceSavedAddressesController,
   searchAddressController,
   setDefaultSavedAddressController,
+  toggleSavedProductController,
+  updateNotificationPrefsController,
   updateProfileController,
   updateSavedAddressController,
   verifyOtpController,
@@ -61,10 +68,17 @@ authRoutes.post('/otp/request', otpLimiter, requestOtpController);
 authRoutes.post('/otp/verify', otpLimiter, verifyOtpController);
 authRoutes.post('/send-otp', otpLimiter, requestOtpController);
 authRoutes.post('/verify-otp', otpLimiter, verifyOtpController);
+authRoutes.post('/register', otpLimiter, emailRegisterController);
+authRoutes.post('/login', otpLimiter, emailLoginController);
 authRoutes.post('/refresh', refreshLimiter, refreshController);
 authRoutes.post('/logout', logoutController);
 authRoutes.get('/me', requireAuth, meController);
 authRoutes.patch('/me', requireAuth, updateProfileController);
+authRoutes.post('/me/phone/verify-change', requireAuth, otpLimiter, changePhoneController);
+authRoutes.get('/me/notifications/prefs', requireAuth, getNotificationPrefsController);
+authRoutes.patch('/me/notifications/prefs', requireAuth, updateNotificationPrefsController);
+authRoutes.get('/me/saved-products', requireAuth, listSavedProductsController);
+authRoutes.post('/me/saved-products/:productId/toggle', requireAuth, toggleSavedProductController);
 authRoutes.get('/me/addresses', requireAuth, listSavedAddressesController);
 authRoutes.post('/me/addresses', requireAuth, createSavedAddressController);
 authRoutes.put('/me/addresses', requireAuth, replaceSavedAddressesController);

@@ -13,7 +13,8 @@ import {
   Building2,
   AlertCircle,
   Phone,
-  User,
+  Pencil,
+  X,
 } from 'lucide-react';
 
 export type ServiceLocality = { name: string; postalCodes: string[]; deliveryFeePaise?: number };
@@ -48,10 +49,15 @@ const DEFAULT_DAMOH_LOCALITY: ServiceLocality = {
   deliveryFeePaise: 0,
 };
 
-const emptyAddress = (name: string, phone: string, defaultLocality?: ServiceLocality): AddressFields => ({
+function sanitizePrefillName(rawName: string): string {
+  const trimmed = rawName.trim();
+  return /^User \d{4}$/i.test(trimmed) ? '' : trimmed;
+}
+
+const emptyAddress = (name: string, phone: string, defaultLocality?: ServiceLocality, makeDefault = false): AddressFields => ({
   label: 'Home',
-  isDefault: false,
-  name,
+  isDefault: makeDefault,
+  name: sanitizePrefillName(name),
   phone,
   addressLine1: '',
   addressLine2: '',
@@ -69,15 +75,24 @@ const emptyAddress = (name: string, phone: string, defaultLocality?: ServiceLoca
 });
 
 export function formatAddress(address: AddressFields | Address): string {
-  return [
-    address.houseNumber,
-    address.street,
-    address.area,
-    address.landmark ? `Near ${address.landmark}` : undefined,
-    address.city || address.villageOrCity,
-    address.state,
-    address.postalCode ? `PIN ${address.postalCode}` : undefined,
-  ].filter(Boolean).join(', ') || address.addressLine1 || 'Delivery Address';
+  const dedupedParts: string[] = [];
+  const pushUnique = (part?: string) => {
+    const clean = part?.trim();
+    if (!clean) return;
+    if (!dedupedParts.some((existing) => existing.toLowerCase() === clean.toLowerCase())) {
+      dedupedParts.push(clean);
+    }
+  };
+
+  pushUnique(address.houseNumber);
+  pushUnique(address.street);
+  pushUnique(address.area);
+  if (address.landmark?.trim()) pushUnique(`Near ${address.landmark.trim()}`);
+  pushUnique(address.city || address.villageOrCity);
+  pushUnique(address.state);
+  if (address.postalCode?.trim()) pushUnique(`PIN ${address.postalCode.trim()}`);
+
+  return dedupedParts.join(', ') || address.addressLine1 || 'Delivery Address';
 }
 
 function AddressForm({
@@ -85,6 +100,8 @@ function AddressForm({
   serviceLocalities,
   customerName,
   customerPhone,
+  defaultFirstAddress = false,
+  embeddedInModal = false,
   onSave,
   onCancel,
 }: {
@@ -92,18 +109,22 @@ function AddressForm({
   serviceLocalities: ServiceLocality[];
   customerName: string;
   customerPhone: string;
+  defaultFirstAddress?: boolean;
+  embeddedInModal?: boolean;
   onSave: (address: AddressFields, id?: string) => Promise<Address>;
   onCancel: () => void;
 }): ReactNode {
   const primaryLocality = serviceLocalities[0] || DEFAULT_DAMOH_LOCALITY;
 
   const initial = useMemo(() => {
-    const base = emptyAddress(customerName, customerPhone, primaryLocality);
+    const base = emptyAddress(customerName, customerPhone, primaryLocality, defaultFirstAddress);
     if (!initialAddress) return base;
 
+    const existingLabel = initialAddress.label ?? 'Home';
     return {
       ...base,
       ...initialAddress,
+      name: sanitizePrefillName(initialAddress.name || customerName),
       houseNumber: initialAddress.houseNumber ?? initialAddress.addressLine1 ?? '',
       street: initialAddress.street ?? '',
       area: initialAddress.area ?? '',
@@ -112,9 +133,9 @@ function AddressForm({
       state: initialAddress.state ?? 'Madhya Pradesh',
       postalCode: initialAddress.postalCode ?? '470661',
       locality: initialAddress.locality ?? initialAddress.area ?? 'Damoh',
-      label: initialAddress.label ?? 'Home',
+      label: ['Home', 'Work'].includes(existingLabel) ? existingLabel : 'Other',
     };
-  }, [customerName, customerPhone, initialAddress, primaryLocality]);
+  }, [customerName, customerPhone, defaultFirstAddress, initialAddress, primaryLocality]);
 
   const [values, setValues] = useState<AddressFields>(initial);
   const [saving, setSaving] = useState(false);
@@ -123,7 +144,7 @@ function AddressForm({
   const [fieldErrors, setFieldErrors] = useState<AddressFormErrors>({});
   const [gpsMessage, setGpsMessage] = useState('');
   const [customLabel, setCustomLabel] = useState(
-    initialAddress?.label && !['Home', 'Work'].includes(initialAddress.label) ? initialAddress.label : ''
+    initialAddress?.label && !['Home', 'Work', 'Other'].includes(initialAddress.label) ? initialAddress.label : ''
   );
 
   const setField = (field: AddressField, value: string | boolean) => {
@@ -152,7 +173,6 @@ function AddressForm({
         return;
       }
 
-      // Universal Pan-India postal pincode fallback
       void fetch(`https://api.postalpincode.in/pincode/${pin}`, { signal: AbortSignal.timeout(3000) })
         .then((res) => res.json())
         .then((data) => {
@@ -201,14 +221,14 @@ function AddressForm({
             houseNumber: suggestion.houseNumber || prev.houseNumber,
             formattedAddress: suggestion.formattedAddress,
           }));
-          setGpsMessage(`✓ Doorstep location auto-detected (${suggestion.area || suggestion.villageOrCity || 'Damoh'})`);
+          setGpsMessage(`Doorstep location detected (${suggestion.area || suggestion.villageOrCity || 'Damoh'})`);
         } catch {
           setValues((prev) => ({
             ...prev,
             latitude: coords.latitude,
             longitude: coords.longitude,
           }));
-          setGpsMessage('✓ Coordinates detected. Please verify your house/street details.');
+          setGpsMessage('Coordinates pinned. Please verify your house and street details.');
         } finally {
           setLocating(false);
         }
@@ -216,23 +236,23 @@ function AddressForm({
       (err) => {
         setLocating(false);
         if (err.code === err.PERMISSION_DENIED) {
-          setError('Location access was denied. Please enter your address details manually.');
+          setError('Location access was denied. Please enter your address details below.');
         } else {
-          setError('Could not detect location. Please enter your address manually.');
+          setError('Could not detect location automatically. Please enter your address below.');
         }
       },
       { enableHighAccuracy: true, timeout: 10_000 }
     );
   };
 
-  const rawPhoneDigits = values.phone.replace(/^\+91/, '').replace(/\D/g, '');
+  const rawPhoneDigits = values.phone.replace(/^\+91/, '').replace(/\D/g, '').slice(-10);
 
   const handleSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
     setError('');
     const errors: AddressFormErrors = {};
 
-    if (!values.name.trim()) errors.name = 'Full name is required.';
+    if (!values.name.trim()) errors.name = 'Recipient full name is required.';
     if (!/^[6-9]\d{9}$/.test(rawPhoneDigits)) {
       errors.phone = 'Enter a valid 10-digit Indian mobile number.';
     }
@@ -240,17 +260,17 @@ function AddressForm({
       errors.postalCode = 'Enter a valid 6-digit PIN code.';
     }
     if (!values.houseNumber?.trim() && !values.street?.trim()) {
-      errors.houseNumber = 'Enter your flat, house number, or building.';
+      errors.houseNumber = 'Enter your house, flat, or building.';
     }
     if (!values.area?.trim() && !values.street?.trim()) {
-      errors.street = 'Enter your street, road, or area.';
+      errors.street = 'Enter your street, area, or locality.';
     }
     if (!values.city.trim()) errors.city = 'Enter your city or town.';
     if (!values.state.trim()) errors.state = 'Enter your state.';
 
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      setError('Please fill in all required address fields.');
+      setError('Please check the highlighted fields before saving.');
       return;
     }
 
@@ -261,7 +281,14 @@ function AddressForm({
         ? customLabel.trim()
         : (values.label?.trim() || 'Home');
 
-      const streetLine = [values.houseNumber, values.street, values.area].filter(Boolean).join(', ');
+      const streetParts: string[] = [];
+      for (const p of [values.houseNumber, values.area || values.street]) {
+        const clean = p?.trim();
+        if (clean && !streetParts.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+          streetParts.push(clean);
+        }
+      }
+      const streetLine = streetParts.join(', ');
 
       const addressPayload: AddressFields = {
         label: resolvedLabel,
@@ -301,105 +328,132 @@ function AddressForm({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-7 shadow-xs">
-      {/* 1. Header with 1-Click GPS button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+    <div className={embeddedInModal ? '' : 'q-addr-form-surface'}>
+      {/* Header with 1-Click GPS locator + optional Modal Close */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-start',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.75rem',
+          paddingBottom: '0.9rem',
+          marginBottom: '1rem',
+          borderBottom: '1px solid var(--q-border)',
+        }}
+      >
         <div>
-          <h3 className="text-base sm:text-lg font-bold text-slate-900">
-            {initialAddress ? 'Edit Delivery Address' : 'Add a Delivery Address'}
+          <span className="q-eyebrow" style={{ marginBottom: '0.15rem' }}>
+            Doorstep Delivery
+          </span>
+          <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--q-text-heading)' }}>
+            {initialAddress ? 'Edit Delivery Address' : 'Add Delivery Address'}
           </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Enter your doorstep delivery details for safe order dispatch.
+          <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--q-text-muted)' }}>
+            Accurate pin &amp; street details help nearby Quicky shops deliver faster.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={locateMe}
-          disabled={locating}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-900 text-xs font-bold transition-all shadow-2xs shrink-0"
-        >
-          {locating ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin text-purple-600" />
-          ) : (
-            <MapPin className="w-3.5 h-3.5 text-purple-600" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <button
+            type="button"
+            onClick={locateMe}
+            disabled={locating}
+            className="q-addr-gps-btn"
+          >
+            {locating ? <RefreshCw size={13} className="animate-spin" /> : <MapPin size={13} />}
+            <span>{locating ? 'Detecting…' : 'Use Current Location'}</span>
+          </button>
+
+          {embeddedInModal && (
+            <button
+              type="button"
+              aria-label="Close address dialog"
+              onClick={onCancel}
+              className="q-icon-btn"
+              style={{ width: 32, height: 32 }}
+            >
+              <X size={16} />
+            </button>
           )}
-          <span>{locating ? 'Detecting…' : 'Use Current Location'}</span>
-        </button>
+        </div>
       </div>
 
-      {/* GPS Status Message */}
       {gpsMessage && (
-        <div className="mt-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+        <div className="q-alert q-alert-success" style={{ marginBottom: '0.9rem', padding: '0.65rem 0.85rem', fontSize: '0.8rem' }}>
+          <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} />
           <span>{gpsMessage}</span>
         </div>
       )}
 
       {error && (
-        <div className="mt-3 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+        <div className="q-alert q-alert-error" style={{ marginBottom: '0.9rem', padding: '0.65rem 0.85rem', fontSize: '0.8rem' }}>
+          <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
           <span>{error}</span>
         </div>
       )}
 
-      <div className="mt-5 space-y-4">
-        {/* ROW 1: RECIPIENT CONTACT (Name & Mobile) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              Recipient Full Name <span className="text-rose-500">*</span>
+      <div style={{ display: 'grid', gap: '0.9rem' }}>
+        {/* Row 1: Recipient Name & Mobile */}
+        <div className="q-addr-form-grid-2">
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-recipient-name">
+              Recipient Full Name <span style={{ color: 'var(--q-error)' }}>*</span>
             </label>
-            <div className="relative">
-              <span className="absolute left-3 top-2.5 text-slate-400">
-                <User className="w-4 h-4" />
-              </span>
-              <input
-                type="text"
-                required
-                maxLength={100}
-                placeholder="e.g. Rahul Sharma"
-                value={values.name}
-                onChange={(e) => setField('name', e.target.value)}
-                className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
-              />
-            </div>
-            {fieldErrors.name && <p className="text-rose-600 text-[11px] mt-0.5">{fieldErrors.name}</p>}
+            <input
+              id="addr-recipient-name"
+              type="text"
+              required
+              maxLength={100}
+              placeholder="e.g. Nayaab Mirza"
+              value={values.name}
+              onChange={(e) => setField('name', e.target.value)}
+              className="q-input"
+              style={{ padding: '0.6rem 0.85rem', fontSize: '0.86rem' }}
+            />
+            {fieldErrors.name && (
+              <span style={{ fontSize: '0.73rem', color: 'var(--q-error)' }}>{fieldErrors.name}</span>
+            )}
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              10-Digit Mobile Number <span className="text-rose-500">*</span>
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-recipient-phone">
+              Mobile Number <span style={{ color: 'var(--q-error)' }}>*</span>
             </label>
-            <div className="flex">
-              <span className="px-2.5 py-2 rounded-l-lg border-y border-l border-slate-300 bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0">
-                <Phone className="w-3.5 h-3.5 text-slate-500" />
+            <div className="q-addr-phone-group">
+              <span className="q-addr-phone-prefix">
+                <Phone size={13} style={{ color: 'var(--q-text-muted)' }} />
                 <span>+91</span>
               </span>
               <input
+                id="addr-recipient-phone"
                 type="tel"
+                inputMode="numeric"
                 required
                 maxLength={10}
-                placeholder="9876543210"
+                placeholder="10-digit mobile number"
                 value={rawPhoneDigits}
                 onChange={(e) => {
                   const cleaned = e.target.value.replace(/\D/g, '').slice(0, 10);
                   setField('phone', `+91${cleaned}`);
                 }}
-                className="w-full px-3 py-2 rounded-r-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
+                className="q-addr-phone-input"
               />
             </div>
-            {fieldErrors.phone && <p className="text-rose-600 text-[11px] mt-0.5">{fieldErrors.phone}</p>}
+            {fieldErrors.phone && (
+              <span style={{ fontSize: '0.73rem', color: 'var(--q-error)' }}>{fieldErrors.phone}</span>
+            )}
           </div>
         </div>
 
-        {/* ROW 2: PINCODE, CITY, STATE */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              6-Digit PIN Code <span className="text-rose-500">*</span>
+        {/* Row 2: PIN Code, City, State */}
+        <div className="q-addr-form-grid-3">
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-pincode">
+              6-Digit PIN Code <span style={{ color: 'var(--q-error)' }}>*</span>
             </label>
             <input
+              id="addr-pincode"
               type="text"
               inputMode="numeric"
               required
@@ -410,16 +464,20 @@ function AddressForm({
                 const val = e.target.value.replace(/\D/g, '').slice(0, 6);
                 handlePincodeChange(val);
               }}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
+              className="q-input"
+              style={{ padding: '0.6rem 0.85rem', fontSize: '0.86rem', fontWeight: 700 }}
             />
-            {fieldErrors.postalCode && <p className="text-rose-600 text-[11px] mt-0.5">{fieldErrors.postalCode}</p>}
+            {fieldErrors.postalCode && (
+              <span style={{ fontSize: '0.73rem', color: 'var(--q-error)' }}>{fieldErrors.postalCode}</span>
+            )}
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              City / Town <span className="text-rose-500">*</span>
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-city">
+              City / Town <span style={{ color: 'var(--q-error)' }}>*</span>
             </label>
             <input
+              id="addr-city"
               type="text"
               required
               placeholder="e.g. Damoh"
@@ -428,157 +486,205 @@ function AddressForm({
                 setField('city', e.target.value);
                 setField('villageOrCity', e.target.value);
               }}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
+              className="q-input"
+              style={{ padding: '0.6rem 0.85rem', fontSize: '0.86rem' }}
             />
-            {fieldErrors.city && <p className="text-rose-600 text-[11px] mt-0.5">{fieldErrors.city}</p>}
+            {fieldErrors.city && (
+              <span style={{ fontSize: '0.73rem', color: 'var(--q-error)' }}>{fieldErrors.city}</span>
+            )}
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              State <span className="text-rose-500">*</span>
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-state">
+              State <span style={{ color: 'var(--q-error)' }}>*</span>
             </label>
             <input
+              id="addr-state"
               type="text"
               required
               placeholder="e.g. Madhya Pradesh"
               value={values.state}
               onChange={(e) => setField('state', e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
+              className="q-input"
+              style={{ padding: '0.6rem 0.85rem', fontSize: '0.86rem' }}
             />
-            {fieldErrors.state && <p className="text-rose-600 text-[11px] mt-0.5">{fieldErrors.state}</p>}
+            {fieldErrors.state && (
+              <span style={{ fontSize: '0.73rem', color: 'var(--q-error)' }}>{fieldErrors.state}</span>
+            )}
           </div>
         </div>
 
-        {/* ROW 3: FLAT/HOUSE NO & STREET/AREA */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              Flat, House No., Building, Apartment <span className="text-rose-500">*</span>
+        {/* Row 3: House / Flat & Street / Area */}
+        <div className="q-addr-form-grid-2">
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-house">
+              House / Flat / Building <span style={{ color: 'var(--q-error)' }}>*</span>
             </label>
             <input
+              id="addr-house"
               type="text"
               required
-              placeholder="e.g. House No. 24, Flat 3B, Ward 12"
+              placeholder="e.g. House No. 56, Flat 2A"
               value={values.houseNumber}
               onChange={(e) => setField('houseNumber', e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
+              className="q-input"
+              style={{ padding: '0.6rem 0.85rem', fontSize: '0.86rem' }}
             />
-            {fieldErrors.houseNumber && <p className="text-rose-600 text-[11px] mt-0.5">{fieldErrors.houseNumber}</p>}
+            {fieldErrors.houseNumber && (
+              <span style={{ fontSize: '0.73rem', color: 'var(--q-error)' }}>{fieldErrors.houseNumber}</span>
+            )}
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              Area, Street, Sector, Mohalla <span className="text-rose-500">*</span>
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-area">
+              Street / Area / Locality <span style={{ color: 'var(--q-error)' }}>*</span>
             </label>
             <input
+              id="addr-area"
               type="text"
               required
-              placeholder="e.g. Civil Lines, Station Road, Purana Bazar"
+              placeholder="e.g. Futera Ward, Civil Lines"
               value={values.area || values.street}
               onChange={(e) => {
                 setField('area', e.target.value);
                 setField('street', e.target.value);
                 setField('locality', e.target.value || 'Damoh');
               }}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
+              className="q-input"
+              style={{ padding: '0.6rem 0.85rem', fontSize: '0.86rem' }}
             />
-            {fieldErrors.street && <p className="text-rose-600 text-[11px] mt-0.5">{fieldErrors.street}</p>}
+            {fieldErrors.street && (
+              <span style={{ fontSize: '0.73rem', color: 'var(--q-error)' }}>{fieldErrors.street}</span>
+            )}
           </div>
         </div>
 
-        {/* ROW 4: LANDMARK & DELIVERY INSTRUCTIONS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              Prominent Landmark (Optional)
+        {/* Row 4: Landmark & Delivery Instructions */}
+        <div className="q-addr-form-grid-2">
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-landmark">
+              Landmark <span style={{ fontWeight: 500, color: 'var(--q-text-muted)' }}>(Optional)</span>
             </label>
             <input
+              id="addr-landmark"
               type="text"
-              placeholder="e.g. Near Ghanta Ghar, Opposite District Hospital"
+              placeholder="e.g. Near Ghanta Ghar"
               value={values.landmark}
               onChange={(e) => setField('landmark', e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
+              className="q-input"
+              style={{ padding: '0.6rem 0.85rem', fontSize: '0.86rem' }}
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-800 mb-1">
-              Delivery Instructions (Optional)
+          <div className="q-field">
+            <label className="q-field-label" htmlFor="addr-instructions">
+              Delivery Note <span style={{ fontWeight: 500, color: 'var(--q-text-muted)' }}>(Optional)</span>
             </label>
             <input
+              id="addr-instructions"
               type="text"
-              placeholder="e.g. Call upon arrival, leave with security guard"
+              placeholder="e.g. Call on arrival"
               value={values.deliveryInstructions}
               onChange={(e) => setField('deliveryInstructions', e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E1B4B]"
+              className="q-input"
+              style={{ padding: '0.6rem 0.85rem', fontSize: '0.86rem' }}
             />
           </div>
         </div>
 
-        {/* ROW 5: ADDRESS LABEL & PRIMARY TOGGLE */}
-        <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-700">Save As:</span>
-            <div className="flex gap-1.5">
-              {[
-                { key: 'Home', icon: <Home className="w-3.5 h-3.5" />, label: 'Home' },
-                { key: 'Work', icon: <Building2 className="w-3.5 h-3.5" />, label: 'Work' },
-                { key: 'Other', icon: <MapPin className="w-3.5 h-3.5" />, label: 'Other' },
-              ].map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setField('label', item.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                    values.label === item.key
-                      ? 'bg-[#1E1B4B] text-white shadow-2xs'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
+        {/* Row 5: Save As Chips & Default Toggle */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.85rem',
+            paddingTop: '0.8rem',
+            borderTop: '1px solid var(--q-border)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--q-text-body)', marginRight: '0.15rem' }}>
+              Save as:
+            </span>
+            {[
+              { key: 'Home', icon: <Home size={13} />, label: 'Home' },
+              { key: 'Work', icon: <Building2 size={13} />, label: 'Work' },
+              { key: 'Other', icon: <MapPin size={13} />, label: 'Other' },
+            ].map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setField('label', item.key)}
+                className={`q-addr-chip${values.label === item.key ? ' active' : ''}`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+
             {values.label === 'Other' && (
               <input
                 type="text"
-                placeholder="Label name (e.g. Mom's House)"
+                placeholder="Custom label (e.g. Parents)"
                 value={customLabel}
                 onChange={(e) => setCustomLabel(e.target.value)}
-                className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs text-slate-900 w-36"
+                className="q-input"
+                style={{ width: 175, padding: '0.38rem 0.7rem', fontSize: '0.8rem' }}
               />
             )}
           </div>
 
-          <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700">
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              cursor: 'pointer',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              color: 'var(--q-text-body)',
+            }}
+          >
             <input
               type="checkbox"
               checked={Boolean(values.isDefault)}
               onChange={(e) => setField('isDefault', e.target.checked)}
-              className="rounded border-slate-300 text-[#1E1B4B] focus:ring-[#1E1B4B]"
+              style={{ width: 16, height: 16, accentColor: 'var(--q-purple)', cursor: 'pointer' }}
             />
-            <span>Make this my default delivery address</span>
+            <span>Make default address</span>
           </label>
         </div>
 
-        {/* ROW 6: ACTIONS */}
-        <div className="pt-4 border-t border-slate-100 flex items-center gap-3">
+        {/* Row 6: Primary Gradient Save + Secondary Cancel */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            gap: '0.65rem',
+            paddingTop: '0.85rem',
+            borderTop: '1px solid var(--q-border)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={onCancel}
+            className="q-btn q-btn-secondary"
+            style={{ padding: '0.6rem 1.15rem', fontSize: '0.85rem' }}
+          >
+            Cancel
+          </button>
           <button
             type="button"
             onClick={() => void handleSubmit()}
             disabled={saving}
-            className="px-5 py-2.5 rounded-xl bg-[#1E1B4B] hover:bg-[#2e2a6d] text-white text-xs font-bold shadow-sm transition-all flex items-center gap-2 cursor-pointer"
+            className="q-btn q-btn-primary"
+            style={{ padding: '0.62rem 1.35rem', fontSize: '0.86rem' }}
           >
-            {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
-            <span>{saving ? 'Saving Address…' : 'Save Address'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
-          >
-            Cancel
+            {saving ? <RefreshCw size={15} className="animate-spin" /> : <Check size={15} />}
+            <span>{saving ? 'Saving…' : initialAddress ? 'Update Address' : 'Save Address'}</span>
           </button>
         </div>
       </div>
@@ -594,6 +700,10 @@ export function AddressBook({
   onChanged,
   selectedAddressId,
   onSelect,
+  initialMode = 'list',
+  initialEditAddress = null,
+  embeddedInModal = false,
+  onCloseModal,
 }: {
   addresses: Address[];
   serviceLocalities: ServiceLocality[];
@@ -602,9 +712,13 @@ export function AddressBook({
   onChanged: () => Promise<void>;
   selectedAddressId?: string;
   onSelect?: (address: Address) => void;
+  initialMode?: 'list' | 'add';
+  initialEditAddress?: Address | null;
+  embeddedInModal?: boolean;
+  onCloseModal?: () => void;
 }): ReactNode {
-  const [editing, setEditing] = useState<Address | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Address | null>(initialEditAddress);
+  const [adding, setAdding] = useState<boolean>(initialMode === 'add' && !initialEditAddress);
   const [actionError, setActionError] = useState('');
   const [pendingDelete, setPendingDelete] = useState('');
   const selected = selectedAddressId ?? addresses.find((address) => address.isDefault)?.id ?? addresses[0]?.id;
@@ -647,140 +761,195 @@ export function AddressBook({
         serviceLocalities={serviceLocalities}
         customerName={customerName}
         customerPhone={customerPhone}
+        defaultFirstAddress={addresses.length === 0}
+        embeddedInModal={embeddedInModal}
         onSave={save}
-        onCancel={() => { setAdding(false); setEditing(null); }}
+        onCancel={() => {
+          if (onCloseModal && (initialMode === 'add' || initialEditAddress)) {
+            onCloseModal();
+            return;
+          }
+          setAdding(false);
+          setEditing(null);
+        }}
       />
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div style={{ display: 'grid', gap: '0.85rem' }}>
       {actionError && (
-        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-800">
-          {actionError}
+        <div className="q-alert q-alert-error" style={{ padding: '0.65rem 0.85rem', fontSize: '0.8rem' }}>
+          <AlertCircle size={15} />
+          <span>{actionError}</span>
         </div>
       )}
 
       {/* List of Saved Addresses */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        {addresses.map((address) => {
-          const id = address.id ?? address._id ?? '';
-          const isSelected = id === selected;
-          const isHome = (address.label || '').toLowerCase().includes('home');
-          const isWork = (address.label || '').toLowerCase().includes('work');
+      {addresses.length > 0 && (
+        <div className="q-addr-form-grid-2">
+          {addresses.map((address) => {
+            const id = address.id ?? address._id ?? '';
+            const isSelected = id === selected;
+            const isHome = (address.label || '').toLowerCase().includes('home');
+            const isWork = (address.label || '').toLowerCase().includes('work');
+            const displayRecipient = sanitizePrefillName(address.name || '');
 
-          return (
-            <div
-              key={id}
-              onClick={() => onSelect?.(address)}
-              className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                isSelected
-                  ? 'border-[#1E1B4B] bg-purple-50/20 shadow-xs'
-                  : 'border-slate-200 hover:border-slate-300 bg-white'
-              }`}
-            >
-              <div>
-                {/* Top Badge & Radio */}
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="selected_delivery_address"
-                      checked={isSelected}
-                      onChange={() => onSelect?.(address)}
-                      className="text-[#1E1B4B] focus:ring-[#1E1B4B]"
-                    />
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[11px] font-bold">
-                      {isHome ? <Home className="w-3 h-3 text-purple-700" /> : isWork ? <Building2 className="w-3 h-3 text-blue-700" /> : <MapPin className="w-3 h-3 text-emerald-700" />}
-                      <span>{address.label || 'Home'}</span>
-                    </span>
-                    {address.isDefault && (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-amber-100 text-amber-800">
-                        Default
+            return (
+              <div
+                key={id}
+                role="button"
+                tabIndex={0}
+                onClick={() => onSelect?.(address)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onSelect?.(address); }}
+                className={`q-profile-addr-card${isSelected ? ' q-profile-addr-card--current' : ''}`}
+                style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.5rem' }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.4rem',
+                      paddingBottom: '0.45rem',
+                      borderBottom: '1px solid var(--q-border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.3rem',
+                          fontSize: '0.8rem',
+                          fontWeight: 700,
+                          color: 'var(--q-text-heading)',
+                        }}
+                      >
+                        {isHome ? (
+                          <Home size={13} style={{ color: 'var(--q-purple)' }} />
+                        ) : isWork ? (
+                          <Building2 size={13} style={{ color: 'var(--q-purple)' }} />
+                        ) : (
+                          <MapPin size={13} style={{ color: 'var(--q-purple)' }} />
+                        )}
+                        <span>{address.label || 'Home'}</span>
                       </span>
-                    )}
-                  </div>
+                      {address.isDefault && <span className="q-profile-current-tag">Default</span>}
+                    </div>
 
-                  <div className="flex items-center gap-2 text-xs" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={() => setEditing(address)}
-                      className="font-bold text-purple-700 hover:text-purple-900"
+                    <div
+                      style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      Edit
-                    </button>
-                    {!address.isDefault && (
+                      {!address.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => void setDefault(id)}
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
+                            color: 'var(--q-text-muted)',
+                            background: 'transparent',
+                            border: 'none',
+                            cursor: 'pointer',
+                            padding: '0.15rem 0.35rem',
+                          }}
+                        >
+                          Set Default
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void setDefault(id)}
-                        className="text-slate-500 hover:text-slate-800"
+                        aria-label="Edit address"
+                        onClick={() => setEditing(address)}
+                        className="q-addr-icon-btn"
                       >
-                        Set Default
+                        <Pencil size={13} />
                       </button>
-                    )}
-                    {pendingDelete === id ? (
-                      <span className="flex items-center gap-1 font-bold text-rose-600">
-                        <span>Delete?</span>
-                        <button type="button" onClick={() => void deleteAddress(id)} className="underline">Yes</button>
-                        <button type="button" onClick={() => setPendingDelete('')} className="text-slate-400">No</button>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setPendingDelete(id)}
-                        className="text-slate-400 hover:text-rose-600 p-0.5"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                      {pendingDelete === id ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.72rem', fontWeight: 700, color: 'var(--q-error)' }}>
+                          <button type="button" onClick={() => void deleteAddress(id)} style={{ color: 'var(--q-error)', textDecoration: 'underline', cursor: 'pointer' }}>
+                            Delete
+                          </button>
+                          <button type="button" onClick={() => setPendingDelete('')} style={{ color: 'var(--q-text-muted)', cursor: 'pointer' }}>
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label="Delete address"
+                          onClick={() => setPendingDelete(id)}
+                          className="q-addr-icon-btn q-addr-icon-btn--danger"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                {/* Recipient details */}
-                <div className="mt-2.5">
-                  <div className="text-xs font-bold text-slate-900">
-                    {address.name} <span className="text-slate-500 font-normal">({address.phone})</span>
-                  </div>
-                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                    {formatAddress(address)}
-                  </p>
-                  {address.deliveryInstructions && (
-                    <p className="text-[11px] text-slate-500 italic mt-1 bg-slate-50 px-2 py-1 rounded">
-                      Note: "{address.deliveryInstructions}"
+                  <div style={{ marginTop: '0.45rem' }}>
+                    {(displayRecipient || address.phone) && (
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--q-text-heading)', marginBottom: '0.2rem' }}>
+                        {displayRecipient || 'Saved Recipient'}
+                        {address.phone ? (
+                          <span style={{ fontWeight: 500, color: 'var(--q-text-muted)' }}> · {address.phone}</span>
+                        ) : null}
+                      </div>
+                    )}
+                    <p style={{ margin: 0, fontSize: '0.77rem', lineHeight: 1.48, color: 'var(--q-text-body)' }}>
+                      {formatAddress(address)}
                     </p>
-                  )}
+                    {address.deliveryInstructions && (
+                      <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: 'var(--q-text-muted)' }}>
+                        Note: {address.deliveryInstructions}
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Add New Address Button */}
-      {addresses.length < 10 && (
+      {addresses.length > 0 && addresses.length < 10 && (
         <button
           type="button"
           onClick={() => setAdding(true)}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-dashed border-slate-300 hover:border-purple-600 hover:bg-purple-50/30 text-xs font-bold text-slate-800 transition-colors"
+          className="q-profile-add-addr-btn"
         >
-          <Plus className="w-4 h-4 text-purple-700" />
+          <Plus size={14} />
           <span>Add a New Delivery Address</span>
         </button>
       )}
 
       {addresses.length === 0 && !adding && (
-        <div className="p-8 text-center bg-slate-50 rounded-2xl border border-slate-200">
-          <MapPin className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-          <h4 className="text-sm font-bold text-slate-800">No Saved Delivery Address</h4>
-          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            Add your doorstep delivery address to complete your checkout and receive your order.
+        <div
+          style={{
+            padding: '1.75rem 1.25rem',
+            textAlign: 'center',
+            borderRadius: 16,
+            border: '1px dashed var(--q-border-strong)',
+            background: 'var(--q-surface-muted)',
+          }}
+        >
+          <MapPin size={26} style={{ color: 'var(--q-purple)', margin: '0 auto 0.5rem' }} />
+          <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: 'var(--q-text-heading)' }}>
+            No Saved Delivery Address
+          </h4>
+          <p style={{ margin: '0.3rem auto 0.9rem', fontSize: '0.8rem', color: 'var(--q-text-muted)', maxWidth: 320 }}>
+            Add your doorstep delivery address to receive orders from nearby local shops.
           </p>
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1E1B4B] text-white text-xs font-bold hover:bg-[#2b2767]"
+            className="q-btn q-btn-primary q-btn-sm"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus size={14} />
             <span>Add Delivery Address</span>
           </button>
         </div>

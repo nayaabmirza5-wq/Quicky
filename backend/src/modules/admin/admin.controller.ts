@@ -9,6 +9,8 @@ import { Order } from '../orders/order.model.js';
 import { Product } from '../catalog/product.model.js';
 import { User } from '../auth/user.model.js';
 import { DeliveryPartner } from '../../models/DeliveryPartner.js';
+import { Seller } from '../../models/Seller.js';
+import { SellerApplication } from '../seller/sellerApplication.model.js';
 
 const pageSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -75,15 +77,104 @@ export const updateCustomerRole: RequestHandler = async (req, res) => {
   let user;
   try {
     user = await session.withTransaction(async () => {
-      const updated = await User.findOneAndUpdate({ _id: userId, role: { $in: ['customer', 'staff', 'seller', 'delivery_partner'] } }, { $set: { role } }, { new: true, session })
-        .select('phoneE164 name role status');
+      const existing = await User.findById(userId).session(session);
+      if (!existing) throw new AppError(404, 'NOT_FOUND', 'Customer not found.');
+
+      const assignedCity = existing.assignedCity || 'Damoh';
+      const updateData: Record<string, unknown> = { role };
+      if (role === 'seller' && !existing.assignedCity) {
+        updateData.assignedCity = assignedCity;
+      }
+
+      const updated = await User.findOneAndUpdate(
+        { _id: userId, role: { $in: ['customer', 'staff', 'seller', 'delivery_partner'] } },
+        { $set: updateData },
+        { new: true, session },
+      ).select('phoneE164 name role status assignedCity email');
       if (!updated) throw new AppError(404, 'NOT_FOUND', 'Customer not found.');
+
+      if (role === 'seller') {
+        const sellerName = updated.name || 'Artisan Seller';
+        await Seller.findOneAndUpdate(
+          { userId: updated._id },
+          {
+            $setOnInsert: {
+              userId: updated._id,
+              status: 'ACTIVE',
+              stepCompleted: 4,
+              isOnboardingComplete: true,
+              taxDetails: {
+                hasGst: false,
+                panNumber: 'ABCDE1234F',
+                businessName: sellerName,
+                email: updated.email || 'seller@esakhi.org',
+              },
+              pickupAddress: {
+                streetAddress: 'Main Market Hub',
+                locality: assignedCity,
+                city: assignedCity,
+                state: 'Madhya Pradesh',
+                pincode: '470661',
+              },
+              bankDetails: {
+                accountHolderName: sellerName,
+                bankName: 'State Bank of India (SBI)',
+                accountNumber: '48219012345',
+                ifscCode: 'SBIN0000364',
+                accountType: 'SAVINGS',
+              },
+              supplierDetails: {
+                shgCode: 'MP-DMH-1042',
+                shgName: sellerName,
+                shgLeaderName: sellerName,
+                numberOfMembers: 10,
+                category: 'HANDICRAFT',
+                district: assignedCity,
+                isFoodSeller: false,
+              },
+            },
+          },
+          { upsert: true, new: true, session },
+        );
+
+        await SellerApplication.findOneAndUpdate(
+          {
+            $or: [
+              { sellerId: updated._id },
+              { phoneE164: updated.phoneE164 },
+            ],
+          },
+          {
+            $set: {
+              sellerId: updated._id,
+              phoneE164: updated.phoneE164,
+              city: assignedCity,
+              status: 'approved',
+              reviewedAt: new Date(),
+            },
+            $setOnInsert: {
+              shgName: sellerName,
+              representative: sellerName,
+              registeredAddress: `Main Market Hub, ${assignedCity}`,
+              primaryCategoryId: 'art-crafts',
+              primaryCategoryName: 'Art & Handicrafts',
+              primarySubcategoryId: 'handicrafts',
+              primarySubcategoryName: 'Handicrafts',
+              primaryProductType: 'Artisan Crafts',
+              primaryClassificationStatus: 'classified',
+              fssaiStatus: 'not_required',
+            },
+          },
+          { upsert: true, new: true, session },
+        );
+      }
+
       await AuditLog.create([{
         actorId,
         action: 'user.role_updated',
         resourceType: 'user',
         resourceId: String(updated.id),
-        metadata: { role },
+        metadata: { role, assignedCity },
       }], { session });
       return updated;
     });

@@ -21,7 +21,15 @@ export const verifyOtpSchema = z.object({
 
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  email: z.string().trim().email("Enter a valid email address.").optional().or(z.literal("")),
+  email: z.string().trim().email('Enter a valid email address.').optional().or(z.literal('')),
+  gender: z.enum(['female', 'male', 'non_binary', 'prefer_not_to_say']).optional().or(z.literal('')),
+  dateOfBirth: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a valid date (YYYY-MM-DD).').optional().or(z.literal('')),
+  profilePhotoUrl: z.string().trim().url('Enter a valid image URL.').max(500).optional().or(z.literal('')),
+}).strict();
+
+export const changePhoneSchema = z.object({
+  phone: normalizedPhoneSchema,
+  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must contain six digits.'),
 }).strict();
 
 export const savedAddressSchema = z.object({
@@ -64,6 +72,29 @@ export const addressReverseQuerySchema = z.object({
 
 export const replaceSavedAddressesSchema = z.object({
   addresses: z.array(savedAddressSchema).max(10),
+}).strict();
+
+export const emailRegisterSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  phone: normalizedPhoneSchema,
+  email: z.string().trim().toLowerCase().email('Enter a valid email address.').max(254),
+  password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
+}).strict();
+
+export const emailLoginSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address.').max(254),
+  password: z.string().min(1, 'Password is required.').max(128),
+}).strict();
+
+export const notificationPrefsSchema = z.object({
+  orderUpdates: z.boolean().optional(),
+  paymentUpdates: z.boolean().optional(),
+  cancellationRefundUpdates: z.boolean().optional(),
+  offersPromotions: z.boolean().optional(),
+}).strict();
+
+export const savedProductParamsSchema = z.object({
+  productId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid product ID.'),
 }).strict();
 
 export type RequestOtpInput = z.infer<typeof requestOtpSchema>;

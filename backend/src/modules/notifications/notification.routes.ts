@@ -4,6 +4,9 @@ import { requireAuth } from '../../middleware/requireAuth.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import {
   listFailedNotifications,
+  listMyNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
   registerPushToken,
   removePushToken,
   retryFailedNotification,
@@ -23,9 +26,12 @@ const pushTokenLimiter = rateLimit({
   },
 });
 
-pushNotificationRoutes.use(requireAuth, requireRole('customer'));
-pushNotificationRoutes.post('/push-token', pushTokenLimiter, registerPushToken);
-pushNotificationRoutes.delete('/push-token', pushTokenLimiter, removePushToken);
+pushNotificationRoutes.get('/', requireAuth, listMyNotifications);
+pushNotificationRoutes.post('/read-all', requireAuth, markAllNotificationsRead);
+pushNotificationRoutes.patch('/:id/read', requireAuth, markNotificationRead);
+
+pushNotificationRoutes.post('/push-token', requireAuth, requireRole('customer'), pushTokenLimiter, registerPushToken);
+pushNotificationRoutes.delete('/push-token', requireAuth, requireRole('customer'), pushTokenLimiter, removePushToken);
 
 adminNotificationRoutes.use(requireAuth, requireRole('admin', 'super_admin'));
 adminNotificationRoutes.get('/', listFailedNotifications);

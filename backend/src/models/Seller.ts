@@ -21,6 +21,7 @@ export interface ISeller extends Document {
 
   // Step 2: Pickup Point
   pickupAddress: {
+    addressType?: "shop" | "warehouse" | "home";
     streetAddress: string;
     locality: string;
     city: string;
@@ -32,20 +33,24 @@ export interface ISeller extends Document {
     storefrontPhotoUrl?: string;
   };
 
-  // Step 3: Bank Account
+  // Step 3: Bank Account (Encrypted at rest; never stored in plain text for new writes)
   bankDetails: {
     accountHolderName: string;
     bankName: string;
-    accountNumber: string;
+    accountNumber?: string;
+    accountNumberEncrypted?: string;
+    accountNumberLast4?: string;
     ifscCode: string;
     accountType: "SAVINGS" | "CURRENT";
+    upiId?: string;
   };
 
-  // Step 4: SHG Profile & Food Regulation
+  // Step 4: Store Profile & Food Regulation
   supplierDetails: {
     shgCode?: string;
     shgName: string;
     storeDisplayName?: string;
+    storeDescription?: string;
     shgLeaderName: string;
     numberOfMembers: number;
     category: "HANDICRAFT" | "TEXTILES" | "FOOD" | "HERBAL";
@@ -92,6 +97,7 @@ const SellerSchema = new Schema<ISeller>(
       email: { type: String, trim: true },
     },
     pickupAddress: {
+      addressType: { type: String, enum: ["shop", "warehouse", "home"], default: "shop" },
       streetAddress: { type: String, required: true },
       locality: String,
       city: { type: String, required: true },
@@ -105,14 +111,18 @@ const SellerSchema = new Schema<ISeller>(
     bankDetails: {
       accountHolderName: { type: String, required: true },
       bankName: String,
-      accountNumber: { type: String, required: true },
+      accountNumber: { type: String, select: false },
+      accountNumberEncrypted: { type: String, select: false },
+      accountNumberLast4: { type: String, trim: true },
       ifscCode: { type: String, uppercase: true, trim: true, required: true },
       accountType: { type: String, enum: ["SAVINGS", "CURRENT"], default: "SAVINGS" },
+      upiId: { type: String, trim: true },
     },
     supplierDetails: {
       shgCode: { type: String, trim: true, uppercase: true },
       shgName: { type: String, required: true },
       storeDisplayName: { type: String, trim: true },
+      storeDescription: { type: String, trim: true },
       shgLeaderName: { type: String, required: true },
       numberOfMembers: { type: Number, default: 10 },
       category: { type: String, enum: ["HANDICRAFT", "TEXTILES", "FOOD", "HERBAL"], required: true },

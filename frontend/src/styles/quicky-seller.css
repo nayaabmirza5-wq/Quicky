@@ -1,0 +1,428 @@
+/* ==========================================================================
+   Quicky Seller Portal & Onboarding Design System (Exact Match to seller.pdf)
+   Supports Light (default) & Dark themes across Desktop & Mobile viewports.
+   ========================================================================== */
+
+:root,
+:root[data-theme='light'] {
+  --qs-bg: #F6F7FB;
+  --qs-surface: #FFFFFF;
+  --qs-surface-soft: #F3F4F8;
+  --qs-header-bg: #FFFFFF;
+  --qs-hero-grad: linear-gradient(135deg, #2D1859 0%, #4C1D95 55%, #1E1140 100%);
+  --qs-border: #E5E7EB;
+  --qs-border-strong: #D1D5DB;
+  --qs-text: #1A1A22;
+  --qs-text-body: #4B5563;
+  --qs-text-muted: #6B7280;
+  --qs-input-bg: #FFFFFF;
+  --qs-input-text: #1A1A22;
+  --qs-input-placeholder: #9CA3AF;
+  --qs-purple: #5E3FA3;
+  --qs-purple-bright: #6D28D9;
+  --qs-purple-soft: #F3EEFC;
+  --qs-purple-border: rgba(94, 63, 163, 0.3);
+  --qs-shadow: 0 4px 20px rgba(24, 16, 48, 0.06), 0 1px 3px rgba(24, 16, 48, 0.04);
+}
+
+:root[data-theme='dark'] {
+  --qs-bg: #0C0818;
+  --qs-surface: #150E29;
+  --qs-surface-soft: #1E1538;
+  --qs-header-bg: linear-gradient(90deg, #26164D 0%, #160E2E 60%, #0E081F 100%);
+  --qs-hero-grad: linear-gradient(135deg, #3B1A78 0%, #24104C 55%, #120926 100%);
+  --qs-border: #2E2252;
+  --qs-border-strong: #443375;
+  --qs-text: #F9FAFB;
+  --qs-text-body: #C9C1E0;
+  --qs-text-muted: #988EB8;
+  --qs-input-bg: #110B22;
+  --qs-input-text: #F9FAFB;
+  --qs-input-placeholder: #7D729E;
+  --qs-purple: #9F7AEA;
+  --qs-purple-bright: #8B5CF6;
+  --qs-purple-soft: rgba(139, 92, 246, 0.16);
+  --qs-purple-border: rgba(167, 139, 250, 0.35);
+  --qs-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+/* Seller Shell & Sticky Top Header */
+.qs-shell {
+  min-height: 100vh;
+  background: var(--qs-bg);
+  color: var(--qs-text);
+  display: flex;
+  flex-direction: column;
+  font-family: var(--q-font-sans);
+}
+
+.qs-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--qs-header-bg);
+  border-bottom: 1px solid var(--qs-border);
+  backdrop-filter: blur(12px);
+}
+
+.qs-topbar-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0.65rem 1.15rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.qs-pill-hub {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: linear-gradient(90deg, rgba(92, 225, 230, 0.2) 0%, rgba(217, 232, 126, 0.28) 100%);
+  color: var(--qs-text);
+  border: 1px solid rgba(92, 225, 230, 0.45);
+}
+
+:root[data-theme='dark'] .qs-pill-hub {
+  background: rgba(92, 225, 230, 0.14);
+  color: #D9F99D;
+  border-color: rgba(92, 225, 230, 0.35);
+}
+
+/* Cards & Form Controls (Force crisp theme-aware inputs everywhere!) */
+.qs-card {
+  background: var(--qs-surface);
+  border: 1px solid var(--qs-border);
+  border-radius: 18px;
+  box-shadow: var(--qs-shadow);
+}
+
+.qs-input,
+.qs-select,
+.qs-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 0.9rem;
+  border-radius: 12px;
+  border: 1.5px solid var(--qs-border-strong);
+  background: var(--qs-input-bg) !important;
+  color: var(--qs-input-text) !important;
+  font-family: var(--q-font-sans);
+  font-size: 0.9rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.qs-textarea {
+  height: auto;
+  padding: 0.7rem 0.9rem;
+  min-height: 84px;
+  resize: vertical;
+}
+
+.qs-input::placeholder,
+.qs-textarea::placeholder {
+  color: var(--qs-input-placeholder);
+}
+
+.qs-input:focus,
+.qs-select:focus,
+.qs-textarea:focus {
+  outline: none;
+  border-color: var(--qs-purple-bright);
+  box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.18);
+}
+
+.qs-input:disabled,
+.qs-input[readonly] {
+  opacity: 0.78;
+  background: var(--qs-surface-soft) !important;
+}
+
+.qs-label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--qs-text);
+  margin-bottom: 0.38rem;
+}
+
+.qs-muted {
+  color: var(--qs-text-muted);
+}
+
+.qs-body {
+  color: var(--qs-text-body);
+}
+
+/* 5-Step Onboarding Stepper (seller.pdf pp. 3–4) */
+.qs-stepper {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  max-width: 720px;
+  margin: 0 auto 1.65rem;
+  padding: 0 0.25rem;
+}
+
+.qs-stepper-track {
+  position: absolute;
+  top: 17px;
+  left: 24px;
+  right: 24px;
+  height: 2px;
+  background: var(--qs-border-strong);
+  z-index: 0;
+}
+
+.qs-stepper-fill {
+  position: absolute;
+  top: 17px;
+  left: 24px;
+  height: 2px;
+  background: var(--qs-purple-bright);
+  transition: width 0.25s ease;
+  z-index: 1;
+}
+
+.qs-step-node {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  min-width: 56px;
+}
+
+.qs-step-circle {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  font-weight: 800;
+  border: 2px solid var(--qs-border-strong);
+  background: var(--qs-surface);
+  color: var(--qs-text-muted);
+  transition: all 0.2s ease;
+}
+
+.qs-step-node.active .qs-step-circle {
+  background: var(--qs-purple-bright);
+  border-color: var(--qs-purple-bright);
+  color: #FFFFFF;
+  box-shadow: 0 0 0 4px var(--qs-purple-soft);
+}
+
+.qs-step-node.done .qs-step-circle {
+  background: #16A34A;
+  border-color: #16A34A;
+  color: #FFFFFF;
+}
+
+.qs-step-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--qs-text-muted);
+  text-align: center;
+  max-width: 74px;
+  line-height: 1.25;
+}
+
+.qs-step-node.active .qs-step-label,
+.qs-step-node.done .qs-step-label {
+  color: var(--qs-text);
+  font-weight: 700;
+}
+
+/* Onboarding Category Cards (seller.pdf pp. 3–4) */
+.qs-cat-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+@media (min-width: 540px) {
+  .qs-cat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.qs-cat-card {
+  text-align: left;
+  padding: 0.9rem 1rem;
+  border-radius: 14px;
+  border: 1.5px solid var(--qs-border);
+  background: var(--qs-surface-soft);
+  color: var(--qs-text);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.qs-cat-card:hover {
+  border-color: var(--qs-purple);
+}
+
+.qs-cat-card.selected {
+  border-color: var(--qs-purple-bright);
+  background: var(--qs-purple-soft);
+  box-shadow: 0 0 0 2px rgba(109, 40, 217, 0.14);
+}
+
+/* Segmented Pills & Day Chips */
+.qs-seg-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.qs-seg-btn {
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--qs-border-strong);
+  background: var(--qs-surface-soft);
+  color: var(--qs-text-body);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.qs-seg-btn.active {
+  background: var(--qs-purple-bright);
+  border-color: var(--qs-purple-bright);
+  color: #FFFFFF;
+}
+
+.qs-day-pill {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 1.5px solid var(--qs-border-strong);
+  background: var(--qs-surface-soft);
+  color: var(--qs-text-body);
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.qs-day-pill.active {
+  background: var(--qs-purple-bright);
+  border-color: var(--qs-purple-bright);
+  color: #FFFFFF;
+}
+
+/* Seller Dashboard Tab Strip & Grids (Used across Phases 2–6) */
+.qs-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.qs-tabs-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.qs-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--qs-text-body);
+  font-size: 0.84rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.qs-tab-pill:hover {
+  background: var(--qs-surface-soft);
+  color: var(--qs-text);
+}
+
+.qs-tab-pill.active {
+  background: var(--qs-purple-bright);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(109, 40, 217, 0.25);
+}
+
+/* Seller Overview 5-Card KPI Grid (2 cols mobile, 5 cols desktop — seller.pdf pp. 5 & 7) */
+.qs-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+@media (min-width: 1024px) {
+  .qs-kpi-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.qs-kpi-card {
+  background: var(--qs-surface);
+  border: 1px solid var(--qs-border);
+  border-radius: 16px;
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.qs-kpi-card:hover {
+  border-color: var(--qs-purple-bright);
+  transform: translateY(-1px);
+}
+
+.qs-hero-banner {
+  background: var(--qs-hero-grad);
+  color: #FFFFFF;
+  border-radius: 18px;
+  padding: 1.35rem 1.5rem;
+}
+
+/* Verified green box */
+.qs-verified-box {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: 12px;
+  background: var(--q-success-bg);
+  color: var(--q-success);
+  border: 1px solid var(--q-success-border);
+  font-size: 0.82rem;
+  font-weight: 700;
+}

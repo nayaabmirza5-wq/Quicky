@@ -433,7 +433,7 @@ describe('backend API foundation', () => {
       "Women's Apparel and Accessories",
       "Men's Apparel and Accessories",
       'Personal Care',
-      'Food Items',
+      'Food & Grocery',
       'Kids Toys & Accessories',
     ]);
     expect(response.body.data.some((category: { categoryName: string }) => ['Bangles', 'Jewellery', 'Dupattas', 'Others'].includes(category.categoryName))).toBe(false);

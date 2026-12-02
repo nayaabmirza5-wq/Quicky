@@ -173,7 +173,8 @@ Errors use a consistent envelope. Validation errors include a `fields` map where
 }
 ```
 
-Not every error includes `fields`. Do not rely on the wording of validation messages for program logic; use the HTTP status and `error.code`.
+Not every error includes `fields`. Do not rely on the wording of validation messages for program logic; use the HTTP status 
+and `error.code`.
 
 ### Rate limits
 

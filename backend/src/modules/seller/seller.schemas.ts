@@ -12,12 +12,15 @@ export const sellerOnboardingSchema = z.object({
     email: z.string().trim().email(),
   }),
   pickupAddress: z.object({
+    addressType: z.enum(['shop', 'warehouse', 'home']).optional().default('shop'),
     streetAddress: z.string().trim().min(3).max(300),
     locality: z.string().trim().max(150).optional().default(''),
     city: z.string().trim().min(2).max(100),
     state: z.string().trim().min(2).max(100),
     pincode: z.string().trim().regex(/^\d{6}$/, 'Enter a valid 6-digit PIN code.'),
     landmark: z.string().trim().max(150).optional().default(''),
+    latitude: z.number().optional(),
+    longitude: z.number().optional(),
   }),
   bankDetails: z.object({
     accountHolderName: z.string().trim().min(2).max(150),
@@ -30,13 +33,21 @@ export const sellerOnboardingSchema = z.object({
   supplierDetails: z.object({
     shgCode: z.string().trim().toUpperCase().optional().or(z.literal('')),
     shgName: z.string().trim().min(2).max(200),
+    storeDisplayName: z.string().trim().max(200).optional().or(z.literal('')),
+    storeDescription: z.string().trim().max(1000).optional().or(z.literal('')),
     shgLeaderName: z.string().trim().min(2).max(150),
-    numberOfMembers: z.coerce.number().int().min(1).default(10),
+    numberOfMembers: z.coerce.number().int().min(1).default(1),
     category: z.enum(['HANDICRAFT', 'TEXTILES', 'FOOD', 'HERBAL']),
     isFoodSeller: z.boolean().default(false),
     fssaiNumber: z.string().trim().optional().or(z.literal('')),
     district: z.string().trim().min(2).max(100),
   }),
+  operatingHours: z.object({
+    openTime: z.string().trim().default('09:30'),
+    closeTime: z.string().trim().default('20:30'),
+    weeklyOffDays: z.array(z.string().trim()).optional().default([]),
+    isClosedOverride: z.boolean().optional().default(false),
+  }).optional(),
 }).superRefine((data, ctx) => {
   if (data.supplierDetails.isFoodSeller || data.supplierDetails.category === 'FOOD') {
     if (!data.supplierDetails.fssaiNumber || !/^\d{14}$/.test(data.supplierDetails.fssaiNumber.trim())) {
@@ -84,6 +95,7 @@ export const sellerProfileUpdateSchema = z.object({
     accountNumber: z.string().trim().optional(),
     ifscCode: z.string().trim().optional(),
     accountType: z.enum(['SAVINGS', 'CURRENT']).optional(),
+    upiId: z.string().trim().max(120).optional(),
   }).optional(),
   supplierDetails: z.object({
     category: z.enum(['HANDICRAFT', 'TEXTILES', 'FOOD', 'HERBAL']).optional(),
@@ -122,4 +134,12 @@ export const sellerOrderStatusUpdateSchema = z.object({
 export const sellerInspectionImagesUploadSchema = z.object({
   imageUrls: z.array(z.string().trim().min(1)).length(5, 'Exactly 5 pre-dispatch inspection images are required.'),
   inspectionNote: z.string().trim().max(500).optional(),
+}).strict();
+
+export const sellerAvailabilitySchema = z.object({
+  isOpen: z.boolean(),
+}).strict();
+
+export const verifyIfscSchema = z.object({
+  ifscCode: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'Enter a valid 11-character IFSC code.'),
 }).strict();

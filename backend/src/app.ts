@@ -30,6 +30,7 @@ import { deliveryPartnerApplicationRoutes } from './modules/cityAdmin/deliveryPa
 import { lookupShgCode } from './modules/seller/seller.controller.js';
 import { paymentRoutes } from './modules/payments/payment.routes.js';
 import { merchantRoutes } from './modules/merchant/merchant.routes.js';
+import { cartRoutes } from './modules/cart/cart.routes.js';
 
 // helmet's typings differ between installs under NodeNext (default export may resolve to the module namespace).
 type HelmetFactory = () => express.RequestHandler;
@@ -83,7 +84,12 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({
+  limit: '5mb',
+  verify: (req, _res, buf) => {
+    (req as { rawBody?: string }).rawBody = buf.toString('utf8');
+  },
+}));
 app.use(cookieParser());
 app.use((req, res, next) => {
   const startedAt = Date.now();
@@ -206,6 +212,7 @@ api.use('/notifications', pushNotificationRoutes);
 api.use('/products', productRoutes);
 api.get('/categories', categoriesController);
 api.use('/service-area', settingsRoutes);
+api.use('/cart', cartRoutes);
 api.use('/orders', customerOrderRoutes);
 api.use('/payments', paymentRoutes);
 api.use('/delivery-partners', deliveryPartnerRoutes);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateSlabsStructure } from '../orders/deliveryPricing.service.js';
 
 const policyKeySchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,79}$/, 'Use letters, numbers, underscores, or hyphens for policy keys.');
 
@@ -8,13 +9,63 @@ const localitySchema = z.object({
   deliveryFeePaise: z.number().int().min(0).max(100_000_000).optional(),
 }).strict();
 
+export const deliveryPricingSlabSchema = z.object({
+  label: z.string().trim().max(80).optional(),
+  minDistanceKm: z.number().min(0).max(500),
+  maxDistanceKm: z.number().min(0).max(500).nullable(),
+  customerFeePaise: z.number().int().min(0).max(100_000_000),
+  partnerPayoutPaise: z.number().int().min(0).max(100_000_000),
+}).strict();
+
+export const deliveryPricingConfigSchema = z.object({
+  baseDistanceKm: z.number().min(0.1).max(100).default(3),
+  baseCustomerFeePaise: z.number().int().min(0).max(100_000_000).nullable().default(null),
+  basePartnerPayoutPaise: z.number().int().min(0).max(100_000_000).nullable().default(null),
+  perAdditionalKmCustomerFeePaise: z.number().int().min(0).max(100_000_000).nullable().optional().default(null),
+  perAdditionalKmPartnerPayoutPaise: z.number().int().min(0).max(100_000_000).nullable().optional().default(null),
+  additionalSlabs: z.array(deliveryPricingSlabSchema).max(50).default([]),
+  isActive: z.boolean().default(false),
+  effectiveFrom: z.iso.datetime({ offset: true }).nullable().default(null),
+}).strict().superRefine((cfg, ctx) => {
+  const slabError = validateSlabsStructure(cfg.baseDistanceKm, cfg.additionalSlabs);
+  if (slabError) {
+    ctx.addIssue({ code: 'custom', path: ['additionalSlabs'], message: slabError });
+  }
+  if (cfg.isActive) {
+    if (cfg.baseCustomerFeePaise === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['baseCustomerFeePaise'],
+        message: 'Base customer delivery fee must be set before activating delivery pricing.',
+      });
+    }
+    if (cfg.basePartnerPayoutPaise === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['basePartnerPayoutPaise'],
+        message: 'Base delivery partner payout must be set before activating delivery pricing.',
+      });
+    }
+    if (!cfg.effectiveFrom) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['effectiveFrom'],
+        message: 'An effective date and time is required before activating delivery pricing.',
+      });
+    }
+  }
+});
+
 export const settingsUpdateSchema = z.object({
   businessName: z.string().trim().min(1).max(120),
   phone: z.string().trim().max(30).optional(),
   whatsapp: z.string().trim().max(30).optional(),
+  inAppSupportEnabled: z.boolean().optional(),
   address: z.string().trim().max(500).optional(),
   city: z.string().trim().min(1).max(100),
   state: z.string().trim().min(1).max(100),
+  deliveryPricing: deliveryPricingConfigSchema.optional(),
+  minLineSubtotalPaise: z.number().int().min(0).max(100_000).optional(),
   serviceableLocalities: z.array(localitySchema).max(100),
   pickupEnabled: z.boolean(),
   deliveryEnabled: z.boolean(),

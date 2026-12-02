@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/requireAuth.js';
 import { requireRole } from '../../middleware/requireRole.js';
-import { createCityAdminServiceZoneChangeRequest, listCityAdminRemittanceSummary, settleCityAdminCashRemittance, flagCityAdminProduct, getCityAdminDashboard, getCityAdminProfile, getCityAdminServiceZones, listCityAdminOrders, listCityAdminProducts, listCityAdminSellers, reviewCityAdminProduct } from './cityAdmin.controller.js';
+import { createCityAdminSeller, createCityAdminServiceZoneChangeRequest, listCityAdminRemittanceSummary, settleCityAdminCashRemittance, flagCityAdminProduct, getCityAdminDashboard, getCityAdminProfile, getCityAdminServiceZones, listCityAdminOrders, listCityAdminProducts, listCityAdminSellers, reviewCityAdminProduct, updateCityAdminDeliveryPartnerStatus } from './cityAdmin.controller.js';
 import { listCityAdminDeliveryPartnerApplications, listCityAdminDeliveryPartners, reviewCityAdminDeliveryPartnerApplication } from './deliveryPartnerApplication.controller.js';
 import {
   arbitrateCityAdminReturnDispute,
@@ -26,10 +26,12 @@ cityAdminRoutes.get('/dashboard', getCityAdminDashboard);
 cityAdminRoutes.get('/service-zones', getCityAdminServiceZones);
 cityAdminRoutes.post('/service-zone-change-requests', createCityAdminServiceZoneChangeRequest);
 cityAdminRoutes.get('/sellers', listCityAdminSellers);
+cityAdminRoutes.post('/sellers', createCityAdminSeller);
 cityAdminRoutes.get('/products', listCityAdminProducts);
 cityAdminRoutes.post('/products/:productId/flags', flagCityAdminProduct);
 cityAdminRoutes.patch('/products/:productId/review', reviewCityAdminProduct);
 cityAdminRoutes.get('/delivery-partners', listCityAdminDeliveryPartners);
+cityAdminRoutes.patch('/delivery-partners/:partnerId/status', updateCityAdminDeliveryPartnerStatus);
 cityAdminRoutes.get('/remittance/summary', listCityAdminRemittanceSummary);
 cityAdminRoutes.post('/remittance/settle', settleCityAdminCashRemittance);
 

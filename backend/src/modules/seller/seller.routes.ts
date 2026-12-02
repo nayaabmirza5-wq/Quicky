@@ -15,6 +15,7 @@ import {
   confirmEnrolmentHandler,
   verifyEnrolmentIdHandler,
   verifyGstinHandler,
+  verifyIfscHandler,
   verifyPanHandler,
   lookupShgCode,
   getSellerProfile,
@@ -23,6 +24,7 @@ import {
   listSellerInventoryHistory,
   listSellerOrders,
   listSellerProducts,
+  updateSellerAvailability,
   updateSellerOrderStatus,
   updateSellerProfile,
   uploadSellerOrderInspectionImages,
@@ -37,6 +39,7 @@ sellerRoutes.post('/initiate-enrolment', initiateEnrolmentHandler);
 sellerRoutes.post('/confirm-enrolment', confirmEnrolmentHandler);
 sellerRoutes.post('/verify-enrolment-id', verifyEnrolmentIdHandler);
 sellerRoutes.post('/verify-gstin', verifyGstinHandler);
+sellerRoutes.post('/verify-ifsc', verifyIfscHandler);
 sellerRoutes.post('/onboard', optionalAuth, completeSellerOnboarding);
 sellerRoutes.get('/shg-lookup/:code', lookupShgCode);
 sellerRoutes.get('/shg/:code', lookupShgCode);
@@ -44,6 +47,7 @@ sellerRoutes.get('/profile', requireAuth, getSellerProfile);
 
 sellerRoutes.use(requireAuth, requireRole('seller'));
 sellerRoutes.get('/dashboard', getSellerDashboard);
+sellerRoutes.patch('/availability', updateSellerAvailability);
 sellerRoutes.get('/settlements', getSellerSettlements);
 sellerRoutes.patch('/profile', updateSellerProfile);
 sellerRoutes.get('/products', listSellerProducts);

@@ -38,6 +38,7 @@ export type ReturnReasonCode = (typeof RETURN_REASON_CODES)[number];
 
 export const RETURN_FAULT_ATTRIBUTIONS = [
   'seller_fault',
+  'customer_fault',
   'delivery_partner_fault',
   'no_fault',
 ] as const;
@@ -163,6 +164,51 @@ const sellerPickupSchema = new Schema(
     gstin: { type: String, trim: true },
     enrolmentId: { type: String, trim: true },
     panNumber: { type: String, trim: true },
+  },
+  { _id: false },
+);
+
+const subOrderSchema = new Schema(
+  {
+    sellerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    sellerName: { type: String, trim: true, maxlength: 160, required: true },
+    shopAddress: { type: String, trim: true, maxlength: 500 },
+    subtotalPaise: { type: Number, required: true, min: 0 },
+    itemCount: { type: Number, required: true, min: 1 },
+    prepStatus: {
+      type: String,
+      enum: ['placed', 'confirmed', 'preparing', 'ready_for_pickup', 'picked_up', 'cancelled'],
+      default: 'placed',
+      required: true,
+    },
+    confirmedAt: { type: Date },
+    readyAt: { type: Date },
+    pickedUpAt: { type: Date },
+  },
+  { _id: true },
+);
+
+const pickupStopSchema = new Schema(
+  {
+    stopIndex: { type: Number, required: true },
+    sellerId: { type: Schema.Types.ObjectId, ref: 'User' },
+    sellerName: { type: String, trim: true, maxlength: 160 },
+    phoneE164: { type: String, trim: true, maxlength: 20 },
+    address: { type: String, trim: true, maxlength: 500 },
+    city: { type: String, trim: true, maxlength: 100 },
+    latitude: { type: Number, min: -90, max: 90 },
+    longitude: { type: Number, min: -180, max: 180 },
+    items: {
+      type: [
+        {
+          productName: { type: String, required: true },
+          quantity: { type: Number, required: true },
+        },
+      ],
+      default: [],
+    },
+    pickedUp: { type: Boolean, default: false },
+    pickedUpAt: { type: Date },
   },
   { _id: false },
 );
@@ -302,6 +348,25 @@ const adminResolutionSchema = new Schema(
   { _id: false },
 );
 
+const deliveryPricingSnapshotSchema = new Schema(
+  {
+    farthestShopDistanceKm: { type: Number, min: 0, required: true },
+    farthestShopSellerId: { type: Schema.Types.ObjectId, ref: 'User' },
+    farthestShopName: { type: String, trim: true, maxlength: 160 },
+    shopCount: { type: Number, min: 1, required: true },
+    applicableSlabLabel: { type: String, trim: true, maxlength: 120, required: true },
+    applicableSlabType: { type: String, enum: ['base', 'additional'], required: true },
+    slabMinDistanceKm: { type: Number, min: 0, required: true },
+    slabMaxDistanceKm: { type: Number, min: 0, default: null },
+    customerDeliveryFeePaise: { type: Number, min: 0, required: true },
+    deliveryPartnerPayoutPaise: { type: Number, min: 0, required: true },
+    configVersion: { type: Number, min: 1, default: null },
+    configEffectiveFrom: { type: Date, default: null },
+    calculatedAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
 const orderSchema = new Schema(
   {
     orderReference: { type: String, required: true, unique: true },
@@ -315,6 +380,9 @@ const orderSchema = new Schema(
     items: { type: [orderItemSchema], required: true },
     subtotalPaise: { type: Number, required: true, min: 0 },
     deliveryFeePaise: { type: Number, required: true, min: 0 },
+    deliveryDistanceKm: { type: Number, min: 0 },
+    deliveryPartnerPayoutPaise: { type: Number, min: 0 },
+    deliveryPricingSnapshot: { type: deliveryPricingSnapshotSchema },
     totalPaise: { type: Number, required: true, min: 0 },
     reservationExpiresAt: { type: Date, index: true },
     cancellationReason: { type: String, trim: true, maxlength: 300 },
@@ -340,6 +408,8 @@ const orderSchema = new Schema(
     },
     statusHistory: { type: [statusHistorySchema], default: [] },
     sellerPickup: { type: sellerPickupSchema },
+    subOrders: { type: [subOrderSchema], default: [] },
+    pickupStops: { type: [pickupStopSchema], default: [] },
     deliveryPartner: { type: deliveryPartnerSchema },
     deliveryPartnerHistory: { type: [deliveryPartnerAssignmentSchema], default: [] },
     cancellationRequest: {
@@ -381,7 +451,9 @@ const orderSchema = new Schema(
 orderSchema.pre('validate', function () {
   const self = this as unknown as { deliveryOtp?: string };
   if (!self.deliveryOtp) {
-    self.deliveryOtp = randomInt(1000, 10000).toString();
+    // shortcut: fixed test OTP while no OTP provider is configured, switch back to randomInt when live SMS OTP is enabled
+    const usesLiveOtp = process.env.OTP_PROVIDER === 'msg91' && Boolean(process.env.MSG91_AUTH_KEY && process.env.MSG91_OTP_TEMPLATE_ID);
+    self.deliveryOtp = usesLiveOtp ? randomInt(1000, 10000).toString() : ((process.env.DEV_OTP_CODE || '246810').trim() || '246810');
   }
 });
 

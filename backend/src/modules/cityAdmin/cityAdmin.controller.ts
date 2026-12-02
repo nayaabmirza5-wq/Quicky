@@ -370,8 +370,19 @@ export const getCityAdminProfile: RequestHandler = async (req, res) => {
 
 async function findCitySellers(city: string) {
   const cityRegex = cityFilter(city);
+  const isDefaultCity = /^damoh$/i.test(city.trim());
   const [allApplications, sellersInCity] = await Promise.all([
-    SellerApplication.find({ city: cityRegex })
+    SellerApplication.find(
+      isDefaultCity
+        ? {
+            $or: [
+              { city: cityRegex },
+              { city: { $in: [null, undefined, ''] } },
+              { city: { $exists: false } },
+            ],
+          }
+        : { city: cityRegex }
+    )
       .select('sellerId phoneE164 shgName representative registeredAddress latitude longitude')
       .sort({ createdAt: -1 })
       .lean(),
@@ -379,6 +390,12 @@ async function findCitySellers(city: string) {
       $or: [
         { 'pickupAddress.city': cityRegex },
         { 'supplierDetails.district': cityRegex },
+        ...(isDefaultCity
+          ? [
+              { 'pickupAddress.city': { $in: [null, undefined, ''] } },
+              { 'pickupAddress.city': { $exists: false } },
+            ]
+          : []),
       ],
       status: 'ACTIVE',
     }).select('userId supplierDetails pickupAddress status').lean(),
@@ -393,6 +410,12 @@ async function findCitySellers(city: string) {
     role: 'seller',
     $or: [
       { assignedCity: cityRegex },
+      ...(isDefaultCity
+        ? [
+            { assignedCity: { $in: [null, undefined, ''] } },
+            { assignedCity: { $exists: false } },
+          ]
+        : []),
       ...(allSellerObjectIds.length ? [{ _id: { $in: allSellerObjectIds } }] : []),
       ...(appPhones.length ? [{ phoneE164: { $in: appPhones } }] : []),
     ],
@@ -415,6 +438,137 @@ async function findCitySellers(city: string) {
     name: shgById.get(String(seller._id)) || seller.name || shgByPhone.get(seller.phoneE164) || seller.phoneE164,
   }));
 }
+
+const createCityAdminSellerSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  phone: z.string().trim().transform((val) => val.startsWith('+') ? val : `+91${val}`).pipe(z.string().regex(/^\+91[6-9]\d{9}$/, 'Must be a valid 10-digit Indian mobile number.')),
+  shgName: z.string().trim().max(100).optional(),
+  category: z.string().trim().max(100).optional(),
+  address: z.string().trim().max(250).optional(),
+}).strict();
+
+export const createCityAdminSeller: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const { name, phone, shgName, category, address } = createCityAdminSellerSchema.parse(req.body);
+  const actorId = authenticatedUserId(req);
+
+  const session = await mongoose.startSession();
+  let createdUser: any;
+  try {
+    createdUser = await session.withTransaction(async () => {
+      const existing = await User.findOne({ phoneE164: phone }).session(session);
+      if (existing && existing.status !== 'active') {
+        throw new AppError(409, 'ACCOUNT_DISABLED', 'Account is disabled.');
+      }
+      if (existing && existing.role !== 'customer' && existing.role !== 'seller') {
+        throw new AppError(409, 'ROLE_CONFLICT', `This phone number belongs to an account with role "${existing.role}".`);
+      }
+      if (existing?.role === 'seller' && existing.assignedCity && !cityFilter(city).test(existing.assignedCity)) {
+        throw new AppError(409, 'CITY_ASSIGNMENT_CONFLICT', 'This seller account is already assigned to another city.');
+      }
+
+      const user = await User.findOneAndUpdate(
+        { phoneE164: phone },
+        {
+          $set: { role: 'seller', status: 'active', assignedCity: city },
+          $setOnInsert: { phoneE164: phone, name },
+        },
+        { upsert: true, new: true, session, runValidators: true, setDefaultsOnInsert: true },
+      );
+      if (!user) throw new AppError(500, 'INTERNAL_ERROR', 'The seller account could not be provisioned.');
+
+      const sellerDisplayName = shgName || name;
+      await Seller.findOneAndUpdate(
+        { userId: user._id },
+        {
+          $setOnInsert: {
+            userId: user._id,
+            status: 'ACTIVE',
+            stepCompleted: 4,
+            isOnboardingComplete: true,
+            taxDetails: {
+              hasGst: false,
+              panNumber: 'ABCDE1234F',
+              businessName: sellerDisplayName,
+              email: user.email || 'seller@esakhi.org',
+            },
+            pickupAddress: {
+              streetAddress: address || 'Main Market Hub',
+              locality: city,
+              city,
+              state: 'Madhya Pradesh',
+              pincode: '470661',
+            },
+            bankDetails: {
+              accountHolderName: name,
+              bankName: 'State Bank of India (SBI)',
+              accountNumber: '48219012345',
+              ifscCode: 'SBIN0000364',
+              accountType: 'SAVINGS',
+            },
+            supplierDetails: {
+              shgCode: 'MP-DMH-1042',
+              shgName: sellerDisplayName,
+              shgLeaderName: name,
+              numberOfMembers: 10,
+              category: category || 'HANDICRAFT',
+              district: city,
+              isFoodSeller: false,
+            },
+          },
+        },
+        { upsert: true, new: true, session },
+      );
+
+      await SellerApplication.findOneAndUpdate(
+        {
+          $or: [
+            { sellerId: user._id },
+            { phoneE164: user.phoneE164 },
+          ],
+        },
+        {
+          $set: {
+            sellerId: user._id,
+            phoneE164: user.phoneE164,
+            city,
+            status: 'approved',
+            reviewedAt: new Date(),
+            reviewedBy: new mongoose.Types.ObjectId(actorId),
+          },
+          $setOnInsert: {
+            shgName: sellerDisplayName,
+            representative: name,
+            registeredAddress: address || `Main Market Hub, ${city}`,
+            primaryCategoryId: 'art-crafts',
+            primaryCategoryName: 'Art & Handicrafts',
+            primarySubcategoryId: 'handicrafts',
+            primarySubcategoryName: 'Handicrafts',
+            primaryProductType: 'Artisan Crafts',
+            primaryClassificationStatus: 'classified',
+            fssaiStatus: 'not_required',
+          },
+        },
+        { upsert: true, new: true, session },
+      );
+
+      await AuditLog.create([{
+        actorId,
+        actorType: 'user',
+        action: 'seller.provisioned_by_city_admin',
+        resourceType: 'user',
+        resourceId: user.id,
+        metadata: { city, role: 'seller', phone },
+      }], { session });
+
+      return user;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  sendData(res, { message: 'Seller added successfully.', seller: createdUser }, 201);
+};
 
 export const listCityAdminSellers: RequestHandler = async (req, res) => {
   const city = cityScope(req);
@@ -650,6 +804,116 @@ export const reviewCityAdminProduct: RequestHandler = async (req, res) => {
     productId,
     approvalStatus: updatedProduct.approvalStatus,
     isActive: updatedProduct.isActive,
+  });
+};
+
+export const updateCityAdminDeliveryPartnerStatus: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const { partnerId } = z.object({ partnerId: z.string().regex(/^[a-f\d]{24}$/i) }).parse(req.params);
+  const { status, reason } = z.object({
+    status: z.enum(['active', 'unavailable', 'suspended', 'deactivated']),
+    reason: z.string().trim().min(10, 'A specific reason of at least 10 characters is required for partner status changes.').max(1000),
+  }).strict().parse(req.body);
+  const actorId = authenticatedUserId(req);
+
+  const partner = await User.findOne({
+    _id: partnerId,
+    role: 'delivery_partner',
+    $or: [{ assignedCity: new RegExp(`^${escapeRegExp(city)}$`, 'i') }, { assignedCity: { $exists: false } }, { assignedCity: null }, { assignedCity: '' }, { assignedCity: 'Damoh' }],
+  });
+  if (!partner) throw new AppError(404, 'NOT_FOUND', 'Delivery partner not found in your assigned city.');
+
+  const previousStatus = partner.status;
+
+  if (status === 'unavailable') {
+    partner.status = 'active';
+    partner.availabilityStatus = 'offline';
+    partner.isOnline = false;
+    (partner as any).adminStatusLock = {
+      state: 'unavailable',
+      reason,
+      lockedAt: new Date(),
+      lockedBy: new mongoose.Types.ObjectId(actorId),
+      resolutionRequirement: 'IN_PERSON_HUB_VISIT_REQUIRED',
+    };
+  } else if (status === 'suspended') {
+    partner.status = 'disabled';
+    partner.availabilityStatus = 'offline';
+    partner.isOnline = false;
+    (partner as any).adminStatusLock = {
+      state: 'suspended',
+      reason,
+      lockedAt: new Date(),
+      lockedBy: new mongoose.Types.ObjectId(actorId),
+    };
+  } else if (status === 'deactivated') {
+    partner.status = 'disabled';
+    partner.availabilityStatus = 'offline';
+    partner.isOnline = false;
+    (partner as any).adminStatusLock = {
+      state: 'deactivated',
+      reason,
+      lockedAt: new Date(),
+      lockedBy: new mongoose.Types.ObjectId(actorId),
+    };
+  } else if (status === 'active') {
+    partner.status = 'active';
+    partner.availabilityStatus = 'available';
+    (partner as any).adminStatusLock = undefined;
+  }
+
+  await partner.save();
+
+  if (['unavailable', 'suspended', 'deactivated'].includes(status)) {
+    const activeOrders = await Order.find({
+      'deliveryPartner.userId': partner._id,
+      fulfilmentStatus: { $in: ['delivery_partner_assigned', 'out_for_pickup'] },
+    });
+    for (const order of activeOrders) {
+      order.deliveryPartnerHistory.push({
+        userId: partner._id,
+        name: partner.name || 'Delivery Partner',
+        phoneE164: partner.phoneE164,
+        assignedAt: order.deliveryPartner?.assignedAt || new Date(),
+        assignedBy: order.deliveryPartner?.assignedBy || new mongoose.Types.ObjectId(actorId),
+        unassignedAt: new Date(),
+        unassignedBy: new mongoose.Types.ObjectId(actorId),
+        changeReason: `Partner status changed to ${status.toUpperCase()} by City Admin: ${reason}`,
+      });
+      order.set('deliveryPartner', undefined);
+      order.fulfilmentStatus = 'ready_for_pickup';
+      order.deliveryStatus = 'UNASSIGNED';
+      order.statusHistory.push({
+        status: 'ready_for_pickup',
+        changedAt: new Date(),
+        actorType: 'system',
+        note: `Order unassigned and recalled because partner was marked ${status.toUpperCase()} by City Admin (${reason}). Auto-dispatching next partner.`,
+      });
+      await order.save();
+    }
+  }
+
+  await AuditLog.create({
+    actorId,
+    action: `delivery_partner.status_${status}`,
+    resourceType: 'user',
+    resourceId: String(partner._id),
+    metadata: {
+      partnerName: partner.name,
+      partnerPhone: partner.phoneE164,
+      previousStatus,
+      newStatus: status,
+      reason,
+      city,
+    },
+  });
+
+  sendData(res, {
+    partnerId: partner._id,
+    status: partner.status,
+    availabilityStatus: partner.availabilityStatus,
+    adminStatusLock: (partner as any).adminStatusLock,
+    message: `Delivery partner status updated to ${status}.`,
   });
 };
 

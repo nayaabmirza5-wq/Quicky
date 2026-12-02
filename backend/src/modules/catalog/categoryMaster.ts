@@ -47,13 +47,17 @@ export const categoryMaster = [
   },
   {
     categoryId: 'food-items',
-    categoryName: 'Food Items',
+    categoryName: 'Food & Grocery',
     icon: 'food',
     subcategories: [
-      { subcategoryId: 'papad-snacks', subcategoryName: 'Papad & Snacks' },
-      { subcategoryId: 'pickles-preserves', subcategoryName: 'Pickles & Preserves' },
-      { subcategoryId: 'grains-pulses-spices', subcategoryName: 'Grains, Pulses & Spices' },
-      { subcategoryId: 'honey-dairy-products', subcategoryName: 'Honey & Dairy Products' },
+      { subcategoryId: 'chips-namkeen-snacks', subcategoryName: 'Chips, Kurkure, Namkeen & Packaged Snacks' },
+      { subcategoryId: 'chocolates-biscuits-sweets', subcategoryName: 'Chocolates, Biscuits & Sweets' },
+      { subcategoryId: 'daily-grocery-staples', subcategoryName: 'Atta, Dal, Rice, Oil & Kirana Staples' },
+      { subcategoryId: 'papad-snacks', subcategoryName: 'Papad & Local Snacks' },
+      { subcategoryId: 'pickles-preserves', subcategoryName: 'Pickles, Chutneys & Murabba' },
+      { subcategoryId: 'grains-pulses-spices', subcategoryName: 'Spices, Masala & Seasonings' },
+      { subcategoryId: 'beverages-tea-coffee', subcategoryName: 'Tea, Coffee & Cold Beverages' },
+      { subcategoryId: 'honey-dairy-products', subcategoryName: 'Honey, Ghee & Dairy Products' },
     ],
   },
   {
@@ -80,7 +84,24 @@ export interface CategorySelection {
   isFoodProduct: boolean;
 }
 
-export function getCategoryHierarchy() {
+export interface HierarchyCategory {
+  categoryId: string;
+  categoryName: string;
+  icon: string;
+  subcategories: Array<{
+    subcategoryId: string;
+    subcategoryName: string;
+    productTypes: Array<{
+      productTypeId: string;
+      productType: string;
+      isFoodProduct: boolean;
+      classificationStatus: string;
+      reviewNote?: string;
+    }>;
+  }>;
+}
+
+export function getCategoryHierarchy(): HierarchyCategory[] {
   return categoryMaster.map((category) => ({
     ...category,
     subcategories: category.subcategories.map((subcategory) => ({

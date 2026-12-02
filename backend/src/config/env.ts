@@ -1,10 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
-const DEFAULT_ATLAS_URI = 'mongodb+srv://mnayaab141_db_user:2sWHcnAvTTgSckxD@cluster0.sc3agyn.mongodb.net/Esakhi?retryWrites=true&w=majority';
-const DEFAULT_ACCESS_SECRET = '2eaeab1688efbfea01d62caf8d086800f502dc966864ae878463089b059a0b36a73eb1c7e2725df82920bad09fc6a9f94473aa16134fa8c2260aef54402f4bfd';
-const DEFAULT_REFRESH_SECRET = 'c35f055cd9bc7233f96d60d4e27bba06d12f5f58e97afba6605ef901ee0065bb6158e677058f542323d40826d085813fbff056a32671865992fbc3b3c6cb391a';
-
 function cleanEnvString(val: unknown): string | undefined {
   if (typeof val !== 'string') return undefined;
   const trimmed = val.trim().replace(/^["']+|["']+$/g, '').trim();
@@ -30,11 +26,11 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).catch('development').default('development'),
   PORT: z.coerce.number().int().min(1).max(65_535).catch(5000).default(5000),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).catch(1).default(1),
-  MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//).catch(DEFAULT_ATLAS_URI).default(DEFAULT_ATLAS_URI),
+  MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//, 'Set MONGODB_URI in backend/.env.'),
   CLIENT_ORIGINS: z.string().default('http://localhost:5173,https://esakhi-six.vercel.app'),
   GEOCODER_BASE_URL: z.string().url().catch('https://photon.komoot.io').default('https://photon.komoot.io'),
-  JWT_ACCESS_SECRET: z.string().regex(/^[a-fA-F0-9]{128}$/, 'Use 64 random bytes encoded as 128 hex characters.').catch(DEFAULT_ACCESS_SECRET).default(DEFAULT_ACCESS_SECRET),
-  JWT_REFRESH_SECRET: z.string().regex(/^[a-fA-F0-9]{128}$/, 'Use a different 64 random bytes encoded as 128 hex characters.').catch(DEFAULT_REFRESH_SECRET).default(DEFAULT_REFRESH_SECRET),
+  JWT_ACCESS_SECRET: z.string().regex(/^[a-fA-F0-9]{128}$/, 'Use 64 random bytes encoded as 128 hex characters.'),
+  JWT_REFRESH_SECRET: z.string().regex(/^[a-fA-F0-9]{128}$/, 'Use a different 64 random bytes encoded as 128 hex characters.'),
   JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(30).catch(7).default(7),
   OTP_PROVIDER: z.string().optional(),
   DEV_OTP_CODE: z.string().regex(/^\d{6}$/).catch('246810').default('246810'),

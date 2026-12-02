@@ -61,10 +61,15 @@ export const CustomerReturnAndCancelPanel: React.FC<{
   onOrderUpdated: (updated: Order) => void;
 }> = ({ order, onOrderUpdated }) => {
   const [bankAccount, setBankAccount] = useState<CustomerBankAccount | null>(null);
+  const [customerPhone, setCustomerPhone] = useState(order.customerPhoneE164 || '');
+  const [refundDetailsComplete, setRefundDetailsComplete] = useState(false);
+  const [missingRefundFields, setMissingRefundFields] = useState<string[]>([]);
   const [loadingBank, setLoadingBank] = useState(false);
   const [showBankForm, setShowBankForm] = useState(false);
+  const [refundMethod, setRefundMethod] = useState<'bank' | 'upi'>('bank');
   const [bankForm, setBankForm] = useState({
-    accountHolderName: order.customerName || '',
+    fullName: order.customerName && !/^User \d{4}$/.test(order.customerName) ? order.customerName : '',
+    accountHolderName: order.customerName && !/^User \d{4}$/.test(order.customerName) ? order.customerName : '',
     accountNumber: '',
     ifscCode: '',
     bankName: '',
@@ -102,16 +107,21 @@ export const CustomerReturnAndCancelPanel: React.FC<{
       .then((res) => {
         if (!mounted) return;
         setBankAccount(res.bankAccount);
-        if (res.bankAccount?.accountHolderName) {
-          setBankForm((prev) => ({
-            ...prev,
-            accountHolderName: res.bankAccount.accountHolderName || prev.accountHolderName,
-            accountNumber: res.bankAccount.accountNumber || '',
-            ifscCode: res.bankAccount.ifscCode || '',
-            bankName: res.bankAccount.bankName || '',
-            upiId: res.bankAccount.upiId || '',
-          }));
-        }
+        setCustomerPhone(res.customerPhone || order.customerPhoneE164 || '');
+        setRefundDetailsComplete(Boolean(res.refundDetailsComplete));
+        setMissingRefundFields(res.missingRefundFields ?? []);
+        const hasBank = Boolean(res.bankAccount?.accountNumber && res.bankAccount?.ifscCode);
+        const hasUpi = Boolean(res.bankAccount?.upiId);
+        if (!hasBank && hasUpi) setRefundMethod('upi');
+        setBankForm((prev) => ({
+          ...prev,
+          fullName: res.customerName || prev.fullName,
+          accountHolderName: res.bankAccount?.accountHolderName || res.customerName || prev.accountHolderName,
+          accountNumber: res.bankAccount?.accountNumber || '',
+          ifscCode: res.bankAccount?.ifscCode || '',
+          bankName: res.bankAccount?.bankName || '',
+          upiId: res.bankAccount?.upiId || '',
+        }));
       })
       .catch(() => undefined)
       .finally(() => {
@@ -120,7 +130,7 @@ export const CustomerReturnAndCancelPanel: React.FC<{
     return () => {
       mounted = false;
     };
-  }, [isDelivered, isReturnLifecycle]);
+  }, [isDelivered, isReturnLifecycle, order.customerPhoneE164]);
 
   // Calculate return window (Valid up to 4 days post-status DELIVERED)
   const deliveredEntry = [...(order.statusHistory ?? [])]
@@ -135,20 +145,47 @@ export const CustomerReturnAndCancelPanel: React.FC<{
 
   const handleSaveBankAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavingBank(true);
     setFeedback(null);
+    if (!bankForm.fullName.trim() || bankForm.fullName.trim().length < 2) {
+      setFeedback({ type: 'error', text: 'Customer full name is required before proceeding with refunds.' });
+      return;
+    }
+    if (!customerPhone.trim()) {
+      setFeedback({ type: 'error', text: 'A verified registered mobile number is required for refunds.' });
+      return;
+    }
+    if (refundMethod === 'bank') {
+      if (!bankForm.accountHolderName.trim() || !bankForm.accountNumber.trim() || !bankForm.ifscCode.trim()) {
+        setFeedback({ type: 'error', text: 'Account holder name, account number, and IFSC code are required for bank refunds.' });
+        return;
+      }
+    } else if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(bankForm.upiId.trim())) {
+      setFeedback({ type: 'error', text: 'Please enter a valid UPI ID (e.g. name@upi).' });
+      return;
+    }
+
+    setSavingBank(true);
     try {
-      const res = await api.upsertCustomerBankAccount(bankForm);
+      const res = await api.upsertCustomerBankAccount({
+        fullName: bankForm.fullName.trim(),
+        accountHolderName: refundMethod === 'bank' ? bankForm.accountHolderName.trim() : bankForm.fullName.trim(),
+        accountNumber: refundMethod === 'bank' ? bankForm.accountNumber.trim() : '',
+        ifscCode: refundMethod === 'bank' ? bankForm.ifscCode.trim().toUpperCase() : '',
+        bankName: refundMethod === 'bank' ? bankForm.bankName.trim() : '',
+        upiId: bankForm.upiId.trim(),
+      });
       setBankAccount(res.bankAccount);
+      setRefundDetailsComplete(Boolean(res.refundDetailsComplete));
+      setMissingRefundFields(res.missingRefundFields ?? []);
       setShowBankForm(false);
       setFeedback({
         type: 'success',
-        text: 'Bank account linked and verified for Returns & Refunds!',
+        text: 'Mandatory refund details saved! You can now proceed with your return & refund request.',
       });
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to link bank account.',
+        text: err instanceof Error ? err.message : 'Failed to save refund details.',
       });
     } finally {
       setSavingBank(false);
@@ -226,22 +263,21 @@ export const CustomerReturnAndCancelPanel: React.FC<{
           {feedback.text}
         </div>
       )}
-      {/* CASE B: POST-DELIVERY RETURN REQUEST (2-4 Day Return Window & Bank Account Prerequisite) */}
+      {/* CASE B: POST-DELIVERY RETURN REQUEST (2-4 Day Return Window & Mandatory Refund Details Prerequisite) */}
       {isDelivered && (
         <div
+          className="q-card"
           style={{
             padding: '16px',
-            borderRadius: 12,
-            background: '#F8FAFC',
-            border: '1px solid #E2E8F0',
+            borderRadius: 14,
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 800, color: '#1E293B' }}>
-                🔄 Post-Delivery Return & Refund Protection
+              <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--q-text-heading, #1E293B)' }}>
+                🔄 Post-Delivery Return &amp; Refund Protection
               </div>
-              <div style={{ fontSize: 12, color: '#475569', marginTop: 3 }}>
+              <div style={{ fontSize: 12, color: 'var(--q-text-body, #475569)', marginTop: 3 }}>
                 Eligible within 2–4 days post-delivery ({isReturnWindowExpired ? 'Expired' : `${remainingDays} day(s) remaining in window`}).
               </div>
             </div>
@@ -249,42 +285,46 @@ export const CustomerReturnAndCancelPanel: React.FC<{
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <button
                 type="button"
-                className="secondary"
-                style={{ fontSize: 12 }}
+                className="q-btn q-btn-secondary q-btn-sm"
                 onClick={() => setShowBankForm((v) => !v)}
               >
-                🏦 {bankAccount?.verified ? `Bank Linked (${bankAccount.bankName})` : 'Link Bank Account'}
+                {refundDetailsComplete
+                  ? `Refund Details Saved (${bankAccount?.upiId && !bankAccount?.accountNumber ? bankAccount.upiId : bankAccount?.bankName || 'Bank Linked'})`
+                  : 'Add Refund Details'}
               </button>
 
               <button
                 type="button"
-                disabled={!bankAccount?.verified || isReturnWindowExpired}
-                onClick={() => setShowReturnModal(true)}
-                style={{
-                  padding: '9px 16px',
-                  borderRadius: 8,
-                  border: 'none',
-                  background: !bankAccount?.verified || isReturnWindowExpired ? '#CBD5E1' : '#7C2D12',
-                  color: '#FFFFFF',
-                  fontWeight: 700,
-                  cursor: !bankAccount?.verified || isReturnWindowExpired ? 'not-allowed' : 'pointer',
+                className="q-btn q-btn-primary q-btn-sm"
+                disabled={isReturnWindowExpired}
+                onClick={() => {
+                  if (!refundDetailsComplete) {
+                    setShowBankForm(true);
+                    setFeedback({
+                      type: 'error',
+                      text: `Please complete all mandatory refund details first${missingRefundFields.length ? `: ${missingRefundFields.join(', ')}` : ''}.`,
+                    });
+                    return;
+                  }
+                  setShowReturnModal(true);
                 }}
               >
-                Request Return & Refund
+                Request Return &amp; Refund
               </button>
             </div>
           </div>
 
-          {/* Prerequisite 1 Banner: Unlinked Bank Account */}
-          {!loadingBank && !bankAccount?.verified && (
+          {/* Prerequisite 1 Banner: Incomplete Mandatory Refund Details */}
+          {!loadingBank && !refundDetailsComplete && (
             <div
+              className="q-alert"
               style={{
                 marginTop: 12,
                 padding: '10px 14px',
-                borderRadius: 8,
-                background: '#FEF3C7',
-                border: '1px solid #F59E0B',
-                color: '#92400E',
+                borderRadius: 10,
+                background: 'var(--q-pending-bg, #FEF3C7)',
+                border: '1px solid var(--q-pending-border, #F59E0B)',
+                color: 'var(--q-pending, #92400E)',
                 fontSize: 13,
                 fontWeight: 700,
                 display: 'flex',
@@ -294,22 +334,16 @@ export const CustomerReturnAndCancelPanel: React.FC<{
                 gap: 8,
               }}
             >
-              <span>⚠️ Link your Bank Account to proceed with Returns & Refunds.</span>
+              <span>
+                ⚠️ Complete mandatory refund details (Full Name, Registered Mobile, and Bank Account or UPI ID) before requesting a return.
+                {missingRefundFields.length > 0 ? ` Missing: ${missingRefundFields.join(', ')}.` : ''}
+              </span>
               <button
                 type="button"
+                className="q-btn q-btn-primary q-btn-sm"
                 onClick={() => setShowBankForm(true)}
-                style={{
-                  background: '#D97706',
-                  color: '#FFF',
-                  border: 'none',
-                  borderRadius: 6,
-                  padding: '6px 12px',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
               >
-                + Link Bank Account Now
+                + Complete Refund Details
               </button>
             </div>
           )}
@@ -321,9 +355,9 @@ export const CustomerReturnAndCancelPanel: React.FC<{
                 marginTop: 12,
                 padding: '10px 14px',
                 borderRadius: 8,
-                background: '#FEE2E2',
-                border: '1px solid #EF4444',
-                color: '#991B1B',
+                background: 'var(--q-error-bg, #FEE2E2)',
+                border: '1px solid var(--q-error-border, #EF4444)',
+                color: 'var(--q-error, #991B1B)',
                 fontSize: 13,
                 fontWeight: 700,
               }}
@@ -332,74 +366,125 @@ export const CustomerReturnAndCancelPanel: React.FC<{
             </div>
           )}
 
-          {/* Inline Bank Account Link Form */}
+          {/* Inline Mandatory Refund Details Form (Full Name, Registered Mobile, Bank OR UPI) */}
           {showBankForm && (
             <form
               onSubmit={handleSaveBankAccount}
               style={{
                 marginTop: 14,
                 padding: 14,
-                borderRadius: 10,
-                background: '#FFFFFF',
-                border: '1px solid #CBD5E1',
+                borderRadius: 12,
+                background: 'var(--q-surface-muted, #FFFFFF)',
+                border: '1px solid var(--q-border-strong, #CBD5E1)',
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
                 gap: 10,
               }}
             >
-              <div style={{ gridColumn: '1 / -1', fontSize: 13, fontWeight: 800, color: '#0F172A' }}>
-                🏦 Link Customer Bank Account for Automated Refund Disbursements
+              <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--q-text-heading, #0F172A)' }}>
+                  Mandatory Customer Refund Details
+                </span>
+                <div style={{ display: 'inline-flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`q-btn q-btn-sm ${refundMethod === 'bank' ? 'q-btn-primary' : 'q-btn-secondary'}`}
+                    onClick={() => setRefundMethod('bank')}
+                  >
+                    Bank Account
+                  </button>
+                  <button
+                    type="button"
+                    className={`q-btn q-btn-sm ${refundMethod === 'upi' ? 'q-btn-primary' : 'q-btn-secondary'}`}
+                    onClick={() => setRefundMethod('upi')}
+                  >
+                    UPI ID
+                  </button>
+                </div>
               </div>
-              <label style={{ fontSize: 12 }}>
-                Account Holder Name *
+
+              <label className="q-field" style={{ fontSize: 12 }}>
+                <span className="q-field-label">Customer Full Name *</span>
                 <input
+                  className="q-input"
                   required
-                  value={bankForm.accountHolderName}
-                  onChange={(e) => setBankForm({ ...bankForm, accountHolderName: e.target.value })}
-                  placeholder="e.g. Riya Sharma"
+                  value={bankForm.fullName}
+                  onChange={(e) => setBankForm({ ...bankForm, fullName: e.target.value })}
+                  placeholder="Enter your full name"
                 />
               </label>
-              <label style={{ fontSize: 12 }}>
-                Bank Name *
+
+              <label className="q-field" style={{ fontSize: 12 }}>
+                <span className="q-field-label">Registered Mobile Number *</span>
                 <input
-                  required
-                  value={bankForm.bankName}
-                  onChange={(e) => setBankForm({ ...bankForm, bankName: e.target.value })}
-                  placeholder="e.g. State Bank of India"
+                  className="q-input"
+                  readOnly
+                  value={customerPhone || 'Not linked'}
                 />
               </label>
-              <label style={{ fontSize: 12 }}>
-                Account Number *
-                <input
-                  required
-                  value={bankForm.accountNumber}
-                  onChange={(e) => setBankForm({ ...bankForm, accountNumber: e.target.value })}
-                  placeholder="e.g. 309812349876"
-                />
-              </label>
-              <label style={{ fontSize: 12 }}>
-                IFSC Code *
-                <input
-                  required
-                  value={bankForm.ifscCode}
-                  onChange={(e) => setBankForm({ ...bankForm, ifscCode: e.target.value.toUpperCase() })}
-                  placeholder="e.g. SBIN0000342"
-                />
-              </label>
-              <label style={{ fontSize: 12 }}>
-                UPI ID (Optional)
-                <input
-                  value={bankForm.upiId}
-                  onChange={(e) => setBankForm({ ...bankForm, upiId: e.target.value })}
-                  placeholder="e.g. customer@sbi"
-                />
-              </label>
-              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-                <button type="submit" disabled={savingBank}>
-                  {savingBank ? 'Verifying…' : '✓ Save & Verify Bank'}
-                </button>
-                <button type="button" className="secondary" onClick={() => setShowBankForm(false)}>
+
+              {refundMethod === 'bank' ? (
+                <>
+                  <label className="q-field" style={{ fontSize: 12 }}>
+                    <span className="q-field-label">Account Holder Name *</span>
+                    <input
+                      className="q-input"
+                      required
+                      value={bankForm.accountHolderName}
+                      onChange={(e) => setBankForm({ ...bankForm, accountHolderName: e.target.value })}
+                      placeholder="e.g. Riya Sharma"
+                    />
+                  </label>
+                  <label className="q-field" style={{ fontSize: 12 }}>
+                    <span className="q-field-label">Account Number *</span>
+                    <input
+                      className="q-input"
+                      required
+                      value={bankForm.accountNumber}
+                      onChange={(e) => setBankForm({ ...bankForm, accountNumber: e.target.value.replace(/\s/g, '') })}
+                      placeholder="e.g. 309812349876"
+                    />
+                  </label>
+                  <label className="q-field" style={{ fontSize: 12 }}>
+                    <span className="q-field-label">IFSC Code *</span>
+                    <input
+                      className="q-input"
+                      required
+                      maxLength={11}
+                      value={bankForm.ifscCode}
+                      onChange={(e) => setBankForm({ ...bankForm, ifscCode: e.target.value.toUpperCase() })}
+                      placeholder="e.g. SBIN0000342"
+                    />
+                  </label>
+                  <label className="q-field" style={{ fontSize: 12 }}>
+                    <span className="q-field-label">Bank Name (optional)</span>
+                    <input
+                      className="q-input"
+                      value={bankForm.bankName}
+                      onChange={(e) => setBankForm({ ...bankForm, bankName: e.target.value })}
+                      placeholder="e.g. State Bank of India"
+                    />
+                  </label>
+                </>
+              ) : (
+                <label className="q-field" style={{ fontSize: 12, gridColumn: '1 / -1' }}>
+                  <span className="q-field-label">UPI ID *</span>
+                  <input
+                    className="q-input"
+                    required
+                    value={bankForm.upiId}
+                    onChange={(e) => setBankForm({ ...bankForm, upiId: e.target.value })}
+                    placeholder="e.g. customer@upi"
+                  />
+                </label>
+              )}
+
+              <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
+                <button type="button" className="q-btn q-btn-secondary q-btn-sm" onClick={() => setShowBankForm(false)}>
                   Cancel
+                </button>
+                <button type="submit" className="q-btn q-btn-primary q-btn-sm" disabled={savingBank}>
+                  {savingBank ? 'Saving…' : 'Save Refund Details'}
                 </button>
               </div>
             </form>
@@ -1184,7 +1269,6 @@ export const CityAdminDisputeArbitrationPanel: React.FC<{
                     style={{ marginTop: 4 }}
                   >
                     <option value="seller_fault">Seller Fault (Pre-dispatch / Packaging Discrepancy → SELLER_PENALTY_PENDING)</option>
-                    <option value="delivery_partner_fault">Delivery Partner Fault (Transit Box Damage → DELIVERY_PARTNER_PENALTY_PENDING)</option>
                     <option value="no_fault">Standard Return / No Fault (₹0 Penalty)</option>
                   </select>
                 </label>
@@ -1408,85 +1492,121 @@ export const DeliveryPartnerPaySlipPanel: React.FC = () => {
     <div
       style={{
         marginTop: 20,
-        padding: 18,
-        borderRadius: 14,
+        padding: 20,
+        borderRadius: 16,
         background: '#FFFFFF',
-        border: '1px solid #CBD5E1',
+        border: '1.5px solid #E2E8F0',
+        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.04)',
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <div>
-          <span style={{ fontSize: 11, fontWeight: 800, color: '#1E40AF', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-            DELIVERY PARTNER MONTHLY PAY SLIP ({data.monthLabel})
+          <span style={{ fontSize: 11, fontWeight: 800, color: '#16A34A', textTransform: 'uppercase', letterSpacing: '0.06em', background: '#DCFCE7', padding: '3px 8px', borderRadius: 6 }}>
+            ✓ ZERO-PENALTY POLICY ACTIVE
           </span>
-          <h3 style={{ margin: '4px 0 0', fontSize: 17, color: '#0F172A' }}>
-            Monthly Delivery Earnings & Transit Penalty Deductions Statement
+          <h3 style={{ margin: '6px 0 0', fontSize: 18, color: '#0F172A', fontWeight: 800 }}>
+            Delivery Partner Monthly Payout & Earnings ({data.monthLabel})
           </h3>
+          <p style={{ margin: '4px 0 0', fontSize: 12, color: '#64748B' }}>
+            Customer delivery fee is ₹15. Guaranteed per-trip earnings with zero rider penalties.
+          </p>
         </div>
       </div>
 
       <div
         style={{
-          marginTop: 14,
+          marginTop: 16,
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
           gap: 12,
         }}
       >
-        <div style={{ padding: 14, borderRadius: 10, background: '#F8FAFC', border: '1px solid #CBD5E1' }}>
-          <div style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
-            Gross Delivery Earnings ({data.completedDeliveriesCount} trips)
+        <div style={{ padding: 16, borderRadius: 12, background: '#F8FAFC', border: '1px solid #CBD5E1' }}>
+          <div style={{ fontSize: 12, color: '#475569', fontWeight: 700 }}>
+            Completed Trips
           </div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: '#0F172A', marginTop: 4 }}>
-            {formatRupees(data.grossDeliveryEarningsPaise)}
+          <div style={{ fontSize: 24, fontWeight: 900, color: '#0F172A', marginTop: 4 }}>
+            {data.completedDeliveriesCount} <span style={{ fontSize: 13, fontWeight: 600, color: '#64748B' }}>trips</span>
           </div>
-        </div>
-
-        <div style={{ padding: 14, borderRadius: 10, background: '#FEF2F2', border: '1px solid #FECACA' }}>
-          <div style={{ fontSize: 12, color: '#991B1B', fontWeight: 600 }}>
-            − Transit Damage Penalty Deductions ({data.penalties.length})
-          </div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: '#DC2626', marginTop: 4 }}>
-            − {formatRupees(data.totalPenaltyDeductionsPaise)}
+          <div style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+            ₹30 per forward / ₹35 per return
           </div>
         </div>
 
-        <div style={{ padding: 14, borderRadius: 10, background: '#ECFDF5', border: '1px solid #A7F3D0' }}>
-          <div style={{ fontSize: 12, color: '#065F46', fontWeight: 600 }}>= Net Monthly Pay Slip Payout</div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: '#059669', marginTop: 4 }}>
+        <div style={{ padding: 16, borderRadius: 12, background: '#FAF5FF', border: '1.5px solid #D8B4FE' }}>
+          <div style={{ fontSize: 12, color: '#6B21A8', fontWeight: 700 }}>
+            Total Payment to Rider
+          </div>
+          <div style={{ fontSize: 24, fontWeight: 900, color: '#4A0E4E', marginTop: 4 }}>
             {formatRupees(data.netSettlementPaise)}
+          </div>
+          <div style={{ fontSize: 11, color: '#6B21A8', fontWeight: 600, marginTop: 2 }}>
+            Direct Bank / UPI Disbursement
           </div>
         </div>
       </div>
 
-      {data.penalties.length > 0 && (
-        <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 13, fontWeight: 800, color: '#991B1B', marginBottom: 8 }}>
-            Exact Deduction Reasons on Monthly Pay Slip:
+      {/* Guaranteed Rate Banner */}
+      <div
+        style={{
+          marginTop: 16,
+          padding: '12px 16px',
+          borderRadius: 12,
+          background: '#F8FAFC',
+          border: '1px solid #E2E8F0',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 10,
+          fontSize: 12,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 18 }}>🛡️</span>
+          <div>
+            <strong style={{ color: '#0F172A' }}>Rider Protection Policy:</strong>{' '}
+            <span style={{ color: '#475569' }}>
+              No fines or deductions are ever applied to riders. Consumer returns or cancellations do not reduce rider delivery pay.
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Completed Trips Breakdown */}
+      {data.completedTrips && data.completedTrips.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <div style={{ fontSize: 13, fontWeight: 800, color: '#0F172A', marginBottom: 10 }}>
+            Recent Completed Trips & Payouts:
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {data.penalties.map((p) => (
+            {data.completedTrips.slice(0, 10).map((trip) => (
               <div
-                key={p._id}
+                key={trip.orderId}
                 style={{
                   padding: '10px 14px',
-                  borderRadius: 8,
-                  background: '#FEF2F2',
-                  border: '1px solid #FECACA',
+                  borderRadius: 10,
+                  background: '#FFFFFF',
+                  border: '1px solid #E2E8F0',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 8,
                   fontSize: 12,
                 }}
               >
                 <div>
-                  <strong>{p.reason}</strong> (Order <span style={{ fontFamily: 'monospace' }}>#{p.orderReference}</span>)
+                  <strong style={{ color: '#0F172A' }}>Order #{trip.orderReference}</strong>
+                  <span style={{ color: '#64748B', marginLeft: 8, fontSize: 11 }}>
+                    {new Date(trip.completedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                  </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: '#991B1B' }}>{p.settlementStatus}</span>
-                  <strong style={{ color: '#DC2626' }}>− {formatRupees(p.penaltyAmountPaise)}</strong>
+                  <span style={{ padding: '2px 8px', borderRadius: 999, background: '#DCFCE7', color: '#166534', fontWeight: 800, fontSize: 11 }}>
+                    ✓ Delivered
+                  </span>
+                  <strong style={{ color: '#15803D', fontSize: 13 }}>
+                    + {formatRupees(trip.payoutPaise)}
+                  </strong>
                 </div>
               </div>
             ))}

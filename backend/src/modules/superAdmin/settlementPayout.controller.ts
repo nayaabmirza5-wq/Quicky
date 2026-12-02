@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { randomBytes } from 'node:crypto';
 import { User } from '../auth/user.model.js';
 import { Order } from '../orders/order.model.js';
+import { resolveOrderPartnerPayoutPaise } from '../orders/order.service.js';
 import { PenaltyLedger } from '../orders/penaltyLedger.model.js';
 import { PayoutRecord } from './payoutRecord.model.js';
 import { SellerApplication } from '../seller/sellerApplication.model.js';
@@ -35,6 +36,9 @@ interface CompletedOrderLean {
   subtotalPaise?: number;
   totalPaise?: number;
   deliveryFeePaise?: number;
+  deliveryDistanceKm?: number;
+  deliveryPartnerPayoutPaise?: number;
+  deliveryPricingSnapshot?: { deliveryPartnerPayoutPaise?: number };
   fulfilmentStatus: string;
   paymentStatus: string;
   address?: { city?: string };
@@ -317,8 +321,6 @@ export const getSuperAdminPartnerSettlements: RequestHandler = async (_req, res)
     status: { $in: ['disbursed', 'settled'] },
   }).lean();
 
-  const penalties = await PenaltyLedger.find({ partyType: 'delivery_partner' }).lean();
-
   const results = partners.map((partner) => {
     const pId = String(partner._id);
     const app = partnerApps.find((a) => a.phoneE164 === partner.phoneE164);
@@ -327,16 +329,11 @@ export const getSuperAdminPartnerSettlements: RequestHandler = async (_req, res)
       (o) => String(o.deliveryPartner?.userId) === pId
     );
 
-    // Each delivery pays exactly ₹29.00 (2,900 paise)
-    const grossEarningsPaise = partnerDeliveries.reduce((sum, o) => {
-      const fee = o.deliveryFeePaise && o.deliveryFeePaise > 0 ? o.deliveryFeePaise : 2900;
-      return sum + fee;
-    }, 0);
+    // Confirmed Quicky delivery partner payout: ₹15 up to 3 km + ₹5 per started km beyond 3 km
+    const grossEarningsPaise = partnerDeliveries.reduce((sum, o) => sum + resolveOrderPartnerPayoutPaise(o), 0);
 
-    const partnerPenalties = penalties.filter(
-      (p) => String(p.partyId) === pId && p.settlementStatus !== 'WAIVED'
-    );
-    const penaltyDeductionsPaise = partnerPenalties.reduce((sum, p) => sum + (p.penaltyAmountPaise || 0), 0);
+    // Delivery partners have zero penalties
+    const penaltyDeductionsPaise = 0;
 
     const disbursedPayouts = allDisbursedPayouts.filter(
       (p) => String(p.beneficiaryId) === pId
@@ -393,7 +390,7 @@ export const getSuperAdminPartnerSettlements: RequestHandler = async (_req, res)
       })),
       recentDeliveries: partnerDeliveries.slice(0, 5).map((o) => ({
         orderReference: o.orderReference,
-        deliveryFeePaise: o.deliveryFeePaise || 2900,
+        deliveryFeePaise: resolveOrderPartnerPayoutPaise(o),
         createdAt: o.createdAt,
       })),
     };
@@ -498,20 +495,25 @@ export const recordSuperAdminDisbursement: RequestHandler = async (req, res) => 
     tcsPaise = statutoryTax.tcsTotalPaise;
     tdsPaise = statutoryTax.tds194OPaise;
   } else {
-    // Delivery partner: ₹29 per trip
+    // Confirmed Quicky delivery partner payout: ₹15 up to 3 km + ₹5 per started km beyond 3 km
     const partnerOrders = await Order.find({
       fulfilmentStatus: { $in: COMPLETED_FULFILMENT_STATUSES },
       'deliveryPartner.userId': beneficiary._id,
     }).lean<CompletedOrderLean[]>();
 
-    grossPaise = partnerOrders.reduce((sum, o) => sum + (o.deliveryFeePaise && o.deliveryFeePaise > 0 ? o.deliveryFeePaise : 2900), 0);
+    grossPaise = partnerOrders.reduce((sum, o) => sum + resolveOrderPartnerPayoutPaise(o), 0);
   }
 
-  const penalties = await PenaltyLedger.find({
-    partyId: beneficiary._id as mongoose.Types.ObjectId,
-    settlementStatus: { $ne: 'WAIVED' },
-  }).lean();
-  penaltyDeductionsPaise = penalties.reduce((sum, p) => sum + (p.penaltyAmountPaise || 0), 0);
+  if (input.beneficiaryType === 'seller') {
+    const penalties = await PenaltyLedger.find({
+      partyId: beneficiary._id as mongoose.Types.ObjectId,
+      settlementStatus: { $ne: 'WAIVED' },
+    }).lean();
+    penaltyDeductionsPaise = penalties.reduce((sum, p) => sum + (p.penaltyAmountPaise || 0), 0);
+  } else {
+    // Delivery partners and city admins have no penalty deductions
+    penaltyDeductionsPaise = 0;
+  }
 
   const pastPayouts = await PayoutRecord.find({
     beneficiaryId: beneficiary._id as mongoose.Types.ObjectId,

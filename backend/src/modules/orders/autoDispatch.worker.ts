@@ -6,6 +6,7 @@ import { PenaltyLedger } from './penaltyLedger.model.js';
 import { logger } from '../../utils/logger.js';
 import { haversineDistanceKm } from './order.transitions.js';
 import { resolveOrderSellerPickup } from './order.controller.js';
+import { calculateRiderPickupRoute, isValidCoordinatePair } from './deliveryPricing.service.js';
 
 const SLA_BREACH_THRESHOLD_MS = 25 * 60 * 1000; // 25 minutes
 const SLA_CRITICAL_AUTO_UNASSIGN_MS = 35 * 60 * 1000; // 35 minutes
@@ -193,6 +194,31 @@ export async function autoAssignBestPartnerForOrder(order: any): Promise<boolean
       note: `Autonomous Reverse Dispatch: Nearest available delivery partner ${chosenPartner.name} (${chosenPartner.phoneE164}) auto-assigned (${best.distanceKm.toFixed(1)} km away, load: ${best.currentLoad + 1}/4) for reverse pickup.`,
     });
   } else {
+    // Independently sequence multi-shop pickup stops from the assigned rider's current location -> nearest shops -> customer
+    if (
+      Array.isArray(order.pickupStops) &&
+      order.pickupStops.length > 1 &&
+      isValidCoordinatePair(partnerPayload.latitude, partnerPayload.longitude) &&
+      isValidCoordinatePair(order.address?.latitude, order.address?.longitude) &&
+      order.pickupStops.every((stop: any) => stop.pickedUp || isValidCoordinatePair(stop.latitude, stop.longitude))
+    ) {
+      const route = calculateRiderPickupRoute({
+        riderLocation: { latitude: partnerPayload.latitude, longitude: partnerPayload.longitude },
+        shops: order.pickupStops.map((stop: any) => ({
+          ...(typeof stop.toObject === 'function' ? stop.toObject() : stop),
+          sellerId: stop.sellerId ? String(stop.sellerId) : String(stop.stopIndex),
+        })),
+        customerLocation: { latitude: order.address.latitude, longitude: order.address.longitude },
+      });
+      const completedStops = order.pickupStops.filter((s: any) => s.pickedUp);
+      order.pickupStops = [
+        ...completedStops,
+        ...route.orderedStops.map((entry, idx) => ({
+          ...entry.stop,
+          stopIndex: completedStops.length + idx + 1,
+        })),
+      ];
+    }
     order.fulfilmentStatus = 'delivery_partner_assigned';
     order.statusHistory.push({
       status: 'delivery_partner_assigned',
@@ -309,30 +335,7 @@ export async function monitorSlaAndAutoEscalate(): Promise<number> {
       const formerPartnerId = orderDoc.deliveryPartner?.userId;
       const formerPartnerName = orderDoc.deliveryPartner?.name || 'Rider';
 
-      if (formerPartnerId) {
-        const existingPenalty = await PenaltyLedger.findOne({
-          orderId: orderDoc._id,
-          partyId: formerPartnerId,
-        });
-        if (!existingPenalty) {
-          await PenaltyLedger.create([
-            {
-              orderId: orderDoc._id,
-              orderReference: orderDoc.orderReference,
-              city: orderDoc.address?.city || 'Damoh',
-              partyType: 'delivery_partner',
-              partyId: formerPartnerId,
-              partyName: formerPartnerName,
-              penaltyAmountPaise: 5000,
-              reason: `Automated SLA Breach Penalty: Order ${orderDoc.orderReference} exceeded 35-minute SLA with no delivery progress.`,
-              faultType: 'delivery_partner_fault',
-              cityAdminId: formerPartnerId,
-              settlementStatus: 'DELIVERY_PARTNER_PENALTY_PENDING',
-            },
-          ]).catch(() => null);
-        }
-      }
-
+      // Zero-Penalty Policy: No fines levied against delivery partners. Simply unassign & re-dispatch.
       orderDoc.deliveryPartner = null;
       orderDoc.deliveryStatus = 'UNASSIGNED';
       orderDoc.fulfilmentStatus = 'ready_for_pickup';

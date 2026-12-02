@@ -179,7 +179,7 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
       await api.updateSellerOrderStatus(order._id, nextStatus);
       const confirmation = nextStatus === 'ready_for_pickup'
         ? (order.fulfilmentMethod === 'delivery'
-          ? `Order #${order.orderReference} is Ready for Pickup! Damoh City Admin dispatch desk has been notified to send a rider.`
+          ? `Order #${order.orderReference} is Ready for Pickup! Courier dispatch desk has been notified to send a rider.`
           : `Order #${order.orderReference} is Ready for Pickup! Customer has been notified.`)
         : nextStatus === 'preparing'
           ? `Order #${order.orderReference} accepted! You can now start packing the items.`
@@ -222,22 +222,22 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
         ))}
       </div>
     ) : (
-      <div className="seller-empty" style={{ textAlign: 'center', padding: '3.5rem 1rem', background: '#ffffff', borderRadius: '14px', border: '1.5px dashed #cbd5e1' }}>
-        <span style={{ fontSize: '2.2rem', display: 'block', marginBottom: '0.5rem' }}>📦</span>
-        <strong style={{ fontSize: '1.15rem', color: '#0f172a' }}>No orders to display</strong>
-        <p style={{ fontSize: '0.86rem', color: '#64748b', margin: '0.3rem 0 0' }}>
-          Customer orders containing your products will appear here automatically.
+      <div className="seller-empty" style={{ textAlign: 'center', padding: '3.5rem 1.5rem', background: '#f8fafc', borderRadius: '16px', border: '1.5px dashed #cbd5e1' }}>
+        <div style={{ width: '56px', height: '56px', margin: '0 auto 0.75rem', background: '#f1f5f9', borderRadius: '50%', display: 'grid', placeItems: 'center', fontSize: '1.8rem' }}>📦</div>
+        <strong style={{ fontSize: '1.15rem', color: '#0f172a' }}>No orders in this tab</strong>
+        <p style={{ fontSize: '0.86rem', color: '#64748b', margin: '0.35rem auto 0', maxWidth: '380px', lineHeight: 1.5 }}>
+          Customer orders containing your products will appear here automatically when placed.
         </p>
       </div>
     );
 
-  const orderTabs: Array<{ key: typeof orderStatus; label: string }> = [
-    { key: 'all', label: 'All Orders' },
-    { key: 'new', label: 'New Orders' },
-    { key: 'processing', label: 'Preparing' },
-    { key: 'ready', label: 'Ready for Pickup' },
-    { key: 'completed', label: 'Completed' },
-    { key: 'cancelled', label: 'Cancelled' },
+  const orderTabs: Array<{ key: typeof orderStatus; label: string; icon: string }> = [
+    { key: 'all', label: 'All Orders', icon: '📋' },
+    { key: 'new', label: 'New Orders', icon: '🔔' },
+    { key: 'processing', label: 'Preparing', icon: '📦' },
+    { key: 'ready', label: 'Ready for Pickup', icon: '🚚' },
+    { key: 'completed', label: 'Completed', icon: '✅' },
+    { key: 'cancelled', label: 'Cancelled', icon: '❌' },
   ];
 
   return (
@@ -279,7 +279,7 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
               <div>
                 <strong style={{ fontSize: '1.35rem', letterSpacing: '-0.02em', display: 'block' }}>eSakhi</strong>
                 <small style={{ fontSize: '0.7rem', letterSpacing: '0.09em', textTransform: 'uppercase', opacity: 0.85 }}>
-                  DAMOH ARTISAN PORTAL
+                  ARTISAN &amp; SELLER PORTAL
                 </small>
               </div>
             </Link>
@@ -352,7 +352,7 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
               }}
             >
               <span>📞</span>
-              <span>Damoh Helpline</span>
+              <span>Seller Helpline</span>
             </button>
 
             <button
@@ -710,7 +710,7 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.15rem' }}>
                   <div>
                     <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#0f172a' }}>Recent Orders</h3>
-                    <div style={{ fontSize: '0.8rem', color: '#64748b' }}>1-Tap accept and mark ready for Damoh pickup fleet</div>
+                    <div style={{ fontSize: '0.8rem', color: '#64748b' }}>1-Tap accept and mark ready for courier pickup fleet</div>
                   </div>
                   <button type="button" onClick={() => setView('orders')} className="seller-secondary-action" style={{ fontSize: '0.82rem' }}>
                     View All Orders →
@@ -744,7 +744,7 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div>
                       <h3 style={{ margin: 0, fontSize: '1.08rem', color: '#0f172a' }}>Catalog & Inventory Health</h3>
-                      <div style={{ fontSize: '0.78rem', color: '#64748b' }}>Top sellers & low-stock alerts in your Damoh store</div>
+                      <div style={{ fontSize: '0.78rem', color: '#64748b' }}>Top sellers & low-stock alerts in your store</div>
                     </div>
                     <div style={{ display: 'flex', gap: '0.45rem' }}>
                       <button type="button" onClick={() => setView('new_product')} className="seller-primary-action" style={{ fontSize: '0.78rem', padding: '0.38rem 0.75rem', background: '#4A0E4E', color: '#fff', borderRadius: '8px', border: 'none', fontWeight: 700, cursor: 'pointer' }}>
@@ -859,36 +859,47 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
               <div>
                 <h2 style={{ margin: 0, fontSize: '1.4rem', color: '#0f172a' }}>Orders & Fulfilment</h2>
                 <p style={{ margin: '0.25rem 0 0', fontSize: '0.86rem', color: '#64748b' }}>
-                  Accept incoming orders, pack them, and tap "Ready for Pickup" to alert the nearest Damoh delivery partner.
+                  Accept incoming orders, pack them, and tap "Ready for Pickup" to dispatch via courier delivery partner.
                 </p>
               </div>
             </div>
 
             {/* Filter Tabs */}
-            <div style={{ display: 'flex', gap: '0.55rem', overflowX: 'auto', paddingBottom: '0.35rem' }}>
-              {orderTabs.map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => {
-                    setOrderStatus(tab.key);
-                    setOrderPage(1);
-                  }}
-                  style={{
-                    padding: '0.5rem 1.05rem',
-                    borderRadius: '8px',
-                    border: orderStatus === tab.key ? '1.5px solid #4A0E4E' : '1px solid #cbd5e1',
-                    background: orderStatus === tab.key ? '#4A0E4E' : '#ffffff',
-                    color: orderStatus === tab.key ? '#ffffff' : '#475569',
-                    fontWeight: 700,
-                    fontSize: '0.85rem',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div style={{ display: 'flex', gap: '0.65rem', overflowX: 'auto', paddingBottom: '0.35rem', alignItems: 'center' }}>
+              {orderTabs.map((tab) => {
+                const isActive = orderStatus === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => {
+                      setOrderStatus(tab.key);
+                      setOrderPage(1);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      height: '38px',
+                      padding: '0 1.15rem',
+                      borderRadius: '9999px',
+                      border: isActive ? '1.5px solid #4A0E4E' : '1px solid #cbd5e1',
+                      background: isActive ? '#4A0E4E' : '#ffffff',
+                      color: isActive ? '#ffffff' : '#334155',
+                      fontWeight: isActive ? 750 : 600,
+                      fontSize: '0.84rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                      boxShadow: isActive ? '0 2px 8px rgba(74, 14, 78, 0.22)' : 'none',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.95rem' }}>{tab.icon}</span>
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {orders.loading ? <SellerOrderSkeleton count={3} /> : orders.error ? <Notice tone="error">{orders.error}</Notice> : orderRows(visibleOrders)}

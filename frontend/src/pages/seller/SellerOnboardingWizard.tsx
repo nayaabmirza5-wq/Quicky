@@ -1,35 +1,31 @@
-import { useState, useRef } from 'react';
-import type { ReactNode, ChangeEvent } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent, ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
-  CheckCircle2,
-  ChevronRight,
-  ChevronLeft,
-  Mail,
-  FileText,
-  MapPin,
-  Landmark,
-  Clock,
-  Camera,
-  ShieldCheck,
-  Loader2,
   AlertCircle,
-  Sparkles,
-  Utensils,
-  Shirt,
-  Home,
-  Gift,
   ArrowRight,
-  RotateCcw,
   Building2,
-  BadgePercent,
+  Camera,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Gift,
+  Home,
+  Landmark,
+  Loader2,
   LocateFixed,
-  Crosshair,
+  Mail,
+  Shirt,
+  Utensils,
 } from 'lucide-react';
 import { api } from '../../api';
 import { useAuth } from '../../AuthContext';
-import { DAMOH_LOCALITIES } from '../../modules/bazaar/BazaarContext';
+import { QuickyLogo } from '../../modules/quicky/QuickyLogo';
+import { QuickyThemeToggle } from '../../modules/quicky/QuickyPrimitives';
+import { displayQuickyError, normalizePhoneE164 } from '../../modules/quicky/quickyFormat';
 
 export interface CategoryOption {
   id: string;
@@ -38,1973 +34,1262 @@ export interface CategoryOption {
   desc: string;
   icon: LucideIcon;
   isFood: boolean;
-  eSakhiCategoryId?: string;
-  eSakhiSubcategoryId?: string;
+  backendCategory: 'FOOD' | 'TEXTILES' | 'HANDICRAFT' | 'HERBAL';
 }
 
-// Store Category Configuration with Commission Slabs
 export const CATEGORIES: CategoryOption[] = [
   {
     id: 'grocery',
     name: 'Grocery & Food',
-    commission: '5%',
+    commission: '5% Fee',
     desc: 'Packaged foods, spices, beverages, snacks & staples',
     icon: Utensils,
     isFood: true,
-    eSakhiCategoryId: 'food-items',
-    eSakhiSubcategoryId: 'snacks-beverages',
+    backendCategory: 'FOOD',
   },
   {
     id: 'clothing',
     name: 'Clothing & Apparel',
-    commission: '10%',
+    commission: '10% Fee',
     desc: 'Ethnic wear, western wear, kids apparel & fabrics',
     icon: Shirt,
     isFood: false,
-    eSakhiCategoryId: 'womens-apparel-accessories',
-    eSakhiSubcategoryId: 'ethnic-wear',
+    backendCategory: 'TEXTILES',
   },
   {
     id: 'decor',
     name: 'Home Decor',
-    commission: '12%',
+    commission: '12% Fee',
     desc: 'Furnishings, wall art, lighting & kitchen essentials',
     icon: Home,
     isFood: false,
-    eSakhiCategoryId: 'home-furnishings-decor',
-    eSakhiSubcategoryId: 'decor',
+    backendCategory: 'HANDICRAFT',
   },
   {
     id: 'gifts',
     name: 'Gifts & Handicrafts',
-    commission: '8%',
+    commission: '8% Fee',
     desc: 'Artisanal crafts, festive hampers & personalized gifts',
     icon: Gift,
     isFood: false,
-    eSakhiCategoryId: 'art-crafts',
-    eSakhiSubcategoryId: 'handicrafts',
+    backendCategory: 'HANDICRAFT',
   },
 ];
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_FULL_MAP: Record<string, string> = {
+  Mon: 'Monday',
+  Tue: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Fri: 'Friday',
+  Sat: 'Saturday',
+  Sun: 'Sunday',
+};
 
 const STEPS = [
-  { number: 1, title: 'Contact', shortTitle: 'Contact' },
-  { number: 2, title: 'Category & Tax', shortTitle: 'Tax & FSSAI' },
-  { number: 3, title: 'Pickup Address', shortTitle: 'Address' },
-  { number: 4, title: 'Bank Details', shortTitle: 'Bank' },
-  { number: 5, title: 'Store Profile', shortTitle: 'Store' },
+  { number: 1, title: 'Contact' },
+  { number: 2, title: 'Category & Tax' },
+  { number: 3, title: 'Pickup Address' },
+  { number: 4, title: 'Bank Details' },
+  { number: 5, title: 'Store Profile' },
 ];
 
-// Helper to resolve realistic Indian Pincode data
-const lookupPincode = (pin: string) => {
-  if (pin.startsWith('560')) return { city: 'Bengaluru', state: 'Karnataka' };
-  if (pin.startsWith('400')) return { city: 'Mumbai', state: 'Maharashtra' };
-  if (pin.startsWith('110')) return { city: 'New Delhi', state: 'Delhi' };
+const INDIAN_STATES = [
+  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Delhi',
+  'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka',
+  'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram',
+  'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu',
+  'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
+];
+
+function lookupPincode(pin: string): { city: string; state: string } | null {
+  if (pin.startsWith('470')) return { city: 'Damoh', state: 'Madhya Pradesh' };
+  if (pin.startsWith('482')) return { city: 'Jabalpur', state: 'Madhya Pradesh' };
+  if (pin.startsWith('462')) return { city: 'Bhopal', state: 'Madhya Pradesh' };
+  if (pin.startsWith('452')) return { city: 'Indore', state: 'Madhya Pradesh' };
+  if (pin.startsWith('560') || pin.startsWith('56')) return { city: 'Bengaluru', state: 'Karnataka' };
+  if (pin.startsWith('400') || pin.startsWith('401')) return { city: 'Mumbai', state: 'Maharashtra' };
+  if (pin.startsWith('110') || pin.startsWith('11')) return { city: 'New Delhi', state: 'Delhi' };
   if (pin.startsWith('500')) return { city: 'Hyderabad', state: 'Telangana' };
   if (pin.startsWith('600')) return { city: 'Chennai', state: 'Tamil Nadu' };
   if (pin.startsWith('700')) return { city: 'Kolkata', state: 'West Bengal' };
   if (pin.startsWith('380')) return { city: 'Ahmedabad', state: 'Gujarat' };
   if (pin.startsWith('411')) return { city: 'Pune', state: 'Maharashtra' };
-  if (pin.startsWith('395')) return { city: 'Surat', state: 'Gujarat' };
-  if (pin.startsWith('470')) return { city: 'Damoh', state: 'Madhya Pradesh' };
-  return { city: 'Jaipur', state: 'Rajasthan' };
-};
-
-// Helper to resolve realistic Indian Bank details from IFSC
-const lookupIfsc = (ifsc: string) => {
-  const code = ifsc.toUpperCase();
-  if (code.startsWith('HDFC')) return 'HDFC Bank • Koramangala Branch';
-  if (code.startsWith('SBIN')) return 'State Bank of India • Commercial Street';
-  if (code.startsWith('ICIC')) return 'ICICI Bank • MG Road Branch';
-  if (code.startsWith('UTIB')) return 'Axis Bank • Indiranagar Branch';
-  if (code.startsWith('KKBK')) return 'Kotak Mahindra Bank • Main Branch';
-  if (code.startsWith('PUNB')) return 'Punjab National Bank • Civil Lines Branch';
-  return `${code.slice(0, 4)} Bank • Verified Main Branch`;
-};
+  if (pin.startsWith('302')) return { city: 'Jaipur', state: 'Rajasthan' };
+  if (pin.startsWith('226')) return { city: 'Lucknow', state: 'Uttar Pradesh' };
+  return null;
+}
 
 export function SellerOnboardingWizard(): ReactNode {
   const navigate = useNavigate();
-  const { reloadUser } = useAuth();
+  const { user, reloadUser, setSession } = useAuth();
 
-  // Navigation & submission state
-  const [currentStep, setCurrentStep] = useState<number>(1);
-  const [isSubmitted, setIsSubmitted] = useState<boolean>(false);
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  // Sync with global Quicky Light/Dark theme (seller.pdf pp. 3–4)
+  const [theme, setThemeState] = useState<'light' | 'dark'>(() => {
+    const saved = document.documentElement.dataset.theme || localStorage.getItem('quicky-theme');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
 
-  // Step 1: Contact Verification
-  const [mobile, setMobile] = useState<string>('');
-  const [otpSent, setOtpSent] = useState<boolean>(false);
-  const [otp, setOtp] = useState<string>('');
-  const [mobileVerified, setMobileVerified] = useState<boolean>(false);
-  const [sendingOtp, setSendingOtp] = useState<boolean>(false);
-  const [verifyingOtp, setVerifyingOtp] = useState<boolean>(false);
-  const [email, setEmail] = useState<string>('');
+  const handleThemeChange = (next: 'light' | 'dark') => {
+    setThemeState(next);
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('quicky-theme', next);
+    localStorage.setItem('esakhi-theme', next);
+  };
+
+  const [currentStep, setCurrentStep] = useState(1);
+  const [isSubmitted, setIsSubmitted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Step 1: Contact Details
+  const [mobile, setMobile] = useState(() => {
+    const raw = (user?.phoneE164 || user?.phone || '').replace(/\D/g, '');
+    return raw.length >= 10 ? raw.slice(-10) : '';
+  });
+  const [otpSent, setOtpSent] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [mobileVerified, setMobileVerified] = useState(Boolean(user?.phoneE164 || user?.phone));
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [email, setEmail] = useState(user?.email || '');
 
   // Step 2: Category, Tax & FSSAI
-  const [selectedCategory, setSelectedCategory] = useState<string>('grocery');
+  const [selectedCategory, setSelectedCategory] = useState('grocery');
   const [taxType, setTaxType] = useState<'GSTIN' | 'UIN'>('GSTIN');
-  const [taxNumber, setTaxNumber] = useState<string>('');
-  const [taxVerified, setTaxVerified] = useState<boolean>(false);
-  const [verifyingTax, setVerifyingTax] = useState<boolean>(false);
-  const [taxEntityName, setTaxEntityName] = useState<string>('');
-  const [fssai, setFssai] = useState<string>('');
+  const [taxNumber, setTaxNumber] = useState('');
+  const [panNumber, setPanNumber] = useState('');
+  const [taxVerified, setTaxVerified] = useState(false);
+  const [verifyingTax, setVerifyingTax] = useState(false);
+  const [taxEntityName, setTaxEntityName] = useState('');
+  const [fssai, setFssai] = useState('');
 
   // Step 3: Pickup Address
-  const [pincode, setPincode] = useState<string>('');
-  const [pincodeVerified, setPincodeVerified] = useState<boolean>(false);
-  const [verifyingPincode, setVerifyingPincode] = useState<boolean>(false);
-  const [city, setCity] = useState<string>('');
-  const [stateName, setStateName] = useState<string>('');
-  const [building, setBuilding] = useState<string>('');
-  const [street, setStreet] = useState<string>('');
-  const [selectedMohalla, setSelectedMohalla] = useState<string>('Pathani Mohalla');
-  const [locatingGps, setLocatingGps] = useState<boolean>(false);
-  const [gpsCoordinates, setGpsCoordinates] = useState<{
-    lat: number;
-    lng: number;
-    accuracy?: number;
-  } | null>(null);
-  const [gpsMessage, setGpsMessage] = useState<string | null>(null);
-  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [addressType, setAddressType] = useState<'shop' | 'warehouse' | 'home'>('shop');
+  const [pincode, setPincode] = useState('470661');
+  const [pincodeVerified, setPincodeVerified] = useState(true);
+  const [city, setCity] = useState('Damoh');
+  const [stateName, setStateName] = useState('Madhya Pradesh');
+  const [building, setBuilding] = useState('');
+  const [street, setStreet] = useState('');
+  const [landmark, setLandmark] = useState('');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState('');
 
   // Step 4: Bank Details
-  const [accountNumber, setAccountNumber] = useState<string>('');
-  const [confirmAccountNumber, setConfirmAccountNumber] = useState<string>('');
-  const [ifsc, setIfsc] = useState<string>('');
-  const [bankVerified, setBankVerified] = useState<boolean>(false);
-  const [verifyingBank, setVerifyingBank] = useState<boolean>(false);
-  const [verifiedBranch, setVerifiedBranch] = useState<string>('');
+  const [accountHolderName, setAccountHolderName] = useState(user?.name || '');
+  const [bankName, setBankName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [confirmAccountNumber, setConfirmAccountNumber] = useState('');
+  const [ifsc, setIfsc] = useState('');
+  const [bankVerified, setBankVerified] = useState(false);
+  const [verifyingBank, setVerifyingBank] = useState(false);
+  const [verifiedBranch, setVerifiedBranch] = useState('');
 
-  // Step 5: Store Profile, Schedule & Declaration
-  const [storeName, setStoreName] = useState<string>('');
-  const [ownerName, setOwnerName] = useState<string>('');
+  // Step 5: Store Profile & Operating Hours
+  const [storeName, setStoreName] = useState('');
+  const [ownerName, setOwnerName] = useState(user?.name || '');
+  const [storeDescription, setStoreDescription] = useState('');
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
-  const [openTime, setOpenTime] = useState<string>('09:30');
-  const [closeTime, setCloseTime] = useState<string>('20:30');
+  const [openTime, setOpenTime] = useState('09:30');
+  const [closeTime, setCloseTime] = useState('20:30');
   const [openDays, setOpenDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
-  const [declarationAccepted, setDeclarationAccepted] = useState<boolean>(false);
+  const [declarationAccepted, setDeclarationAccepted] = useState(false);
 
-  // Validation errors dictionary
   const [errors, setErrors] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (user) {
+      const digits = (user.phoneE164 || user.phone || '').replace(/\D/g, '');
+      if (digits.length >= 10 && !mobile) {
+        setMobile(digits.slice(-10));
+        setMobileVerified(true);
+      }
+      if (user.email && !email) setEmail(user.email);
+      if (user.name && !ownerName) setOwnerName(user.name);
+      if (user.name && !accountHolderName) setAccountHolderName(user.name);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   const activeCategoryObj = CATEGORIES.find((c) => c.id === selectedCategory) || CATEGORIES[0];
   const isFoodCategory = activeCategoryObj.isFood;
 
-  // Clear specific field error on change
   const clearError = (field: string) => {
-    if (errors[field]) {
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next[field];
-        return next;
-      });
-    }
+    setErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
   };
 
-  // --- INLINE VERIFICATION HANDLERS ---
+  // --- REAL BACKEND VERIFICATION HANDLERS ---
 
-  const handleSendOtp = () => {
+  const handleSendOtp = async () => {
     if (!/^[6-9]\d{9}$/.test(mobile)) {
-      setErrors((prev) => ({
-        ...prev,
-        mobile: 'Enter a valid 10-digit Indian mobile number',
-      }));
+      setErrors((prev) => ({ ...prev, mobile: 'Enter a valid 10-digit Indian mobile number.' }));
       return;
     }
     clearError('mobile');
     setSendingOtp(true);
-    setTimeout(() => {
-      setSendingOtp(false);
+    try {
+      await api.sendOtp(normalizePhoneE164(mobile));
       setOtpSent(true);
-      setOtp('4829'); // Pre-populate demo OTP
-    }, 550);
+    } catch (err) {
+      setErrors((prev) => ({ ...prev, mobile: displayQuickyError(err) }));
+    } finally {
+      setSendingOtp(false);
+    }
   };
 
-  const handleVerifyOtp = () => {
-    if (!/^\d{4,6}$/.test(otp)) {
-      setErrors((prev) => ({
-        ...prev,
-        otp: 'Enter the 4-digit OTP sent to your mobile',
-      }));
+  const handleVerifyOtp = async () => {
+    if (!/^\d{6}$/.test(otp.trim())) {
+      setErrors((prev) => ({ ...prev, otp: 'Enter the 6-digit OTP sent to your mobile.' }));
       return;
     }
     clearError('otp');
     clearError('mobile');
     setVerifyingOtp(true);
-    setTimeout(() => {
-      setVerifyingOtp(false);
+    try {
+      const session = await api.verifyOtp(normalizePhoneE164(mobile), otp.trim());
+      const token = session.token || session.accessToken;
+      if (session.user && token) {
+        setSession(session.user, token);
+      }
       setMobileVerified(true);
-    }, 600);
+      setOtpSent(false);
+    } catch (err) {
+      setErrors((prev) => ({ ...prev, otp: displayQuickyError(err) }));
+    } finally {
+      setVerifyingOtp(false);
+    }
   };
 
-  const handleVerifyTax = () => {
+  const handleVerifyTax = async () => {
     const cleaned = taxNumber.trim().toUpperCase();
     if (taxType === 'GSTIN') {
-      if (cleaned.length !== 15) {
-        setErrors((prev) => ({
-          ...prev,
-          taxNumber: 'GSTIN must be exactly 15 alphanumeric characters',
-        }));
+      if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleaned)) {
+        setErrors((prev) => ({ ...prev, taxNumber: 'Enter a valid 15-character GSTIN (e.g., 23AABCU9603R1ZM).' }));
         return;
       }
-    } else {
-      if (cleaned.length < 10 || cleaned.length > 15) {
-        setErrors((prev) => ({
-          ...prev,
-          taxNumber: 'Enter a valid 10–15 character Enrolment ID / UIN',
-        }));
-        return;
-      }
+    } else if (cleaned.length < 10 || cleaned.length > 20) {
+      setErrors((prev) => ({ ...prev, taxNumber: 'Enter a valid 10–20 character Enrolment ID / UIN.' }));
+      return;
     }
 
     clearError('taxNumber');
     setVerifyingTax(true);
-    setTimeout(() => {
-      setVerifyingTax(false);
-      setTaxVerified(true);
-      setTaxEntityName(
-        taxType === 'GSTIN'
-          ? 'Active Regular Taxpayer • Verified'
-          : 'Exempted Small Supplier UIN • Verified'
-      );
-    }, 650);
-  };
-
-  const handleVerifyPincode = () => {
-    if (!/^\d{6}$/.test(pincode)) {
-      setErrors((prev) => ({
-        ...prev,
-        pincode: 'Enter a valid 6-digit Indian Pincode',
-      }));
-      return;
-    }
-    clearError('pincode');
-    clearError('city');
-    clearError('stateName');
-    setVerifyingPincode(true);
-    setTimeout(() => {
-      const resolved = lookupPincode(pincode);
-      setCity(resolved.city);
-      setStateName(resolved.state);
-      setPincodeVerified(true);
-      setVerifyingPincode(false);
-    }, 550);
-  };
-
-  // Helper to find the geographically closest Damoh Mohalla from coordinates
-  const findNearestDamohLocality = (lat: number, lng: number) => {
-    let nearest = DAMOH_LOCALITIES[0];
-    let minDistance = Infinity;
-    for (const loc of DAMOH_LOCALITIES) {
-      const dLat = loc.lat - lat;
-      const dLng = loc.lng - lng;
-      const dist = Math.sqrt(dLat * dLat + dLng * dLng);
-      if (dist < minDistance) {
-        minDistance = dist;
-        nearest = loc;
+    try {
+      if (taxType === 'GSTIN') {
+        const extractedPan = cleaned.slice(2, 12);
+        if (!panNumber) setPanNumber(extractedPan);
+        const res = await api.verifyGstin({ gstin: cleaned, panNumber: panNumber || extractedPan });
+        setTaxVerified(Boolean(res.isValid));
+        setTaxEntityName(res.legalNameOfBusiness ? `${res.legalNameOfBusiness} • Verified` : 'Active Regular Taxpayer • Verified');
+      } else {
+        const res = await api.verifyEnrolmentId({ enrolmentId: cleaned });
+        setTaxVerified(Boolean(res.isValid));
+        setTaxEntityName('Exempted Small Supplier UIN • Verified');
       }
+    } catch (err) {
+      setErrors((prev) => ({ ...prev, taxNumber: displayQuickyError(err) }));
+    } finally {
+      setVerifyingTax(false);
     }
-    return nearest;
   };
 
-  // GPS 1-Tap Auto Detection Handler
-  const handleDetectLocation = () => {
-    setGpsError(null);
-    setGpsMessage(null);
+  const handlePincodeChange = (val: string) => {
+    const clean = val.replace(/\D/g, '').slice(0, 6);
+    setPincode(clean);
+    clearError('pincode');
+    if (clean.length === 6) {
+      const match = lookupPincode(clean);
+      if (match) {
+        setCity(match.city);
+        setStateName(match.state);
+        clearError('city');
+        clearError('stateName');
+      }
+      setPincodeVerified(true);
+    } else {
+      setPincodeVerified(false);
+    }
+  };
 
+  const handleDetectLocation = () => {
+    setGpsStatus('');
     if (!navigator.geolocation) {
-      setGpsError('Geolocation is not supported in this browser. Please select your mohalla manually.');
+      setGpsStatus('Geolocation is unavailable in this browser. Enter your pickup address manually.');
       return;
     }
-
     setLocatingGps(true);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        const { latitude, longitude, accuracy } = pos.coords;
-        const roundedLat = Number(latitude.toFixed(4));
-        const roundedLng = Number(longitude.toFixed(4));
-        const roundedAcc = Math.round(accuracy);
-
-        setGpsCoordinates({
-          lat: roundedLat,
-          lng: roundedLng,
-          accuracy: roundedAcc,
-        });
-
-        // Resolve closest Damoh Mohalla from master registry
-        const nearest = findNearestDamohLocality(latitude, longitude);
-        setSelectedMohalla(nearest.name);
-
-        let detectedPin = '470661';
-        let detectedCity = 'Damoh';
-        let detectedState = 'Madhya Pradesh';
-        let detectedStreet = `${nearest.name}, Damoh`;
-
-        // Attempt reverse geocoding via backend API or fallback
+        const { latitude, longitude } = pos.coords;
+        setCoords({ lat: latitude, lng: longitude });
         try {
           const res = await api.reverseAddress(latitude, longitude);
-          if (res) {
-            if (res.postalCode && /^\d{6}$/.test(res.postalCode)) detectedPin = res.postalCode;
-            if (res.villageOrCity || res.district) {
-              detectedCity = res.villageOrCity || res.district || 'Damoh';
-            }
-            if (res.state) detectedState = res.state;
-            const fullStreet = [res.houseNumber, res.street, res.area].filter(Boolean).join(', ');
-            if (fullStreet) detectedStreet = fullStreet;
-            if (res.houseNumber && !building.trim()) {
-              setBuilding(res.houseNumber);
-            }
+          if (res?.postalCode && /^\d{6}$/.test(res.postalCode)) {
+            setPincode(res.postalCode);
+            setPincodeVerified(true);
           }
+          if (res?.villageOrCity || res?.district) setCity(res.villageOrCity || res.district || '');
+          if (res?.state) setStateName(res.state);
+          const addr = [res?.houseNumber, res?.street, res?.area].filter(Boolean).join(', ');
+          if (addr && !street.trim()) setStreet(addr);
+          setGpsStatus(`Location detected (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`);
         } catch {
-          // Defaults gracefully to Damoh localized market hub
-        }
-
-        setPincode(detectedPin);
-        setPincodeVerified(true);
-        setCity(detectedCity);
-        setStateName(detectedState);
-        setStreet(detectedStreet);
-
-        clearError('pincode');
-        clearError('city');
-        clearError('stateName');
-        clearError('street');
-        clearError('building');
-
-        setGpsMessage(
-          `✓ Exact shop GPS pinned: ${roundedLat}° N, ${roundedLng}° E (±${roundedAcc}m) • Nearest: ${nearest.name}`
-        );
-        setLocatingGps(false);
-      },
-      (err) => {
-        setLocatingGps(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsError('Location permission denied. Please enable location access or select Damoh center below.');
-        } else {
-          setGpsError('Could not retrieve GPS coordinates. Please select your Damoh mohalla below.');
+          setGpsStatus(`GPS pinned (${latitude.toFixed(4)}, ${longitude.toFixed(4)}). Complete address fields below.`);
+        } finally {
+          setLocatingGps(false);
         }
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      () => {
+        setLocatingGps(false);
+        setGpsStatus('Location permission denied. Enter your pickup address manually.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
     );
   };
 
-  // 1-Tap preset for Damoh central market hub
-  const handleUseDamohCenter = (locName = 'Ghanta Ghar (Clock Tower)') => {
-    const loc = DAMOH_LOCALITIES.find((l) => l.name === locName) || DAMOH_LOCALITIES[0];
-    setGpsCoordinates({
-      lat: loc.lat,
-      lng: loc.lng,
-      accuracy: 5,
-    });
-    setSelectedMohalla(loc.name);
-    setPincode('470661');
-    setPincodeVerified(true);
-    setCity('Damoh');
-    setStateName('Madhya Pradesh');
-    setStreet(`${loc.name}, Damoh`);
-    clearError('pincode');
-    clearError('city');
-    clearError('stateName');
-    clearError('street');
-    setGpsError(null);
-    setGpsMessage(`✓ Damoh Hub Pinned: ${loc.lat}° N, ${loc.lng}° E (±5m) • ${loc.name}`);
-  };
-
-  const handleVerifyBank = () => {
-    const cleanedIfsc = ifsc.trim().toUpperCase();
-    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanedIfsc) && cleanedIfsc.length !== 11) {
-      setErrors((prev) => ({
-        ...prev,
-        ifsc: 'Enter a valid 11-character IFSC code (e.g., HDFC0001234)',
-      }));
+  const handleVerifyIfsc = async () => {
+    const cleaned = ifsc.trim().toUpperCase();
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleaned)) {
+      setErrors((prev) => ({ ...prev, ifsc: 'Enter a valid 11-character IFSC code (e.g., SBIN0006675).' }));
       return;
     }
     clearError('ifsc');
     setVerifyingBank(true);
-    setTimeout(() => {
-      setVerifiedBranch(lookupIfsc(cleanedIfsc));
-      setBankVerified(true);
+    try {
+      const res = await api.verifyIfsc(cleaned);
+      setBankVerified(res.valid);
+      setBankName(res.bankName);
+      setVerifiedBranch(res.displayBranch);
+    } catch (err) {
+      setErrors((prev) => ({ ...prev, ifsc: displayQuickyError(err) }));
+    } finally {
       setVerifyingBank(false);
-    }, 650);
+    }
   };
 
-  // --- STEP VALIDATION LOGIC ---
-
   const validateStep = (step: number): boolean => {
-    const newErrors: Record<string, string> = {};
+    const next: Record<string, string> = {};
 
     if (step === 1) {
-      if (!/^[6-9]\d{9}$/.test(mobile)) {
-        newErrors.mobile = 'Please enter a valid 10-digit mobile number';
-      } else if (!mobileVerified) {
-        newErrors.mobile = 'Please verify your mobile number with OTP before continuing';
-      }
+      if (!/^[6-9]\d{9}$/.test(mobile)) next.mobile = 'Enter a valid 10-digit Indian mobile number.';
+      else if (!mobileVerified) next.mobile = 'Please verify your mobile number with OTP to continue.';
       if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-        newErrors.email = 'Please enter a valid business or personal email address';
+        next.email = 'Enter a valid email address.';
       }
     }
 
     if (step === 2) {
-      if (!taxNumber.trim()) {
-        newErrors.taxNumber = `Please enter your ${taxType === 'GSTIN' ? 'GSTIN' : 'Enrolment ID / UIN'}`;
-      } else if (!taxVerified) {
-        newErrors.taxNumber = `Please click "Verify" to validate your ${taxType === 'GSTIN' ? 'GSTIN' : 'Enrolment ID'}`;
+      if (!taxNumber.trim()) next.taxNumber = `Enter your ${taxType === 'GSTIN' ? 'GSTIN' : 'Enrolment ID / UIN'}.`;
+      else if (!taxVerified) next.taxNumber = `Click "Verify" to validate your ${taxType === 'GSTIN' ? 'GSTIN' : 'Enrolment ID'}.`;
+
+      const effectivePan = (panNumber || (taxType === 'GSTIN' ? taxNumber.trim().toUpperCase().slice(2, 12) : '')).toUpperCase();
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(effectivePan)) {
+        next.panNumber = 'Enter a valid 10-character PAN (e.g., ABCDE1234F).';
       }
 
-      const cleanedFssai = fssai.replace(/\s+/g, '');
-      if (isFoodCategory) {
-        if (!/^\d{14}$/.test(cleanedFssai)) {
-          newErrors.fssai = '14-digit FSSAI License Number is mandatory for Grocery & Food sellers';
-        }
-      } else if (cleanedFssai.length > 0 && !/^\d{14}$/.test(cleanedFssai)) {
-        newErrors.fssai = 'If provided, FSSAI License Number must be exactly 14 digits';
+      const cleanFssai = fssai.replace(/\s+/g, '');
+      if (isFoodCategory && !/^\d{14}$/.test(cleanFssai)) {
+        next.fssai = '14-digit FSSAI License Number is mandatory for Grocery & Food sellers.';
+      } else if (cleanFssai && !/^\d{14}$/.test(cleanFssai)) {
+        next.fssai = 'FSSAI License Number must be exactly 14 digits.';
       }
     }
 
     if (step === 3) {
-      if (!/^\d{6}$/.test(pincode)) {
-        newErrors.pincode = 'Enter a valid 6-digit Pincode';
-      } else if (!pincodeVerified) {
-        newErrors.pincode = 'Please verify your Pincode to confirm serviceability';
-      }
-      if (!city.trim()) newErrors.city = 'City is required';
-      if (!stateName.trim()) newErrors.stateName = 'State is required';
-      if (!building.trim()) newErrors.building = 'Room, floor, or building number is required';
-      if (!street.trim()) newErrors.street = 'Street, area, or locality is required';
+      if (!/^\d{6}$/.test(pincode)) next.pincode = 'Enter a valid 6-digit PIN code.';
+      if (!city.trim()) next.city = 'City / District is required.';
+      if (!stateName.trim()) next.stateName = 'State is required.';
+      if (!building.trim()) next.building = 'Building, flat, shop number, or floor is required.';
+      if (!street.trim()) next.street = 'Road, street, area, or colony is required.';
     }
 
     if (step === 4) {
-      if (!/^\d{9,18}$/.test(accountNumber.trim())) {
-        newErrors.accountNumber = 'Enter a valid bank account number (9–18 digits)';
-      }
-      if (accountNumber.trim() !== confirmAccountNumber.trim()) {
-        newErrors.confirmAccountNumber = 'Account numbers do not match';
-      }
-      if (ifsc.trim().length !== 11) {
-        newErrors.ifsc = 'Enter a valid 11-character IFSC code';
-      } else if (!bankVerified) {
-        newErrors.ifsc = 'Please click "Verify Bank" to confirm your IFSC & branch';
-      }
+      if (!accountHolderName.trim()) next.accountHolderName = 'Account holder name is required.';
+      if (!/^\d{9,18}$/.test(accountNumber.trim())) next.accountNumber = 'Enter a valid 9–18 digit bank account number.';
+      if (accountNumber.trim() !== confirmAccountNumber.trim()) next.confirmAccountNumber = 'Account numbers do not match.';
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc.trim().toUpperCase())) next.ifsc = 'Enter a valid 11-character IFSC code.';
+      else if (!bankVerified) next.ifsc = 'Click "Verify" to confirm your IFSC and bank branch.';
     }
 
     if (step === 5) {
-      if (!storeName.trim() || storeName.trim().length < 3) {
-        newErrors.storeName = 'Store name must be at least 3 characters';
-      }
-      if (!ownerName.trim() || ownerName.trim().length < 2) {
-        newErrors.ownerName = 'Owner full name is required';
-      }
-      if (openDays.length === 0) {
-        newErrors.openDays = 'Select at least one operating day for pickup';
-      }
-      if (!declarationAccepted) {
-        newErrors.declaration = 'Please accept the Seller Declaration to complete registration';
-      }
+      if (!storeName.trim() || storeName.trim().length < 2) next.storeName = 'Store name is required.';
+      if (!ownerName.trim() || ownerName.trim().length < 2) next.ownerName = 'Owner full name is required.';
+      if (openDays.length === 0) next.openDays = 'Select at least one open day for pickup.';
+      if (!declarationAccepted) next.declaration = 'Please accept the Quicky Supplier Terms & Policies.';
     }
 
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    setErrors(next);
+    return Object.keys(next).length === 0;
   };
 
-  const handleNext = async () => {
-    if (validateStep(currentStep)) {
-      if (currentStep < 5) {
-        setCurrentStep((prev) => prev + 1);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else {
-        setIsSubmitting(true);
-        // Persist application to backend if API is connected
-        try {
-          await api.submitSellerApplication({
-            shgName: storeName.trim(),
-            representative: ownerName.trim(),
-            phone: mobile.trim(),
-            city: city.trim() || 'Damoh',
-            address: `${building.trim()}, ${street.trim()}`,
-            categoryId: activeCategoryObj.eSakhiCategoryId || 'womens-apparel-accessories',
-            subcategoryId: activeCategoryObj.eSakhiSubcategoryId || 'ethnic-wear',
-            productType: activeCategoryObj.name,
-            fssaiRegistrationNumber: fssai.trim() || undefined,
-          });
-          if (reloadUser) {
-            await reloadUser().catch(() => {});
-          }
-        } catch (err) {
-          console.warn('Backend auto-provisioning note:', err);
-          // Non-blocking: ensure UI proceeds smoothly to completion screen
-        } finally {
-          setIsSubmitting(false);
-          setIsSubmitted(true);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-      }
-    }
-  };
-
-  const handleBack = () => {
-    setErrors({});
-    if (currentStep > 1) {
-      setCurrentStep((prev) => prev - 1);
+  const handleContinueOrSubmit = async () => {
+    if (!validateStep(currentStep)) return;
+    if (currentStep < 5) {
+      setCurrentStep((s) => s + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    setIsSubmitting(true);
+    clearError('submit');
+    try {
+      const effectivePan = (panNumber || (taxType === 'GSTIN' ? taxNumber.trim().toUpperCase().slice(2, 12) : '')).toUpperCase();
+      const weeklyOffDays = DAYS_OF_WEEK.filter((d) => !openDays.includes(d)).map((d) => DAY_FULL_MAP[d] || d);
+
+      const res = await api.onboardSeller({
+        phone: normalizePhoneE164(mobile),
+        taxDetails: {
+          hasGst: taxType === 'GSTIN',
+          ...(taxType === 'GSTIN' ? { gstin: taxNumber.trim().toUpperCase() } : {}),
+          hasEnrolmentId: taxType === 'UIN',
+          ...(taxType === 'UIN' ? { enrolmentId: taxNumber.trim().toUpperCase() } : {}),
+          panNumber: effectivePan,
+          businessName: storeName.trim(),
+          email: email.trim().toLowerCase(),
+        },
+        pickupAddress: {
+          addressType,
+          streetAddress: `${building.trim()}, ${street.trim()}`,
+          locality: street.trim(),
+          city: city.trim(),
+          state: stateName.trim(),
+          pincode: pincode.trim(),
+          landmark: landmark.trim(),
+          ...(coords ? { latitude: coords.lat, longitude: coords.lng } : {}),
+        },
+        bankDetails: {
+          accountHolderName: accountHolderName.trim() || ownerName.trim(),
+          bankName: bankName.trim() || 'Verified Bank',
+          accountNumber: accountNumber.trim(),
+          ifscCode: ifsc.trim().toUpperCase(),
+          accountType: 'SAVINGS',
+        },
+        supplierDetails: {
+          shgName: storeName.trim(),
+          storeDisplayName: storeName.trim(),
+          storeDescription: storeDescription.trim(),
+          shgLeaderName: ownerName.trim(),
+          numberOfMembers: 1,
+          category: activeCategoryObj.backendCategory,
+          isFoodSeller: isFoodCategory,
+          ...(fssai.trim() ? { fssaiNumber: fssai.trim() } : {}),
+          district: city.trim() || 'Damoh',
+        },
+        operatingHours: {
+          openTime,
+          closeTime,
+          weeklyOffDays,
+          isClosedOverride: false,
+        },
+      });
+
+      const token = res.token || res.accessToken;
+      if (res.user && token) {
+        setSession(res.user, token);
+      }
+      await reloadUser().catch(() => {});
+      setIsSubmitted(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setErrors((prev) => ({ ...prev, submit: displayQuickyError(err) }));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleAvatarUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAvatarPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onloadend = () => setAvatarPreview(reader.result as string);
+    reader.readAsDataURL(file);
   };
 
   const toggleDay = (day: string) => {
     clearError('openDays');
-    setOpenDays((prev) =>
-      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
-    );
+    setOpenDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]));
   };
 
-  const resetWizard = () => {
-    setCurrentStep(1);
-    setIsSubmitted(false);
-    setMobile('');
-    setOtpSent(false);
-    setOtp('');
-    setMobileVerified(false);
-    setEmail('');
-    setSelectedCategory('grocery');
-    setTaxType('GSTIN');
-    setTaxNumber('');
-    setTaxVerified(false);
-    setTaxEntityName('');
-    setFssai('');
-    setPincode('');
-    setPincodeVerified(false);
-    setCity('');
-    setStateName('');
-    setBuilding('');
-    setStreet('');
-    setSelectedMohalla('Pathani Mohalla');
-    setGpsCoordinates(null);
-    setGpsMessage(null);
-    setGpsError(null);
-    setLocatingGps(false);
-    setAccountNumber('');
-    setConfirmAccountNumber('');
-    setIfsc('');
-    setBankVerified(false);
-    setVerifiedBranch('');
-    setStoreName('');
-    setOwnerName('');
-    setAvatarPreview(null);
-    setOpenTime('09:30');
-    setCloseTime('20:30');
-    setOpenDays(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
-    setDeclarationAccepted(false);
-    setErrors({});
-  };
-
-  const getStoreInitials = () => {
-    if (!storeName.trim()) return 'ST';
-    return storeName
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase())
-      .join('');
-  };
+  const initials = storeName.trim()
+    ? storeName.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('')
+    : 'ST';
 
   return (
-    <div className="min-h-screen bg-[#FFF8E8] text-[#2B2B2B] flex flex-col justify-between font-sans selection:bg-[#E0ECC8] selection:text-[#1A4D2E]">
-      {/* Fresh Market / eSakhi Deep Leaf Green Top Brand Bar */}
-      <header className="bg-[#1A4D2E] text-white border-b border-[#143d24] sticky top-0 z-20 shadow-xs">
-        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Link
-              to="/"
-              className="w-8 h-8 rounded-lg bg-[#FF9F1C] flex items-center justify-center text-[#1A4D2E] font-black text-lg shadow-sm hover:opacity-95 transition-opacity"
-              title="Return to Home"
-            >
-              B
+    <div className="qs-shell">
+      {/* Top Bar — Exact Match to seller.pdf pp. 3–4 (Light & Dark) */}
+      <header className="qs-topbar">
+        <div className="qs-topbar-inner" style={{ maxWidth: 960 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <Link to="/" aria-label="Quicky Home" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+              <QuickyLogo theme={theme} height={28} />
             </Link>
-            <div className="flex items-center flex-wrap gap-1.5">
-              <span className="font-bold text-white tracking-tight text-base">
-                Bazaar to Home Seller
-              </span>
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#E0ECC8] text-[#1A4D2E]">
-                Damoh Local Shops • 0% Penalty
-              </span>
-            </div>
+            <span className="qs-pill-hub">Seller Hub • 0% Penalty</span>
           </div>
-          {!isSubmitted && (
-            <span className="text-xs font-medium text-[#E0ECC8]">
-              Step <strong className="text-white">{currentStep}</strong> of 5
-            </span>
-          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            {!isSubmitted && (
+              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--qs-text-body)' }}>
+                Step <strong style={{ color: 'var(--qs-text)' }}>{currentStep}</strong> of 5
+              </span>
+            )}
+            <QuickyThemeToggle theme={theme} onChange={handleThemeChange} />
+          </div>
         </div>
       </header>
 
-      {/* Main Single-Column Container */}
-      <main className="flex-1 w-full max-w-xl mx-auto px-4 py-6 sm:py-8">
+      <main style={{ flex: 1, width: '100%', maxWidth: 640, margin: '0 auto', padding: '1.75rem 1rem 3rem' }}>
         {!isSubmitted ? (
           <>
-            {/* Clean 5-Step Progress Stepper */}
-            <nav aria-label="Onboarding Progress" className="mb-6">
-              <div className="flex items-center justify-between relative">
-                {/* Connecting background bar */}
-                <div
-                  className="absolute left-4 right-4 top-4 h-0.5 bg-[#1A4D2E]/15 -z-0"
-                  aria-hidden="true"
-                />
-                {/* Active progress bar */}
-                <div
-                  className="absolute left-4 top-4 h-0.5 bg-[#1A4D2E] transition-all duration-300 -z-0"
-                  style={{
-                    width: `calc(${((currentStep - 1) / (STEPS.length - 1)) * 100}% - 16px)`,
-                  }}
-                  aria-hidden="true"
-                />
-
-                {STEPS.map((step) => {
-                  const isCompleted = currentStep > step.number;
-                  const isCurrent = currentStep === step.number;
-                  return (
-                    <div
-                      key={step.number}
-                      className="flex flex-col items-center z-10"
-                    >
-                      <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-200 ${
-                          isCompleted
-                            ? 'bg-[#1A4D2E] text-white shadow-sm'
-                            : isCurrent
-                            ? 'bg-[#1A4D2E] text-white ring-4 ring-[#E0ECC8] shadow-sm'
-                            : 'bg-white text-[#2B2B2B]/50 border border-[#1A4D2E]/20'
-                        }`}
-                      >
-                        {isCompleted ? (
-                          <CheckCircle2 className="w-4 h-4 text-[#E0ECC8]" />
-                        ) : (
-                          step.number
-                        )}
-                      </div>
-                      <span
-                        className={`mt-1.5 text-[11px] font-medium text-center max-w-[68px] leading-tight ${
-                          isCurrent
-                            ? 'text-[#1A4D2E] font-bold'
-                            : isCompleted
-                            ? 'text-[#2B2B2B]'
-                            : 'text-[#2B2B2B]/55'
-                        }`}
-                      >
-                        <span className="hidden sm:inline">{step.title}</span>
-                        <span className="sm:hidden">{step.shortTitle}</span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+            {/* 5-Step Horizontal Stepper (seller.pdf pp. 3–4) */}
+            <nav aria-label="Seller registration steps" className="qs-stepper">
+              <div className="qs-stepper-track" aria-hidden="true" />
+              <div
+                className="qs-stepper-fill"
+                style={{ width: `calc(${((currentStep - 1) / (STEPS.length - 1)) * 100}% - 48px)` }}
+                aria-hidden="true"
+              />
+              {STEPS.map((step) => {
+                const isDone = currentStep > step.number;
+                const isActive = currentStep === step.number;
+                return (
+                  <button
+                    key={step.number}
+                    type="button"
+                    className={`qs-step-node ${isActive ? 'active' : isDone ? 'done' : ''}`}
+                    onClick={() => { if (isDone) setCurrentStep(step.number); }}
+                    disabled={!isDone && !isActive}
+                  >
+                    <span className="qs-step-circle">
+                      {isDone ? <Check size={16} strokeWidth={3} /> : step.number}
+                    </span>
+                    <span className="qs-step-label">{step.title}</span>
+                  </button>
+                );
+              })}
             </nav>
 
-            {/* Centered White Wizard Card */}
-            <div className="bg-white rounded-2xl border border-[#1A4D2E]/15 shadow-sm overflow-hidden transition-all duration-300">
-              {/* STEP 1: CONTACT VERIFICATION */}
-              {currentStep === 1 && (
-                <div className="p-5 sm:p-7 space-y-6 animate-fadeIn">
-                  <div>
-                    <h1 className="text-xl font-bold text-[#2B2B2B]">
-                      Welcome! Let’s verify your contact details
-                    </h1>
-                    <p className="text-sm text-[#2B2B2B]/70 mt-1">
-                      We’ll send order alerts and payout updates to this mobile number & email.
-                    </p>
+            {/* Centered Wizard Card */}
+            <section className="qs-card" style={{ overflow: 'hidden' }}>
+              <div style={{ padding: '1.5rem 1.5rem 1.75rem', display: 'grid', gap: '1.25rem' }}>
+                {errors.submit && (
+                  <div className="q-alert q-alert-error" role="alert">
+                    <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <span>{errors.submit}</span>
                   </div>
+                )}
 
-                  {/* Mobile Number + Inline Send OTP */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-sm font-semibold text-[#2B2B2B]">
-                        Mobile Number <span className="text-rose-600">*</span>
-                      </label>
-                      {mobileVerified && (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1A4D2E] bg-[#E0ECC8] border border-[#1A4D2E]/20 px-2.5 py-0.5 rounded-full">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#1A4D2E]" />
-                          Verified
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex gap-2">
-                      <div className="relative flex-1 flex items-center">
-                        <span className="inline-flex items-center px-3 h-11 rounded-l-xl border border-r-0 border-stone-300 bg-[#FFF8E8] text-[#1A4D2E] text-sm font-bold select-none">
-                          +91
-                        </span>
-                        <input
-                          type="tel"
-                          inputMode="numeric"
-                          maxLength={10}
-                          disabled={mobileVerified}
-                          value={mobile}
-                          onChange={(e) => {
-                            const val = e.target.value.replace(/\D/g, '');
-                            setMobile(val);
-                            clearError('mobile');
-                            if (otpSent) {
-                              setOtpSent(false);
-                              setOtp('');
-                            }
-                          }}
-                          placeholder="Enter 10-digit mobile number"
-                          className={`w-full h-11 px-3.5 rounded-r-xl border text-sm transition-colors focus:outline-none focus:ring-2 ${
-                            mobileVerified
-                              ? 'bg-[#E0ECC8]/40 border-[#1A4D2E]/40 text-[#2B2B2B] font-semibold'
-                              : errors.mobile
-                              ? 'border-rose-500 focus:ring-rose-500/20'
-                              : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                          }`}
-                        />
-                      </div>
-
-                      {!mobileVerified && (
-                        <button
-                          type="button"
-                          onClick={handleSendOtp}
-                          disabled={sendingOtp || mobile.length !== 10}
-                          className="h-11 px-4 rounded-xl text-sm font-bold whitespace-nowrap transition-all bg-[#1A4D2E] text-white hover:bg-[#143d24] disabled:bg-stone-100 disabled:text-stone-400 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                        >
-                          {sendingOtp ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : otpSent ? (
-                            'Resend OTP'
-                          ) : (
-                            'Send OTP'
-                          )}
-                        </button>
-                      )}
-                    </div>
-
-                    {errors.mobile && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1 mt-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.mobile}
+                {/* STEP 1: CONTACT DETAILS */}
+                {currentStep === 1 && (
+                  <>
+                    <div>
+                      <h1 className="q-display-title" style={{ margin: '0 0 0.3rem', fontSize: '1.45rem' }}>
+                        Welcome! Let’s verify your contact details
+                      </h1>
+                      <p className="qs-body" style={{ margin: 0, fontSize: '0.88rem' }}>
+                        We’ll send order alerts and payout updates to this mobile number &amp; email.
                       </p>
-                    )}
-                  </div>
+                    </div>
 
-                  {/* Inline 4-Digit OTP Box */}
-                  {otpSent && !mobileVerified && (
-                    <div className="p-4 rounded-xl bg-[#E0ECC8]/45 border border-[#1A4D2E]/20 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-xs font-bold text-[#1A4D2E]">
-                          Enter 4-Digit OTP sent to +91 {mobile}
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.38rem' }}>
+                        <label className="qs-label" style={{ margin: 0 }} htmlFor="seller-reg-mobile">
+                          Mobile Number <span style={{ color: 'var(--q-error)' }}>*</span>
                         </label>
-                        <span className="text-[11px] text-[#1A4D2E] font-semibold bg-white/80 px-2 py-0.5 rounded-full">
-                          Demo OTP pre-filled
-                        </span>
+                        {mobileVerified && (
+                          <span className="q-badge q-badge-success">
+                            <CheckCircle2 size={12} /> Verified
+                          </span>
+                        )}
                       </div>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          value={otp}
-                          onChange={(e) => {
-                            setOtp(e.target.value.replace(/\D/g, ''));
-                            clearError('otp');
-                          }}
-                          placeholder="• • • •"
-                          className="w-36 h-11 px-4 text-center tracking-[0.4em] font-bold text-base rounded-xl border border-stone-300 bg-white text-[#2B2B2B] focus:outline-none focus:border-[#1A4D2E] focus:ring-2 focus:ring-[#1A4D2E]/15"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleVerifyOtp}
-                          disabled={verifyingOtp || otp.length < 4}
-                          className="h-11 px-5 rounded-xl text-sm font-bold bg-[#1A4D2E] text-white hover:bg-[#143d24] disabled:bg-stone-200 disabled:text-stone-400 transition-colors flex items-center gap-1.5 cursor-pointer"
-                        >
-                          {verifyingOtp ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            'Verify OTP'
-                          )}
-                        </button>
-                      </div>
-                      {errors.otp && (
-                        <p className="text-xs text-rose-600 flex items-center gap-1">
-                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                          {errors.otp}
-                        </p>
-                      )}
-                    </div>
-                  )}
 
-                  {/* Email Address */}
-                  <div className="space-y-2">
-                    <label className="block text-sm font-semibold text-[#2B2B2B]">
-                      Email Address <span className="text-rose-600">*</span>
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-[#1A4D2E]/60 absolute left-3.5 top-3.5" />
-                      <input
-                        type="email"
-                        value={email}
-                        onChange={(e) => {
-                          setEmail(e.target.value);
-                          clearError('email');
-                        }}
-                        placeholder="you@yourbusiness.com"
-                        className={`w-full h-11 pl-10 pr-3.5 rounded-xl border text-sm transition-colors focus:outline-none focus:ring-2 ${
-                          errors.email
-                            ? 'border-rose-500 focus:ring-rose-500/20'
-                            : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                        }`}
-                      />
-                    </div>
-                    {errors.email && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.email}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 2: CATEGORY, TAX & FSSAI DETAILS */}
-              {currentStep === 2 && (
-                <div className="p-5 sm:p-7 space-y-6 animate-fadeIn">
-                  <div>
-                    <h1 className="text-xl font-bold text-[#2B2B2B]">
-                      Category, Tax & FSSAI Details
-                    </h1>
-                    <p className="text-sm text-[#2B2B2B]/70 mt-1">
-                      Select your primary store category to lock in your commission slab.
-                    </p>
-                  </div>
-
-                  {/* Store Category Selector with #E0ECC8 Light Sage active states */}
-                  <div className="space-y-2.5">
-                    <label className="block text-sm font-semibold text-[#2B2B2B]">
-                      Primary Store Category <span className="text-rose-600">*</span>
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {CATEGORIES.map((cat) => {
-                        const Icon = cat.icon;
-                        const active = selectedCategory === cat.id;
-                        return (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedCategory(cat.id);
-                              clearError('fssai');
+                      <div style={{ display: 'flex', gap: '0.55rem' }}>
+                        <div style={{ flex: 1, display: 'flex', alignItems: 'stretch' }}>
+                          <span
+                            style={{
+                              padding: '0 0.85rem',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              borderRadius: '12px 0 0 12px',
+                              border: '1.5px solid var(--qs-border-strong)',
+                              borderRight: 'none',
+                              background: 'var(--qs-surface-soft)',
+                              fontWeight: 800,
+                              fontSize: '0.86rem',
+                              color: 'var(--qs-text)',
                             }}
-                            className={`text-left p-3.5 rounded-xl border transition-all flex flex-col justify-between cursor-pointer ${
-                              active
-                                ? 'border-[#1A4D2E] bg-[#E0ECC8] ring-2 ring-[#1A4D2E]/20 shadow-2xs'
-                                : 'border-stone-200 hover:border-[#1A4D2E]/40 bg-white'
-                            }`}
                           >
-                            <div className="flex items-start justify-between gap-2 w-full">
-                              <div className="flex items-center gap-2">
-                                <div
-                                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                                    active
-                                      ? 'bg-[#1A4D2E] text-white'
-                                      : 'bg-[#FFF8E8] text-[#1A4D2E] border border-[#1A4D2E]/15'
-                                  }`}
-                                >
-                                  <Icon className="w-4 h-4" />
-                                </div>
-                                <span className="font-bold text-sm text-[#2B2B2B]">
-                                  {cat.name}
-                                </span>
-                              </div>
-                              <span
-                                className={`text-xs font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
-                                  active
-                                    ? 'bg-[#FF9F1C] text-[#2B2B2B]'
-                                    : 'bg-[#FFF8E8] text-[#1A4D2E] border border-[#1A4D2E]/15'
-                                }`}
-                              >
-                                {cat.commission} Fee
-                              </span>
-                            </div>
-                            <p
-                              className={`text-xs mt-2 leading-relaxed ${
-                                active ? 'text-[#1A4D2E]/90 font-medium' : 'text-[#2B2B2B]/65'
-                              }`}
-                            >
-                              {cat.desc}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Tax Registration Toggle (GSTIN vs Enrolment ID / UIN) */}
-                  <div className="space-y-3 pt-1">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                      <label className="text-sm font-semibold text-[#2B2B2B]">
-                        Tax Registration Type <span className="text-rose-600">*</span>
-                      </label>
-
-                      <div className="inline-flex p-1 rounded-xl bg-[#FFF8E8] border border-[#1A4D2E]/15 self-start">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTaxType('GSTIN');
-                            setTaxNumber('');
-                            setTaxVerified(false);
-                            setTaxEntityName('');
-                            clearError('taxNumber');
-                          }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                            taxType === 'GSTIN'
-                              ? 'bg-[#1A4D2E] text-white shadow-2xs'
-                              : 'text-[#2B2B2B]/70 hover:text-[#1A4D2E]'
-                          }`}
-                        >
-                          GSTIN (Regular)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTaxType('UIN');
-                            setTaxNumber('');
-                            setTaxVerified(false);
-                            setTaxEntityName('');
-                            clearError('taxNumber');
-                          }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                            taxType === 'UIN'
-                              ? 'bg-[#1A4D2E] text-white shadow-2xs'
-                              : 'text-[#2B2B2B]/70 hover:text-[#1A4D2E]'
-                          }`}
-                        >
-                          Enrolment ID / UIN
-                        </button>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-[#2B2B2B]/65">
-                      {taxType === 'GSTIN'
-                        ? 'Enter your 15-character Goods & Services Tax Identification Number.'
-                        : 'For GST-exempt small sellers selling within their home state.'}
-                    </p>
-
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        maxLength={15}
-                        value={taxNumber}
-                        onChange={(e) => {
-                          setTaxNumber(e.target.value.toUpperCase());
-                          setTaxVerified(false);
-                          setTaxEntityName('');
-                          clearError('taxNumber');
-                        }}
-                        placeholder={
-                          taxType === 'GSTIN'
-                            ? 'e.g., 29AABCU9603R1ZM'
-                            : 'e.g., 292400019283UIN'
-                        }
-                        className={`flex-1 h-11 px-3.5 rounded-xl border text-sm uppercase font-mono tracking-wide transition-colors focus:outline-none focus:ring-2 ${
-                          taxVerified
-                            ? 'bg-[#E0ECC8]/45 border-[#1A4D2E]/40 text-[#2B2B2B] font-semibold'
-                            : errors.taxNumber
-                            ? 'border-rose-500 focus:ring-rose-500/20'
-                            : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={handleVerifyTax}
-                        disabled={verifyingTax || !taxNumber.trim()}
-                        className={`h-11 px-4 rounded-xl text-sm font-bold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
-                          taxVerified
-                            ? 'bg-[#E0ECC8] text-[#1A4D2E] border border-[#1A4D2E]/25'
-                            : 'bg-[#1A4D2E] text-white hover:bg-[#143d24] disabled:bg-stone-100 disabled:text-stone-400'
-                        }`}
-                      >
-                        {verifyingTax ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : taxVerified ? (
-                          <>
-                            <CheckCircle2 className="w-4 h-4 text-[#1A4D2E]" />
-                            Verified
-                          </>
-                        ) : (
-                          'Verify'
-                        )}
-                      </button>
-                    </div>
-
-                    {taxVerified && taxEntityName && (
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#1A4D2E] bg-[#E0ECC8]/60 px-3 py-2 rounded-lg border border-[#1A4D2E]/20">
-                        <ShieldCheck className="w-4 h-4 text-[#1A4D2E] shrink-0" />
-                        <span>{taxEntityName}</span>
-                      </div>
-                    )}
-
-                    {errors.taxNumber && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.taxNumber}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* ALWAYS-VISIBLE FSSAI License Number with Dynamic Label */}
-                  <div className="space-y-2 pt-3 border-t border-stone-100">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <label className="text-sm font-semibold text-[#2B2B2B]">
-                        FSSAI License Number (14 digits)
-                      </label>
-                      {isFoodCategory ? (
-                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FF9F1C]/20 text-[#2B2B2B] border border-[#FF9F1C]">
-                          (Mandatory)
-                        </span>
-                      ) : (
-                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#E0ECC8] text-[#1A4D2E] border border-[#1A4D2E]/20">
-                          (Optional / Recommended for edible hampers)
-                        </span>
-                      )}
-                    </div>
-
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={14}
-                      value={fssai}
-                      onChange={(e) => {
-                        setFssai(e.target.value.replace(/\D/g, ''));
-                        clearError('fssai');
-                      }}
-                      placeholder="Enter 14-digit FSSAI registration / license number"
-                      className={`w-full h-11 px-3.5 rounded-xl border text-sm font-mono tracking-wider transition-colors focus:outline-none focus:ring-2 ${
-                        errors.fssai
-                          ? 'border-rose-500 focus:ring-rose-500/20'
-                          : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                      }`}
-                    />
-                    <p className="text-xs text-[#2B2B2B]/65">
-                      {isFoodCategory
-                        ? 'Required by Indian food safety regulations to list Grocery & Food items.'
-                        : 'Include if your catalog or gift hampers contain chocolates, dry fruits, tea, or consumables.'}
-                    </p>
-                    {errors.fssai && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.fssai}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 3: PICKUP ADDRESS */}
-              {currentStep === 3 && (
-                <div className="p-5 sm:p-7 space-y-5 animate-fadeIn">
-                  <div>
-                    <h1 className="text-xl font-bold text-[#2B2B2B]">
-                      Pickup Address
-                    </h1>
-                    <p className="text-sm text-[#2B2B2B]/70 mt-1">
-                      Our courier partners will pick up customer orders from this location.
-                    </p>
-                  </div>
-
-                  {/* DETECT FROM MY LOCATION (GPS 1-TAP ACTION CARD) */}
-                  <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#FFF8E8] via-white to-[#E0ECC8]/50 border-2 border-[#1A4D2E]/25 shadow-sm space-y-3.5">
-                    {/* Header line with Icon, Title, and Badge */}
-                    <div className="flex items-start gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#1A4D2E] text-white flex items-center justify-center shrink-0 shadow-xs relative mt-0.5">
-                        <LocateFixed className={`w-5 h-5 ${locatingGps ? 'animate-spin text-[#FF9F1C]' : 'text-white'}`} />
-                        {locatingGps && (
-                          <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF9F1C] opacity-75"></span>
-                            <span className="relative inline-flex rounded-full h-3 w-3 bg-[#FF9F1C]"></span>
+                            +91
                           </span>
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm sm:text-base font-bold text-[#1A4D2E]">
-                            Detect from My Location
-                          </span>
-                          <span className="inline-flex items-center text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#1A4D2E] text-white tracking-wide shrink-0">
-                            GPS 1-Tap
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#2B2B2B]/75 mt-0.5 leading-relaxed">
-                          Auto-detects your shop entrance coordinates, Pincode (470661), City, State, and selects the nearest Damoh Mohalla for courier pickup.
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Action Buttons: 2-column grid */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={handleDetectLocation}
-                        disabled={locatingGps}
-                        className="w-full h-11 px-4 rounded-xl bg-[#1A4D2E] hover:bg-[#143d24] text-white text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                      >
-                        {locatingGps ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin text-[#FF9F1C]" />
-                            <span>Detecting GPS Coordinates...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Crosshair className="w-4 h-4 text-[#FF9F1C]" />
-                            <span>Detect from My Location</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleUseDamohCenter('Ghanta Ghar (Clock Tower)')}
-                        className="w-full h-11 px-4 rounded-xl border border-stone-300 hover:border-[#1A4D2E]/40 bg-white hover:bg-[#FFF8E8] text-[#2B2B2B] text-xs font-bold transition-all shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer"
-                        title="Quickly fill Damoh central hub 470661"
-                      >
-                        <MapPin className="w-3.5 h-3.5 text-[#1A4D2E]" />
-                        <span>Use Damoh Center (470661)</span>
-                      </button>
-                    </div>
-
-                    {/* GPS Feedback Message */}
-                    {gpsMessage && (
-                      <div className="p-3 rounded-xl bg-[#E0ECC8] border border-[#1A4D2E]/25 text-xs text-[#1A4D2E] font-semibold flex items-center justify-between gap-2 animate-fadeIn">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="w-4 h-4 text-[#1A4D2E] shrink-0" />
-                          <span>{gpsMessage}</span>
-                        </div>
-                        {gpsCoordinates && (
-                          <span className="text-[11px] font-mono font-bold bg-[#1A4D2E]/10 px-2 py-0.5 rounded text-[#1A4D2E] shrink-0">
-                            {gpsCoordinates.lat.toFixed(4)}° N, {gpsCoordinates.lng.toFixed(4)}° E
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {gpsError && (
-                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 font-medium flex items-center justify-between gap-2 animate-fadeIn">
-                        <div className="flex items-center gap-2">
-                          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
-                          <span>{gpsError}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleUseDamohCenter('Ghanta Ghar (Clock Tower)')}
-                          className="underline font-bold text-amber-800 hover:text-amber-950 shrink-0 cursor-pointer"
-                        >
-                          Use Damoh Market Center
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Interactive GPS Map Canvas Pin Visualizer */}
-                    <div
-                      onClick={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const x = (e.clientX - rect.left) / rect.width;
-                        const y = (e.clientY - rect.top) / rect.height;
-                        const newLat = Number((23.834 + (1 - y) * 0.012).toFixed(4));
-                        const newLng = Number((79.435 + x * 0.015).toFixed(4));
-                        setGpsCoordinates({ lat: newLat, lng: newLng, accuracy: 4 });
-                        const nearest = findNearestDamohLocality(newLat, newLng);
-                        setSelectedMohalla(nearest.name);
-                        setStreet(`${nearest.name}, Damoh`);
-                        setPincode('470661');
-                        setPincodeVerified(true);
-                        setCity('Damoh');
-                        setStateName('Madhya Pradesh');
-                        clearError('pincode');
-                        clearError('city');
-                        clearError('stateName');
-                        clearError('street');
-                        setGpsMessage(`✓ Shop entrance pin adjusted: ${newLat}° N, ${newLng}° E • Nearest: ${nearest.name}`);
-                      }}
-                      className="relative h-36 w-full rounded-xl border border-stone-300 bg-[#FFF8E8]/70 overflow-hidden cursor-crosshair shadow-inner flex items-center justify-center select-none group pt-4"
-                      style={{
-                        backgroundImage: `radial-gradient(#1A4D2E 1.2px, transparent 1.2px), radial-gradient(#FF9F1C 1.2px, #FFF8E8 1.2px)`,
-                        backgroundSize: '20px 20px',
-                      }}
-                      title="Click anywhere on the Damoh grid to adjust shop entrance pin"
-                    >
-                      <div className="absolute top-2 left-2.5 px-2.5 py-0.5 rounded bg-white/95 border border-stone-200 text-[10px] font-bold text-[#1A4D2E] shadow-2xs flex items-center gap-1 z-10">
-                        <Crosshair className="w-3 h-3 text-[#FF9F1C]" />
-                        <span>Interactive Entrance Pin (Click grid to micro-adjust)</span>
-                      </div>
-                      <div className="flex flex-col items-center mt-2">
-                        <div className="relative">
-                          <MapPin className="w-8 h-8 text-[#1A4D2E] drop-shadow-md animate-bounce" />
-                          <div className="w-3 h-1 bg-[#1A4D2E]/30 rounded-full mx-auto blur-[1px]"></div>
-                        </div>
-                        <span className="text-[11px] font-bold text-[#1A4D2E] bg-white/95 px-2.5 py-0.5 rounded-full border border-[#1A4D2E]/20 shadow-2xs mt-1">
-                          📍 {selectedMohalla}
-                        </span>
-                      </div>
-                      <div className="absolute bottom-2 right-2.5 px-2.5 py-0.5 rounded bg-white/95 border border-stone-200 text-[10px] text-stone-600 font-mono font-bold shadow-2xs z-10">
-                        GPS: {gpsCoordinates ? `${gpsCoordinates.lat.toFixed(4)}° N, ${gpsCoordinates.lng.toFixed(4)}° E` : '23.8392° N, 79.4415° E'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Pincode + Inline Verify */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-sm font-semibold text-[#2B2B2B]">
-                        Pincode <span className="text-rose-600">*</span>
-                      </label>
-                      {pincodeVerified && (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1A4D2E] bg-[#E0ECC8] border border-[#1A4D2E]/20 px-2.5 py-0.5 rounded-full">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#1A4D2E]" />
-                          Serviceable Area
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
-                        <MapPin className="w-4 h-4 text-[#1A4D2E]/60 absolute left-3.5 top-3.5" />
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          value={pincode}
-                          onChange={(e) => {
-                            setPincode(e.target.value.replace(/\D/g, ''));
-                            setPincodeVerified(false);
-                            clearError('pincode');
-                          }}
-                          placeholder="e.g., 560034, 400001, 110001, 470661"
-                          className={`w-full h-11 pl-10 pr-3.5 rounded-xl border text-sm font-medium transition-colors focus:outline-none focus:ring-2 ${
-                            pincodeVerified
-                              ? 'bg-[#E0ECC8]/45 border-[#1A4D2E]/40 text-[#2B2B2B] font-semibold'
-                              : errors.pincode
-                              ? 'border-rose-500 focus:ring-rose-500/20'
-                              : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                          }`}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleVerifyPincode}
-                        disabled={verifyingPincode || pincode.length !== 6}
-                        className={`h-11 px-4 rounded-xl text-sm font-bold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
-                          pincodeVerified
-                            ? 'bg-[#E0ECC8] text-[#1A4D2E] border border-[#1A4D2E]/25'
-                            : 'bg-[#1A4D2E] text-white hover:bg-[#143d24] disabled:bg-stone-100 disabled:text-stone-400'
-                        }`}
-                      >
-                        {verifyingPincode ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : pincodeVerified ? (
-                          <>
-                            <CheckCircle2 className="w-4 h-4 text-[#1A4D2E]" />
-                            Verified
-                          </>
-                        ) : (
-                          'Verify'
-                        )}
-                      </button>
-                    </div>
-                    {errors.pincode && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.pincode}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Auto-filled City & State */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="block text-sm font-semibold text-[#2B2B2B]">
-                        City <span className="text-rose-600">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={city}
-                        onChange={(e) => {
-                          setCity(e.target.value);
-                          clearError('city');
-                        }}
-                        placeholder="Auto-fills on Pincode verify"
-                        className={`w-full h-11 px-3.5 rounded-xl border text-sm transition-colors focus:outline-none focus:ring-2 ${
-                          errors.city
-                            ? 'border-rose-500 focus:ring-rose-500/20'
-                            : 'border-stone-300 bg-[#FFF8E8]/60 focus:bg-white focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                        }`}
-                      />
-                      {errors.city && (
-                        <p className="text-xs text-rose-600">{errors.city}</p>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="block text-sm font-semibold text-[#2B2B2B]">
-                        State <span className="text-rose-600">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={stateName}
-                        onChange={(e) => {
-                          setStateName(e.target.value);
-                          clearError('stateName');
-                        }}
-                        placeholder="Auto-fills on Pincode verify"
-                        className={`w-full h-11 px-3.5 rounded-xl border text-sm transition-colors focus:outline-none focus:ring-2 ${
-                          errors.stateName
-                            ? 'border-rose-500 focus:ring-rose-500/20'
-                            : 'border-stone-300 bg-[#FFF8E8]/60 focus:bg-white focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                        }`}
-                      />
-                      {errors.stateName && (
-                        <p className="text-xs text-rose-600">{errors.stateName}</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Damoh Mohalla / Hyperlocal Zone Selector */}
-                  <div className="space-y-2 p-4 rounded-xl bg-[#FFF8E8] border border-[#FF9F1C]/40">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold uppercase tracking-wider text-[#1A4D2E] flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-[#FF9F1C]" />
-                        Select Damoh Mohalla / Locality <span className="text-rose-600">*</span>
-                      </label>
-                      <span className="text-[11px] font-semibold text-[#1A4D2E] bg-[#E0ECC8] px-2 py-0.5 rounded-md">
-                        Damoh Launch Market
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#2B2B2B]/75 leading-relaxed">
-                      Customers in your selected mohalla discover your products under <strong>"My Area"</strong> first.
-                    </p>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {DAMOH_LOCALITIES.map((loc) => {
-                        const isSelected = selectedMohalla === loc.name;
-                        return (
-                          <button
-                            key={loc.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedMohalla(loc.name);
-                              setStreet(`${loc.name}, Damoh`);
-                              setPincode('470661');
-                              setPincodeVerified(true);
-                              setCity('Damoh');
-                              setStateName('Madhya Pradesh');
-                              setGpsCoordinates({ lat: loc.lat, lng: loc.lng, accuracy: 5 });
-                              setGpsMessage(`✓ Mohalla Pin: ${loc.lat}° N, ${loc.lng}° E • ${loc.name}`);
-                              setGpsError(null);
-                              clearError('street');
-                              clearError('pincode');
-                              clearError('city');
-                              clearError('stateName');
+                          <input
+                            id="seller-reg-mobile"
+                            className="qs-input"
+                            style={{ borderRadius: '0 12px 12px 0' }}
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={10}
+                            disabled={mobileVerified}
+                            value={mobile}
+                            onChange={(e) => {
+                              setMobile(e.target.value.replace(/\D/g, ''));
+                              clearError('mobile');
+                              if (otpSent) { setOtpSent(false); setOtp(''); }
                             }}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                              isSelected
-                                ? 'bg-[#1A4D2E] text-white border-[#1A4D2E] shadow-xs'
-                                : 'bg-white text-stone-700 border-stone-200 hover:border-[#1A4D2E]/40 hover:bg-stone-50'
-                            }`}
-                          >
-                            {isSelected ? '✓ ' : ''}
-                            {loc.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Room / Floor / Building Number */}
-                  <div className="space-y-1.5">
-                    <label className="block text-sm font-semibold text-[#2B2B2B]">
-                      Room / Floor / Building Number <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={building}
-                      onChange={(e) => {
-                        setBuilding(e.target.value);
-                        clearError('building');
-                      }}
-                      placeholder="e.g., Shop 12, 2nd Floor, Krishna Complex"
-                      className={`w-full h-11 px-3.5 rounded-xl border text-sm transition-colors focus:outline-none focus:ring-2 ${
-                        errors.building
-                          ? 'border-rose-500 focus:ring-rose-500/20'
-                          : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                      }`}
-                    />
-                    {errors.building && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.building}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Street / Locality */}
-                  <div className="space-y-1.5">
-                    <label className="block text-sm font-semibold text-[#2B2B2B]">
-                      Street / Locality <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={street}
-                      onChange={(e) => {
-                        setStreet(e.target.value);
-                        clearError('street');
-                      }}
-                      placeholder="e.g., 4th Block, Market Main Road"
-                      className={`w-full h-11 px-3.5 rounded-xl border text-sm transition-colors focus:outline-none focus:ring-2 ${
-                        errors.street
-                          ? 'border-rose-500 focus:ring-rose-500/20'
-                          : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                      }`}
-                    />
-                    {errors.street && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.street}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 4: BANK DETAILS */}
-              {currentStep === 4 && (
-                <div className="p-5 sm:p-7 space-y-5 animate-fadeIn">
-                  <div>
-                    <h1 className="text-xl font-bold text-[#2B2B2B]">
-                      Bank Details for Payouts
-                    </h1>
-                    <p className="text-sm text-[#2B2B2B]/70 mt-1">
-                      Your order earnings will be settled directly to this bank account on a 7-day cycle.
-                    </p>
-                  </div>
-
-                  {/* Bank Account Number */}
-                  <div className="space-y-1.5">
-                    <label className="block text-sm font-semibold text-[#2B2B2B]">
-                      Bank Account Number <span className="text-rose-600">*</span>
-                    </label>
-                    <div className="relative">
-                      <Landmark className="w-4 h-4 text-[#1A4D2E]/60 absolute left-3.5 top-3.5" />
-                      <input
-                        type="password"
-                        inputMode="numeric"
-                        maxLength={18}
-                        value={accountNumber}
-                        onChange={(e) => {
-                          setAccountNumber(e.target.value.replace(/\D/g, ''));
-                          clearError('accountNumber');
-                          clearError('confirmAccountNumber');
-                        }}
-                        placeholder="Enter 9 to 18 digit account number"
-                        className={`w-full h-11 pl-10 pr-3.5 rounded-xl border text-sm font-mono tracking-wider transition-colors focus:outline-none focus:ring-2 ${
-                          errors.accountNumber
-                            ? 'border-rose-500 focus:ring-rose-500/20'
-                            : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                        }`}
-                      />
-                    </div>
-                    {errors.accountNumber && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.accountNumber}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Confirm Account Number */}
-                  <div className="space-y-1.5">
-                    <label className="block text-sm font-semibold text-[#2B2B2B]">
-                      Confirm Account Number <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={18}
-                      value={confirmAccountNumber}
-                      onChange={(e) => {
-                        setConfirmAccountNumber(e.target.value.replace(/\D/g, ''));
-                        clearError('confirmAccountNumber');
-                      }}
-                      placeholder="Re-enter bank account number"
-                      className={`w-full h-11 px-3.5 rounded-xl border text-sm font-mono tracking-wider transition-colors focus:outline-none focus:ring-2 ${
-                        errors.confirmAccountNumber
-                          ? 'border-rose-500 focus:ring-rose-500/20'
-                          : confirmAccountNumber &&
-                            accountNumber === confirmAccountNumber
-                          ? 'border-[#1A4D2E]/50 bg-[#E0ECC8]/35'
-                          : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                      }`}
-                    />
-                    {errors.confirmAccountNumber && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.confirmAccountNumber}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* IFSC Code + Verify Bank */}
-                  <div className="space-y-2">
-                    <label className="block text-sm font-semibold text-[#2B2B2B]">
-                      IFSC Code <span className="text-rose-600">*</span>
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        maxLength={11}
-                        value={ifsc}
-                        onChange={(e) => {
-                          setIfsc(e.target.value.toUpperCase());
-                          setBankVerified(false);
-                          setVerifiedBranch('');
-                          clearError('ifsc');
-                        }}
-                        placeholder="e.g., HDFC0001234"
-                        className={`flex-1 h-11 px-3.5 rounded-xl border text-sm uppercase font-mono tracking-wider transition-colors focus:outline-none focus:ring-2 ${
-                          bankVerified
-                            ? 'bg-[#E0ECC8]/45 border-[#1A4D2E]/40 text-[#2B2B2B] font-semibold'
-                            : errors.ifsc
-                            ? 'border-rose-500 focus:ring-rose-500/20'
-                            : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={handleVerifyBank}
-                        disabled={verifyingBank || ifsc.trim().length !== 11}
-                        className={`h-11 px-4 rounded-xl text-sm font-bold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
-                          bankVerified
-                            ? 'bg-[#E0ECC8] text-[#1A4D2E] border border-[#1A4D2E]/25'
-                            : 'bg-[#1A4D2E] text-white hover:bg-[#143d24] disabled:bg-stone-100 disabled:text-stone-400'
-                        }`}
-                      >
-                        {verifyingBank ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : bankVerified ? (
-                          <>
-                            <CheckCircle2 className="w-4 h-4 text-[#1A4D2E]" />
-                            Verified
-                          </>
-                        ) : (
-                          'Verify Bank'
-                        )}
-                      </button>
-                    </div>
-
-                    {bankVerified && verifiedBranch && (
-                      <div className="flex items-center gap-2 text-xs font-bold text-[#1A4D2E] bg-[#E0ECC8]/65 px-3 py-2.5 rounded-xl border border-[#1A4D2E]/20">
-                        <Building2 className="w-4 h-4 text-[#1A4D2E] shrink-0" />
-                        <span>{verifiedBranch}</span>
-                      </div>
-                    )}
-
-                    {errors.ifsc && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.ifsc}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 5: STORE PROFILE, SCHEDULE & DECLARATION */}
-              {currentStep === 5 && (
-                <div className="p-5 sm:p-7 space-y-6 animate-fadeIn">
-                  <div>
-                    <h1 className="text-xl font-bold text-[#2B2B2B]">
-                      Store Profile & Operating Hours
-                    </h1>
-                    <p className="text-sm text-[#2B2B2B]/70 mt-1">
-                      Customize how buyers see your shop and when couriers can schedule pickups.
-                    </p>
-                  </div>
-
-                  {/* Store Profile Picture Upload + Store Name */}
-                  <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 p-4 rounded-xl bg-[#FFF8E8] border border-[#1A4D2E]/15">
-                    <div className="relative group shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="w-20 h-20 rounded-full overflow-hidden border-2 border-white shadow-md bg-[#1A4D2E] flex items-center justify-center text-[#E0ECC8] font-bold text-xl focus:outline-none focus:ring-4 focus:ring-[#1A4D2E]/20 cursor-pointer"
-                        title="Upload Store Logo"
-                      >
-                        {avatarPreview ? (
-                          <img
-                            src={avatarPreview}
-                            alt="Store Logo Preview"
-                            className="w-full h-full object-cover"
+                            placeholder="Enter 10-digit mobile number"
                           />
-                        ) : (
-                          <span>{getStoreInitials()}</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#FF9F1C] border-2 border-white shadow-sm flex items-center justify-center text-[#2B2B2B] hover:brightness-95 transition-all cursor-pointer"
-                        aria-label="Upload store photo"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                      </button>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={handleAvatarUpload}
-                        className="hidden"
-                      />
-                    </div>
+                        </div>
 
-                    <div className="flex-1 w-full space-y-3">
-                      <div className="space-y-1">
-                        <label className="block text-sm font-semibold text-[#2B2B2B]">
-                          Store Name <span className="text-rose-600">*</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={storeName}
-                          onChange={(e) => {
-                            setStoreName(e.target.value);
-                            clearError('storeName');
-                          }}
-                          placeholder="e.g., GreenBasket Fresh Mart"
-                          className={`w-full h-10 px-3 rounded-xl border bg-white text-sm transition-colors focus:outline-none focus:ring-2 ${
-                            errors.storeName
-                              ? 'border-rose-500 focus:ring-rose-500/20'
-                              : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                          }`}
-                        />
-                        {errors.storeName && (
-                          <p className="text-xs text-rose-600">{errors.storeName}</p>
+                        {!mobileVerified && (
+                          <button
+                            type="button"
+                            className="q-btn q-btn-secondary"
+                            style={{ borderRadius: 12, padding: '0 1rem' }}
+                            disabled={sendingOtp || mobile.length !== 10}
+                            onClick={() => void handleSendOtp()}
+                          >
+                            {sendingOtp ? <Loader2 size={15} className="animate-spin" /> : otpSent ? 'Resend OTP' : 'Send OTP'}
+                          </button>
                         )}
                       </div>
-
-                      <div className="space-y-1">
-                        <label className="block text-sm font-semibold text-[#2B2B2B]">
-                          Owner Full Name <span className="text-rose-600">*</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={ownerName}
-                          onChange={(e) => {
-                            setOwnerName(e.target.value);
-                            clearError('ownerName');
-                          }}
-                          placeholder="e.g., Aarav Sharma"
-                          className={`w-full h-10 px-3 rounded-xl border bg-white text-sm transition-colors focus:outline-none focus:ring-2 ${
-                            errors.ownerName
-                              ? 'border-rose-500 focus:ring-rose-500/20'
-                              : 'border-stone-300 focus:border-[#1A4D2E] focus:ring-[#1A4D2E]/15'
-                          }`}
-                        />
-                        {errors.ownerName && (
-                          <p className="text-xs text-rose-600">{errors.ownerName}</p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Store Operating Hours */}
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-1.5 text-sm font-semibold text-[#2B2B2B]">
-                      <Clock className="w-4 h-4 text-[#1A4D2E]" />
-                      <span>Store Operating Hours</span>
+                      {errors.mobile && <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.mobile}</p>}
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <label className="text-xs font-medium text-[#2B2B2B]/65">
-                          Opening Time
-                        </label>
-                        <input
-                          type="time"
-                          value={openTime}
-                          onChange={(e) => setOpenTime(e.target.value)}
-                          className="w-full h-10 px-3 rounded-xl border border-stone-300 text-sm focus:outline-none focus:border-[#1A4D2E]"
-                        />
+                    {otpSent && !mobileVerified && (
+                      <div style={{ padding: '0.95rem', borderRadius: 14, background: 'var(--qs-purple-soft)', border: '1px solid var(--qs-purple-border)', display: 'grid', gap: '0.65rem' }}>
+                        <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--qs-purple)' }}>
+                          Enter 6-digit OTP sent to +91 {mobile}
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                          <input
+                            className="qs-input"
+                            style={{ width: 170, letterSpacing: '0.28em', fontWeight: 800, textAlign: 'center' }}
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={otp}
+                            onChange={(e) => { setOtp(e.target.value.replace(/\D/g, '')); clearError('otp'); }}
+                            placeholder="••••••"
+                          />
+                          <button
+                            type="button"
+                            className="q-btn q-btn-primary"
+                            style={{ borderRadius: 12 }}
+                            disabled={verifyingOtp || otp.length !== 6}
+                            onClick={() => void handleVerifyOtp()}
+                          >
+                            {verifyingOtp ? <Loader2 size={15} className="animate-spin" /> : 'Verify OTP'}
+                          </button>
+                        </div>
+                        {errors.otp && <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.otp}</p>}
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-xs font-medium text-[#2B2B2B]/65">
-                          Closing Time
-                        </label>
-                        <input
-                          type="time"
-                          value={closeTime}
-                          onChange={(e) => setCloseTime(e.target.value)}
-                          className="w-full h-10 px-3 rounded-xl border border-stone-300 text-sm focus:outline-none focus:border-[#1A4D2E]"
-                        />
-                      </div>
-                    </div>
+                    )}
 
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-[#2B2B2B]/65 block">
-                        Open Days for Order Pickup
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-email">
+                        Email Address <span style={{ color: 'var(--q-error)' }}>*</span>
                       </label>
-                      <div className="flex flex-wrap gap-2">
-                        {DAYS_OF_WEEK.map((day) => {
-                          const selected = openDays.includes(day);
+                      <div style={{ position: 'relative' }}>
+                        <Mail size={16} style={{ position: 'absolute', left: 13, top: 14, color: 'var(--qs-text-muted)' }} />
+                        <input
+                          id="seller-reg-email"
+                          className="qs-input"
+                          style={{ paddingLeft: '2.4rem' }}
+                          type="email"
+                          value={email}
+                          onChange={(e) => { setEmail(e.target.value); clearError('email'); }}
+                          placeholder="you@yourbusiness.com"
+                        />
+                      </div>
+                      {errors.email && <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.email}</p>}
+                    </div>
+                  </>
+                )}
+
+                {/* STEP 2: CATEGORY, TAX & FSSAI */}
+                {currentStep === 2 && (
+                  <>
+                    <div>
+                      <h1 className="q-display-title" style={{ margin: '0 0 0.3rem', fontSize: '1.45rem' }}>
+                        Category, Tax &amp; FSSAI Details
+                      </h1>
+                      <p className="qs-body" style={{ margin: 0, fontSize: '0.88rem' }}>
+                        Select your primary store category to lock in your commission slab.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="qs-label">
+                        Primary Store Category <span style={{ color: 'var(--q-error)' }}>*</span>
+                      </label>
+                      <div className="qs-cat-grid">
+                        {CATEGORIES.map((cat) => {
+                          const Icon = cat.icon;
+                          const selected = selectedCategory === cat.id;
                           return (
                             <button
-                              key={day}
+                              key={cat.id}
                               type="button"
-                              onClick={() => toggleDay(day)}
-                              className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all border cursor-pointer ${
-                                selected
-                                  ? 'bg-[#1A4D2E] text-white border-[#1A4D2E] shadow-2xs'
-                                  : 'bg-white text-[#2B2B2B]/70 border-stone-200 hover:border-[#1A4D2E]/40'
-                              }`}
+                              className={`qs-cat-card ${selected ? 'selected' : ''}`}
+                              onClick={() => { setSelectedCategory(cat.id); clearError('fssai'); }}
                             >
-                              {day}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontWeight: 800, fontSize: '0.88rem' }}>
+                                  <Icon size={16} style={{ color: 'var(--qs-purple)' }} />
+                                  {cat.name}
+                                </span>
+                                <span className="q-badge q-badge-brand" style={{ fontSize: '0.68rem' }}>{cat.commission}</span>
+                              </div>
+                              <span className="qs-muted" style={{ fontSize: '0.76rem', lineHeight: 1.4 }}>{cat.desc}</span>
                             </button>
                           );
                         })}
                       </div>
-                      {errors.openDays && (
-                        <p className="text-xs text-rose-600">{errors.openDays}</p>
-                      )}
                     </div>
-                  </div>
 
-                  {/* Single Clean Seller Declaration */}
-                  <div className="pt-2 border-t border-stone-100">
-                    <label className="flex items-start gap-3 cursor-pointer select-none p-3 rounded-xl hover:bg-[#FFF8E8]/70 transition-colors">
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+                        <label className="qs-label" style={{ margin: 0 }}>
+                          Tax Registration Type <span style={{ color: 'var(--q-error)' }}>*</span>
+                        </label>
+                        <div className="qs-seg-row">
+                          <button
+                            type="button"
+                            className={`qs-seg-btn ${taxType === 'GSTIN' ? 'active' : ''}`}
+                            onClick={() => { setTaxType('GSTIN'); setTaxVerified(false); setTaxEntityName(''); clearError('taxNumber'); }}
+                          >
+                            GSTIN (Regular)
+                          </button>
+                          <button
+                            type="button"
+                            className={`qs-seg-btn ${taxType === 'UIN' ? 'active' : ''}`}
+                            onClick={() => { setTaxType('UIN'); setTaxVerified(false); setTaxEntityName(''); clearError('taxNumber'); }}
+                          >
+                            Enrolment ID / UIN
+                          </button>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.55rem' }}>
+                        <input
+                          className="qs-input"
+                          style={{ textTransform: 'uppercase', fontWeight: 700 }}
+                          value={taxNumber}
+                          onChange={(e) => {
+                            const val = e.target.value.toUpperCase().replace(/\s/g, '');
+                            setTaxNumber(val);
+                            setTaxVerified(false);
+                            setTaxEntityName('');
+                            if (taxType === 'GSTIN' && val.length >= 12) setPanNumber(val.slice(2, 12));
+                            clearError('taxNumber');
+                          }}
+                          placeholder={taxType === 'GSTIN' ? 'Enter 15-character GSTIN (e.g., 23AABCU9603R1ZM)' : 'Enter Enrolment ID / UIN'}
+                        />
+                        <button
+                          type="button"
+                          className="q-btn q-btn-secondary"
+                          style={{ borderRadius: 12, padding: '0 1rem' }}
+                          disabled={verifyingTax || !taxNumber.trim()}
+                          onClick={() => void handleVerifyTax()}
+                        >
+                          {verifyingTax ? <Loader2 size={15} className="animate-spin" /> : taxVerified ? <><CheckCircle2 size={14} /> Verified</> : 'Verify'}
+                        </button>
+                      </div>
+                      {taxVerified && taxEntityName && (
+                        <div className="qs-verified-box" style={{ marginTop: '0.55rem' }}>
+                          <CheckCircle2 size={15} /> {taxEntityName}
+                        </div>
+                      )}
+                      {errors.taxNumber && <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.taxNumber}</p>}
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-pan">
+                        Permanent Account Number (PAN) <span style={{ color: 'var(--q-error)' }}>*</span>
+                      </label>
+                      <input
+                        id="seller-reg-pan"
+                        className="qs-input"
+                        style={{ textTransform: 'uppercase', fontWeight: 700 }}
+                        maxLength={10}
+                        value={panNumber}
+                        onChange={(e) => { setPanNumber(e.target.value.toUpperCase().replace(/\s/g, '')); clearError('panNumber'); }}
+                        placeholder="e.g., ABCDE1234F"
+                      />
+                      {errors.panNumber && <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.panNumber}</p>}
+                    </div>
+
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.38rem' }}>
+                        <label className="qs-label" style={{ margin: 0 }} htmlFor="seller-reg-fssai">
+                          FSSAI License Number (14 digits)
+                        </label>
+                        <span className={`q-badge ${isFoodCategory ? 'q-badge-pending' : 'q-badge-not_configured'}`}>
+                          {isFoodCategory ? 'Mandatory' : 'Optional'}
+                        </span>
+                      </div>
+                      <input
+                        id="seller-reg-fssai"
+                        className="qs-input"
+                        inputMode="numeric"
+                        maxLength={14}
+                        value={fssai}
+                        onChange={(e) => { setFssai(e.target.value.replace(/\D/g, '')); clearError('fssai'); }}
+                        placeholder="Enter 14-digit FSSAI number"
+                      />
+                      <p className="qs-muted" style={{ margin: '0.3rem 0 0', fontSize: '0.75rem' }}>
+                        Required by Indian food safety regulations to list Grocery &amp; Food items.
+                      </p>
+                      {errors.fssai && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.fssai}</p>}
+                    </div>
+                  </>
+                )}
+
+                {/* STEP 3: PICKUP ADDRESS */}
+                {currentStep === 3 && (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+                      <div>
+                        <h1 className="q-display-title" style={{ margin: '0 0 0.25rem', fontSize: '1.45rem' }}>
+                          Pickup Address
+                        </h1>
+                        <p className="qs-body" style={{ margin: 0, fontSize: '0.86rem' }}>
+                          Couriers will pick up dispatched customer orders from this address.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="q-btn q-btn-secondary q-btn-sm"
+                        disabled={locatingGps}
+                        onClick={handleDetectLocation}
+                      >
+                        {locatingGps ? <Loader2 size={14} className="animate-spin" /> : <LocateFixed size={14} />}
+                        <span>Use Current Location</span>
+                      </button>
+                    </div>
+
+                    {gpsStatus && (
+                      <div className="q-alert q-alert-brand" style={{ padding: '0.6rem 0.85rem', fontSize: '0.8rem' }}>
+                        <span>{gpsStatus}</span>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="qs-label">Address Type</label>
+                      <div className="qs-seg-row">
+                        {([
+                          ['shop', 'Shop / Commercial Store'],
+                          ['warehouse', 'Warehouse / Godown'],
+                          ['home', 'Home / Workshop'],
+                        ] as const).map(([val, lbl]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            className={`qs-seg-btn ${addressType === val ? 'active' : ''}`}
+                            onClick={() => setAddressType(val)}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.38rem' }}>
+                        <label className="qs-label" style={{ margin: 0 }} htmlFor="seller-reg-pin">
+                          Pincode <span style={{ color: 'var(--q-error)' }}>*</span>
+                        </label>
+                        {pincodeVerified && <span className="q-badge q-badge-success"><CheckCircle2 size={12} /> Serviceable Pincode</span>}
+                      </div>
+                      <input
+                        id="seller-reg-pin"
+                        className="qs-input"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={pincode}
+                        onChange={(e) => handlePincodeChange(e.target.value)}
+                        placeholder="6-digit Indian Pincode"
+                      />
+                      {errors.pincode && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.pincode}</p>}
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+                      <div>
+                        <label className="qs-label" htmlFor="seller-reg-city">City / District *</label>
+                        <input
+                          id="seller-reg-city"
+                          className="qs-input"
+                          value={city}
+                          onChange={(e) => { setCity(e.target.value); clearError('city'); }}
+                          placeholder="e.g., Damoh"
+                        />
+                        {errors.city && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.city}</p>}
+                      </div>
+
+                      <div>
+                        <label className="qs-label" htmlFor="seller-reg-state">State *</label>
+                        <select
+                          id="seller-reg-state"
+                          className="qs-select"
+                          value={stateName}
+                          onChange={(e) => { setStateName(e.target.value); clearError('stateName'); }}
+                        >
+                          <option value="">Select State</option>
+                          {INDIAN_STATES.map((st) => <option key={st} value={st}>{st}</option>)}
+                        </select>
+                        {errors.stateName && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.stateName}</p>}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-bldg">Building, Flat, Shop No., Floor *</label>
+                      <input
+                        id="seller-reg-bldg"
+                        className="qs-input"
+                        value={building}
+                        onChange={(e) => { setBuilding(e.target.value); clearError('building'); }}
+                        placeholder="e.g., Shop 14, Ground Floor, Main Market"
+                      />
+                      {errors.building && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.building}</p>}
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-street">Road, Street, Area, Colony *</label>
+                      <input
+                        id="seller-reg-street"
+                        className="qs-input"
+                        value={street}
+                        onChange={(e) => { setStreet(e.target.value); clearError('street'); }}
+                        placeholder="e.g., Station Road, Pathani Mohalla"
+                      />
+                      {errors.street && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.street}</p>}
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-landmark">Landmark (Optional)</label>
+                      <input
+                        id="seller-reg-landmark"
+                        className="qs-input"
+                        value={landmark}
+                        onChange={(e) => setLandmark(e.target.value)}
+                        placeholder="Helps pickup courier find your shop"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* STEP 4: BANK DETAILS FOR PAYOUTS */}
+                {currentStep === 4 && (
+                  <>
+                    <div>
+                      <h1 className="q-display-title" style={{ margin: '0 0 0.3rem', fontSize: '1.45rem' }}>
+                        Bank Details for Payouts
+                      </h1>
+                      <p className="qs-body" style={{ margin: 0, fontSize: '0.86rem' }}>
+                        Your order earnings are settled securely to this bank account (encrypted at rest).
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-holder">Account Holder Name *</label>
+                      <input
+                        id="seller-reg-holder"
+                        className="qs-input"
+                        value={accountHolderName}
+                        onChange={(e) => { setAccountHolderName(e.target.value); clearError('accountHolderName'); }}
+                        placeholder="Exact name as registered with bank"
+                      />
+                      {errors.accountHolderName && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.accountHolderName}</p>}
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-acct">Bank Account Number *</label>
+                      <input
+                        id="seller-reg-acct"
+                        className="qs-input"
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={18}
+                        value={accountNumber}
+                        onChange={(e) => { setAccountNumber(e.target.value.replace(/\D/g, '')); clearError('accountNumber'); }}
+                        placeholder="Enter 9–18 digit account number"
+                      />
+                      {errors.accountNumber && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.accountNumber}</p>}
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-acct2">Confirm Account Number *</label>
+                      <input
+                        id="seller-reg-acct2"
+                        className="qs-input"
+                        inputMode="numeric"
+                        maxLength={18}
+                        value={confirmAccountNumber}
+                        onChange={(e) => { setConfirmAccountNumber(e.target.value.replace(/\D/g, '')); clearError('confirmAccountNumber'); }}
+                        placeholder="Re-enter account number"
+                      />
+                      {errors.confirmAccountNumber && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.confirmAccountNumber}</p>}
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-ifsc">IFSC Code *</label>
+                      <div style={{ display: 'flex', gap: '0.55rem' }}>
+                        <input
+                          id="seller-reg-ifsc"
+                          className="qs-input"
+                          style={{ textTransform: 'uppercase', fontWeight: 700 }}
+                          maxLength={11}
+                          value={ifsc}
+                          onChange={(e) => {
+                            setIfsc(e.target.value.toUpperCase().replace(/\s/g, ''));
+                            setBankVerified(false);
+                            setVerifiedBranch('');
+                            clearError('ifsc');
+                          }}
+                          placeholder="e.g., SBIN0006675"
+                        />
+                        <button
+                          type="button"
+                          className="q-btn q-btn-secondary"
+                          style={{ borderRadius: 12, padding: '0 1rem' }}
+                          disabled={verifyingBank || ifsc.trim().length !== 11}
+                          onClick={() => void handleVerifyIfsc()}
+                        >
+                          {verifyingBank ? <Loader2 size={15} className="animate-spin" /> : bankVerified ? <><CheckCircle2 size={14} /> Verified</> : 'Verify'}
+                        </button>
+                      </div>
+                      {bankVerified && verifiedBranch && (
+                        <div className="qs-verified-box" style={{ marginTop: '0.6rem' }}>
+                          <Landmark size={15} /> {verifiedBranch}
+                        </div>
+                      )}
+                      {errors.ifsc && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.ifsc}</p>}
+                    </div>
+                  </>
+                )}
+
+                {/* STEP 5: STORE PROFILE & OPERATING HOURS */}
+                {currentStep === 5 && (
+                  <>
+                    <div>
+                      <h1 className="q-display-title" style={{ margin: '0 0 0.3rem', fontSize: '1.45rem' }}>
+                        Store Profile &amp; Operating Hours
+                      </h1>
+                      <p className="qs-body" style={{ margin: 0, fontSize: '0.86rem' }}>
+                        Customize how buyers see your shop and when couriers can schedule pickups.
+                      </p>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        style={{
+                          width: 68,
+                          height: 68,
+                          borderRadius: 999,
+                          background: 'var(--qs-purple-bright)',
+                          color: '#FFFFFF',
+                          border: '2px solid var(--qs-purple-border)',
+                          fontWeight: 800,
+                          fontSize: '1.25rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          position: 'relative',
+                          overflow: 'hidden',
+                          flexShrink: 0,
+                        }}
+                        title="Upload store logo"
+                      >
+                        {avatarPreview ? (
+                          <img src={avatarPreview} alt="Store logo" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : (
+                          initials
+                        )}
+                        <span style={{ position: 'absolute', right: 2, bottom: 2, background: 'rgba(0,0,0,0.65)', borderRadius: 999, padding: 3, display: 'inline-flex' }}>
+                          <Camera size={11} />
+                        </span>
+                      </button>
+                      <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={handleAvatarUpload} />
+
+                      <div style={{ flex: 1, display: 'grid', gap: '0.7rem' }}>
+                        <div>
+                          <label className="qs-label" htmlFor="seller-reg-store">Store Name *</label>
+                          <input
+                            id="seller-reg-store"
+                            className="qs-input"
+                            value={storeName}
+                            onChange={(e) => { setStoreName(e.target.value); clearError('storeName'); }}
+                            placeholder="e.g., GreenBasket Fresh Mart"
+                          />
+                          {errors.storeName && <p style={{ margin: '0.25rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.storeName}</p>}
+                        </div>
+
+                        <div>
+                          <label className="qs-label" htmlFor="seller-reg-owner">Owner Full Name *</label>
+                          <input
+                            id="seller-reg-owner"
+                            className="qs-input"
+                            value={ownerName}
+                            onChange={(e) => { setOwnerName(e.target.value); clearError('ownerName'); }}
+                            placeholder="e.g., Aarav Sharma"
+                          />
+                          {errors.ownerName && <p style={{ margin: '0.25rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.ownerName}</p>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="qs-label" htmlFor="seller-reg-bio">Store Information (Optional)</label>
+                      <textarea
+                        id="seller-reg-bio"
+                        className="qs-textarea"
+                        value={storeDescription}
+                        onChange={(e) => setStoreDescription(e.target.value)}
+                        placeholder="Describe what your local store specializes in..."
+                      />
+                    </div>
+
+                    <div>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.84rem', fontWeight: 800, marginBottom: '0.6rem' }}>
+                        <Clock size={15} style={{ color: 'var(--qs-purple)' }} />
+                        <span>Store Operating Hours</span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
+                        <div>
+                          <label className="qs-label" htmlFor="seller-open-time">Opening Time</label>
+                          <input
+                            id="seller-open-time"
+                            className="qs-input"
+                            type="time"
+                            value={openTime}
+                            onChange={(e) => setOpenTime(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="qs-label" htmlFor="seller-close-time">Closing Time</label>
+                          <input
+                            id="seller-close-time"
+                            className="qs-input"
+                            type="time"
+                            value={closeTime}
+                            onChange={(e) => setCloseTime(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="qs-label">Open Days for Order Pickup</label>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        {DAYS_OF_WEEK.map((day) => (
+                          <button
+                            key={day}
+                            type="button"
+                            className={`qs-day-pill ${openDays.includes(day) ? 'active' : ''}`}
+                            onClick={() => toggleDay(day)}
+                          >
+                            {day}
+                          </button>
+                        ))}
+                      </div>
+                      {errors.openDays && <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.openDays}</p>}
+                    </div>
+
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.6rem', fontSize: '0.82rem', color: 'var(--qs-text-body)', cursor: 'pointer' }}>
                       <input
                         type="checkbox"
                         checked={declarationAccepted}
-                        onChange={(e) => {
-                          setDeclarationAccepted(e.target.checked);
-                          clearError('declaration');
-                        }}
-                        className="mt-0.5 w-4 h-4 rounded border-stone-300 accent-[#1A4D2E] focus:ring-[#1A4D2E]"
+                        onChange={(e) => { setDeclarationAccepted(e.target.checked); clearError('declaration'); }}
+                        style={{ marginTop: 3 }}
                       />
-                      <span className="text-xs text-[#2B2B2B]/80 leading-relaxed">
+                      <span>
                         I confirm that the business, tax, and bank details provided are accurate, and I agree to the{' '}
-                        <span className="text-[#1A4D2E] font-bold underline">
-                          Supplier Terms & Policies
-                        </span>
+                        <Link to="/terms" style={{ color: 'var(--qs-purple)', fontWeight: 700, textDecoration: 'underline' }}>
+                          Supplier Terms &amp; Policies
+                        </Link>
                         .
                       </span>
                     </label>
-                    {errors.declaration && (
-                      <p className="text-xs text-rose-600 flex items-center gap-1 mt-1 px-3">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        {errors.declaration}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
+                    {errors.declaration && <p style={{ margin: '-0.5rem 0 0', fontSize: '0.78rem', color: 'var(--q-error)' }}>{errors.declaration}</p>}
+                  </>
+                )}
+              </div>
 
-              {/* Card Footer Navigation with Juicy Orange (#FF9F1C) Primary CTA */}
-              <div className="px-5 sm:px-7 py-4 bg-[#FFF8E8]/75 border-t border-[#1A4D2E]/10 flex items-center justify-between gap-3">
-                {currentStep > 1 ? (
+              {/* Card Action Footer */}
+              <div
+                style={{
+                  padding: '1rem 1.5rem',
+                  borderTop: '1px solid var(--qs-border)',
+                  background: 'var(--qs-surface-soft)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: currentStep > 1 ? 'space-between' : 'flex-end',
+                  gap: '0.75rem',
+                }}
+              >
+                {currentStep > 1 && (
                   <button
                     type="button"
-                    onClick={handleBack}
-                    className="h-11 px-4 rounded-xl border border-[#1A4D2E]/25 bg-white text-[#1A4D2E] text-sm font-bold hover:bg-[#E0ECC8]/40 transition-colors flex items-center gap-1.5 cursor-pointer"
+                    className="q-btn q-btn-secondary"
+                    onClick={() => { setErrors({}); setCurrentStep((s) => s - 1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
                   >
-                    <ChevronLeft className="w-4 h-4" />
-                    Back
+                    <ChevronLeft size={16} />
+                    <span>Back</span>
                   </button>
-                ) : (
-                  <div />
                 )}
 
                 <button
                   type="button"
-                  onClick={handleNext}
+                  className="q-btn q-btn-primary"
+                  style={currentStep === 5 ? { flex: 1, maxWidth: 320 } : undefined}
                   disabled={isSubmitting}
-                  className="h-11 px-6 rounded-xl bg-[#FF9F1C] hover:bg-[#f0900d] active:scale-[0.99] text-[#2B2B2B] text-sm font-extrabold shadow-sm transition-all flex items-center gap-2 ml-auto cursor-pointer"
+                  onClick={() => void handleContinueOrSubmit()}
                 >
                   {isSubmitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Launching Store...
-                    </>
+                    <><Loader2 size={16} className="animate-spin" /> Submitting…</>
                   ) : currentStep === 5 ? (
-                    <>
-                      Submit & Start Selling
-                      <Sparkles className="w-4 h-4" />
-                    </>
+                    <span>Submit &amp; Start Selling</span>
                   ) : (
-                    <>
-                      Continue
-                      <ChevronRight className="w-4 h-4" />
-                    </>
+                    <><span>Continue</span><ChevronRight size={16} /></>
                   )}
                 </button>
               </div>
-            </div>
+            </section>
           </>
         ) : (
-          /* CONFIRMATION & STORE SUMMARY SCREEN */
-          <div className="bg-white rounded-2xl border border-[#1A4D2E]/15 shadow-sm overflow-hidden animate-fadeIn">
-            <div className="bg-[#1A4D2E] px-6 py-8 text-center text-white">
-              <div className="w-14 h-14 rounded-full bg-[#E0ECC8] mx-auto flex items-center justify-center mb-3 shadow-sm">
-                <CheckCircle2 className="w-8 h-8 text-[#1A4D2E]" />
-              </div>
-              <h1 className="text-2xl font-extrabold tracking-tight text-white">
-                Your Store is Live!
-              </h1>
-              <p className="text-sm text-[#E0ECC8] mt-1 max-w-md mx-auto">
-                Welcome aboard, <strong className="text-white">{ownerName || 'Seller'}</strong>. You’re ready to list fresh products and receive orders across India.
-              </p>
+          /* Success Screen */
+          <section className="qs-card" style={{ padding: '2.25rem 1.75rem', textAlign: 'center', display: 'grid', gap: '1rem', justifyItems: 'center' }}>
+            <div style={{ width: 64, height: 64, borderRadius: 999, background: 'var(--q-success-bg)', color: 'var(--q-success)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <CheckCircle2 size={34} />
             </div>
-
-            <div className="p-6 sm:p-7 space-y-6">
-              {/* Store Header Card */}
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-[#FFF8E8] border border-[#1A4D2E]/15">
-                <div className="w-16 h-16 rounded-full overflow-hidden bg-[#1A4D2E] flex items-center justify-center text-[#E0ECC8] font-bold text-lg shrink-0 border-2 border-white shadow-sm">
-                  {avatarPreview ? (
-                    <img
-                      src={avatarPreview}
-                      alt={storeName}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    getStoreInitials()
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-extrabold text-[#2B2B2B] truncate">
-                      {storeName || 'My Store'}
-                    </h2>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1A4D2E] bg-[#E0ECC8] border border-[#1A4D2E]/20 px-2.5 py-0.5 rounded-full">
-                      <CheckCircle2 className="w-3 h-3 text-[#1A4D2E]" />
-                      Verified Seller
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#2B2B2B]/70 mt-0.5 font-medium">
-                    Managed by {ownerName || 'Store Owner'} • +91 {mobile}
-                  </p>
-                </div>
-              </div>
-
-              {/* Key Onboarding Summary Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
-                <div className="p-3.5 rounded-xl border border-[#1A4D2E]/15 bg-white">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2B2B2B]/65">
-                    <BadgePercent className="w-3.5 h-3.5 text-[#1A4D2E]" />
-                    Locked-in Commission Slab
-                  </div>
-                  <div className="mt-1.5 font-bold text-[#2B2B2B] flex items-center justify-between">
-                    <span>{activeCategoryObj.name}</span>
-                    <span className="text-[#2B2B2B] bg-[#FF9F1C] px-2.5 py-0.5 rounded-full text-xs font-extrabold">
-                      {activeCategoryObj.commission} Fee
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-xl border border-[#1A4D2E]/15 bg-white">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2B2B2B]/65">
-                    <FileText className="w-3.5 h-3.5 text-[#1A4D2E]" />
-                    Tax & Compliance
-                  </div>
-                  <div className="mt-1.5 font-bold text-[#2B2B2B] text-xs font-mono">
-                    {taxType}: {taxNumber || 'Verified'}
-                  </div>
-                  {fssai && (
-                    <div className="text-[11px] text-[#1A4D2E] font-semibold mt-0.5 font-mono">
-                      FSSAI: {fssai}
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-3.5 rounded-xl border border-[#1A4D2E]/15 bg-white">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2B2B2B]/65">
-                    <MapPin className="w-3.5 h-3.5 text-[#1A4D2E]" />
-                    Pickup Location
-                  </div>
-                  <div className="mt-1.5 font-bold text-[#2B2B2B]">
-                    {city}, {stateName} - {pincode}
-                  </div>
-                  <div className="text-xs text-[#2B2B2B]/65 truncate mt-0.5">
-                    {building}, {street}
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-xl border border-[#1A4D2E]/15 bg-white">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2B2B2B]/65">
-                    <Landmark className="w-3.5 h-3.5 text-[#1A4D2E]" />
-                    Payout Bank Account
-                  </div>
-                  <div className="mt-1.5 font-bold text-[#2B2B2B] font-mono text-xs">
-                    •••• •••• {accountNumber.slice(-4) || 'XXXX'} ({ifsc})
-                  </div>
-                  <div className="text-[11px] text-[#1A4D2E] font-semibold mt-0.5 truncate">
-                    {verifiedBranch}
-                  </div>
-                </div>
-              </div>
-
-              {/* Operating Schedule Pill Summary */}
-              <div className="p-3.5 rounded-xl bg-[#E0ECC8]/45 border border-[#1A4D2E]/15 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-1.5 text-[#1A4D2E] font-semibold">
-                  <Clock className="w-3.5 h-3.5 text-[#1A4D2E]" />
-                  <span>
-                    Pickup Window: <strong className="text-[#2B2B2B]">{openTime} – {closeTime}</strong>
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {openDays.map((d) => (
-                    <span
-                      key={d}
-                      className="px-2 py-0.5 rounded bg-white border border-[#1A4D2E]/20 text-[#1A4D2E] font-bold text-[11px]"
-                    >
-                      {d}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="pt-2 flex flex-col sm:flex-row gap-3">
-                <button
-                  type="button"
-                  onClick={resetWizard}
-                  className="h-11 px-4 rounded-xl border border-[#1A4D2E]/25 text-[#1A4D2E] text-sm font-bold hover:bg-[#E0ECC8]/40 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  Register Another Store
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/seller')}
-                  className="flex-1 h-11 px-6 rounded-xl bg-[#FF9F1C] hover:bg-[#f0900d] text-[#2B2B2B] text-sm font-extrabold shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  Go to Seller Dashboard
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
+            <h1 className="q-display-title" style={{ margin: 0, fontSize: '1.7rem' }}>
+              Welcome to Quicky Seller, {storeName}!
+            </h1>
+            <p className="qs-body" style={{ margin: 0, maxWidth: 440, fontSize: '0.92rem', lineHeight: 1.6 }}>
+              Your seller profile, encrypted bank payout account, and operating hours are saved. You can now add products and manage local orders from your Quicky Seller Dashboard.
+            </p>
+            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'center', marginTop: '0.5rem' }}>
+              <button type="button" className="q-btn q-btn-primary q-btn-lg" onClick={() => navigate('/seller')}>
+                <Building2 size={17} />
+                <span>Open Seller Dashboard</span>
+                <ArrowRight size={16} />
+              </button>
+              <button type="button" className="q-btn q-btn-secondary q-btn-lg" onClick={() => navigate('/seller/products/new')}>
+                <span>+ Add First Product</span>
+              </button>
             </div>
-          </div>
+          </section>
         )}
       </main>
-
-      {/* Deep Leaf Green Trust Footer */}
-      <footer className="bg-[#1A4D2E] text-[#E0ECC8] py-4 text-center text-xs border-t border-[#143d24]">
-        Need help registering? Reach Supplier Support at{' '}
-        <span className="text-white font-semibold underline">support@freshmarket.in</span>
-      </footer>
     </div>
   );
 }
-
-export default SellerOnboardingWizard;

@@ -9,6 +9,7 @@ async function seed() {
   const usersCol = mongoose.connection.collection('users');
   const productsCol = mongoose.connection.collection('products');
   const applicationsCol = mongoose.connection.collection('sellerapplications');
+  const sellersCol = mongoose.connection.collection('sellers');
 
   // Find or create sellers for the local shops
   const shops = [
@@ -54,10 +55,14 @@ async function seed() {
         name: shop.name,
         role: 'seller',
         status: 'active',
+        assignedCity: 'Damoh',
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      user = { _id: res.insertedId, ...shop };
+      user = { _id: res.insertedId, ...shop, assignedCity: 'Damoh' };
+    } else if (!user.assignedCity) {
+      await usersCol.updateOne({ _id: user._id }, { $set: { assignedCity: 'Damoh' } });
+      user.assignedCity = 'Damoh';
     }
     sellerMap.set(shop.shopName, user._id);
 
@@ -69,11 +74,56 @@ async function seed() {
           sellerId: user._id,
           phoneE164: shop.phoneE164,
           shgName: shop.shopName,
+          representative: shop.name,
+          city: 'Damoh',
           status: 'approved',
           fssaiStatus: 'verified',
           fssaiRegistrationNumber: '12345678901234',
           reviewedAt: new Date(),
           updatedAt: new Date(),
+        },
+      },
+      { upsert: true }
+    );
+
+    // Upsert seller profile document
+    await sellersCol.updateOne(
+      { userId: user._id },
+      {
+        $setOnInsert: {
+          userId: user._id,
+          status: 'ACTIVE',
+          stepCompleted: 4,
+          isOnboardingComplete: true,
+          taxDetails: {
+            hasGst: false,
+            panNumber: 'ABCDE1234F',
+            businessName: shop.shopName,
+            email: 'seller@esakhi.org',
+          },
+          pickupAddress: {
+            streetAddress: 'Main Market',
+            locality: 'Damoh',
+            city: 'Damoh',
+            state: 'Madhya Pradesh',
+            pincode: '470661',
+          },
+          bankDetails: {
+            accountHolderName: shop.name,
+            bankName: 'State Bank of India (SBI)',
+            accountNumber: '48219012345',
+            ifscCode: 'SBIN0000364',
+            accountType: 'SAVINGS',
+          },
+          supplierDetails: {
+            shgCode: 'MP-DMH-1042',
+            shgName: shop.shopName,
+            shgLeaderName: shop.name,
+            numberOfMembers: 10,
+            category: 'GROCERY',
+            district: 'Damoh',
+            isFoodSeller: true,
+          },
         },
       },
       { upsert: true }

@@ -110,7 +110,7 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
     ) {
       throw new ApiError(408, 'TIMEOUT', 'Request took too long to respond. Please check your connection and retry.');
     }
-    throw new ApiError(0, 'NETWORK_ERROR', 'Cannot reach eSakhi right now. Check that the backend is running and try again.');
+    throw new ApiError(0, 'NETWORK_ERROR', 'Cannot reach Quicky right now. Check that the backend is running and try again.');
   }
 
   if (response.status === 401 && retry && !path.endsWith('/auth/refresh') && !path.includes('/auth/otp/')) {
@@ -152,19 +152,99 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ phone, channel, email }),
     }),
-  verifyOtp: (phone: string, otp: string, channel: 'phone' | 'email' = 'phone', email?: string) =>
-    request<{ accessToken: string; token?: string; user: User; verified?: boolean; message?: string }>('/api/auth/verify-otp', {
+  verifyOtp: (phone: string, otp: string, channel: 'phone' | 'email' = 'phone', email?: string, signIn = false) =>
+    request<{ accessToken: string; token?: string; user: User; isNewUser?: boolean; verified?: boolean; message?: string }>('/api/auth/verify-otp', {
       method: 'POST',
-      body: JSON.stringify({ phone, otp, code: otp, channel, email }),
+      body: JSON.stringify({ phone, otp, code: otp, channel, email, ...(signIn ? { signIn: true } : {}) }),
     }, false),
   firebaseLogin: (idToken: string, role = 'customer') => request<{ accessToken: string; token?: string; user: User }>('/api/v1/auth/firebase-login', { method: 'POST', body: JSON.stringify({ idToken, role }) }, false),
+  emailRegister: (payload: { name: string; email: string; password: string; phone?: string }) =>
+    request<{ accessToken: string; token?: string; user: User }>('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, false),
+  emailLogin: (payload: { email: string; password: string }) =>
+    request<{ accessToken: string; token?: string; user: User }>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, false),
+  notificationPrefs: () =>
+    request<{ orderUpdates: boolean; promotions: boolean }>('/api/v1/auth/me/notifications/prefs'),
+  updateNotificationPrefs: (prefs: { orderUpdates?: boolean; promotions?: boolean }) =>
+    request<{ orderUpdates: boolean; promotions: boolean }>('/api/v1/auth/me/notifications/prefs', {
+      method: 'PATCH',
+      body: JSON.stringify(prefs),
+    }),
+  savedProducts: () => request<{ savedProductIds: string[]; products: Product[] }>('/api/v1/auth/me/saved-products'),
+  toggleSavedProduct: (productId: string) =>
+    request<{ saved: boolean; savedProductIds: string[] }>(`/api/v1/auth/me/saved-products/${encodeURIComponent(productId)}/toggle`, {
+      method: 'POST',
+    }),
+  subscribeNotifyMe: (productId: string, reason: 'closed_shop' | 'out_of_stock' = 'closed_shop') =>
+    request<{ subscribed: boolean; message?: string }>(`/api/v1/products/${encodeURIComponent(productId)}/notify-me`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  getCart: () => request<import('./types').HydratedCart>('/api/v1/cart'),
+  addCartItem: (payload: { productId: string; variantId?: string; quantity: number }) =>
+    request<import('./types').HydratedCart>('/api/v1/cart/items', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateCartItem: (payload: { productId: string; variantId?: string; quantity: number }) =>
+    request<import('./types').HydratedCart>('/api/v1/cart/items', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  removeCartItem: (productId: string, variantId?: string) =>
+    request<import('./types').HydratedCart>(
+      `/api/v1/cart/items/${encodeURIComponent(productId)}${variantId ? `?variantId=${encodeURIComponent(variantId)}` : ''}`,
+      { method: 'DELETE' },
+    ),
+  mergeCart: (items: Array<{ productId: string; variantId?: string; quantity: number }>) =>
+    request<import('./types').HydratedCart>('/api/v1/cart/merge', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
+  acknowledgeCartPrices: () =>
+    request<import('./types').HydratedCart>('/api/v1/cart/acknowledge-prices', { method: 'POST' }),
+  quoteCart: (payload: {
+    addressLine1?: string;
+    latitude?: number;
+    longitude?: number;
+    locality?: string;
+    city?: string;
+    state?: string;
+    postalCode?: string;
+    items?: Array<{ productId: string; variantId?: string; quantity: number }>;
+  }) =>
+    request<import('./types').HydratedCartQuote>('/api/v1/cart/quote', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  clearCart: () => request<import('./types').HydratedCart>('/api/v1/cart', { method: 'DELETE' }),
+  myNotifications: (days = 3, category?: string) =>
+    request<import('./types').CustomerNotificationsResponse>(
+      `/api/v1/notifications?days=${days}${category ? `&category=${encodeURIComponent(category)}` : ''}`,
+    ),
+  markNotificationRead: (id: string) =>
+    request<{ id: string; readAt: string }>(`/api/v1/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH',
+    }),
+  markAllNotificationsRead: () =>
+    request<{ markedRead: number }>('/api/v1/notifications/read-all', { method: 'POST' }),
   refresh: () => request<{ accessToken: string }>('/api/v1/auth/refresh', { method: 'POST' }, false),
   logout: () => request<{ message: string }>('/api/v1/auth/logout', { method: 'POST' }, false),
   me: () => request<User>('/api/v1/auth/me'),
-  updateMe: (payload: { name: string; email?: string } | string) =>
+  updateMe: (payload: { name: string; email?: string; gender?: string; dateOfBirth?: string; profilePhotoUrl?: string } | string) =>
     request<User & { savedAddresses?: Address[] }>('/api/v1/auth/me', {
       method: 'PATCH',
       body: JSON.stringify(typeof payload === 'string' ? { name: payload } : payload),
+    }),
+  changePhone: (phone: string, otp: string) =>
+    request<User & { savedAddresses?: Address[] }>('/api/v1/auth/me/phone/verify-change', {
+      method: 'POST',
+      body: JSON.stringify({ phone, otp }),
     }),
   replaceAddresses: (addresses: Address[]) => request<Address[]>('/api/v1/auth/me/addresses', { method: 'PUT', body: JSON.stringify({ addresses }) }),
   addresses: () => request<Address[]>('/api/v1/auth/me/addresses'),
@@ -177,6 +257,7 @@ export const api = {
   categories: () => request<ProductCategory[]>('/api/v1/categories'),
   categoryAlias: () => request<ProductCategory[]>('/api/v1/products/categories'),
   products: (query: URLSearchParams = new URLSearchParams()) => request<PageResult<Product>>(`/api/v1/products${query.size ? `?${query}` : ''}`),
+  publicShops: (query: URLSearchParams = new URLSearchParams()) => request<import('./types').PublicShop[]>(`/api/v1/products/shops${query.size ? `?${query}` : ''}`),
   bestSellingProducts: (limit = 5) => request<Product[]>(`/api/v1/products/bestsellers?limit=${limit}`),
   product: (slug: string) => request<Product>(`/api/v1/products/${encodeURIComponent(slug)}`),
   lookupProductBySku: (q: string) =>
@@ -238,9 +319,29 @@ export const api = {
   myOrder: (id: string) => request<Order>(`/api/v1/orders/${encodeURIComponent(id)}`),
   requestCancellation: (id: string, note?: string) => request<Order>(`/api/v1/orders/${encodeURIComponent(id)}/cancellation-requests`, { method: 'POST', body: JSON.stringify(note ? { note } : {}) }),
   cancelOrderDirect: (id: string, reason?: string) => request<Order>(`/api/v1/orders/${encodeURIComponent(id)}/cancel-direct`, { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) }),
-  getCustomerBankAccount: () => request<{ bankAccount: CustomerBankAccount }>('/api/v1/orders/bank-account'),
-  upsertCustomerBankAccount: (payload: { accountHolderName: string; accountNumber: string; ifscCode: string; bankName: string; upiId?: string }) =>
-    request<{ bankAccount: CustomerBankAccount }>('/api/v1/orders/bank-account', { method: 'PUT', body: JSON.stringify(payload) }),
+  getCustomerBankAccount: () =>
+    request<{
+      customerName?: string;
+      customerPhone?: string;
+      refundDetailsComplete?: boolean;
+      missingRefundFields?: string[];
+      bankAccount: CustomerBankAccount;
+    }>('/api/v1/orders/bank-account'),
+  upsertCustomerBankAccount: (payload: {
+    fullName?: string;
+    accountHolderName?: string;
+    accountNumber?: string;
+    ifscCode?: string;
+    bankName?: string;
+    upiId?: string;
+  }) =>
+    request<{
+      customerName?: string;
+      customerPhone?: string;
+      refundDetailsComplete?: boolean;
+      missingRefundFields?: string[];
+      bankAccount: CustomerBankAccount;
+    }>('/api/v1/orders/bank-account', { method: 'PUT', body: JSON.stringify(payload) }),
   submitReturnRequest: (
     orderId: string,
     payload: {
@@ -312,6 +413,7 @@ export const api = {
     };
   }) => request<User>(`/api/v1/super-admin/city-admins/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   superAdminSellers: (page = 1, limit = 20) => request<PageResult<User>>(`/api/v1/super-admin/sellers?page=${page}&limit=${limit}`),
+  createSuperAdminSeller: (payload: { name: string; phone: string; city?: string; shgName?: string; category?: string; address?: string }) => request<{ message: string; seller: User }>('/api/v1/super-admin/sellers', { method: 'POST', body: JSON.stringify(payload) }),
   superAdminSeller: (id: string) => request<User>(`/api/v1/super-admin/sellers/${encodeURIComponent(id)}`),
   superAdminAuditLogs: (page = 1, limit = 20) => request<PageResult<AuditLogEntry>>(`/api/v1/super-admin/audit-logs?page=${page}&limit=${limit}`),
   superAdminSupportTickets: (status?: string, category?: string, city?: string) => {
@@ -356,6 +458,7 @@ export const api = {
   cityAdminServiceZones: () => request<CityAdminServiceZones>('/api/v1/city-admin/service-zones'),
   requestCityAdminServiceZoneChange: (requestText: string) => request<{ id: string; city: string; status: string; createdAt: string }>('/api/v1/city-admin/service-zone-change-requests', { method: 'POST', body: JSON.stringify({ requestText }) }),
   cityAdminSellers: (query: URLSearchParams = new URLSearchParams()) => request<PageResult<CityAdminSeller>>(`/api/v1/city-admin/sellers${query.size ? `?${query}` : ''}`),
+  createCityAdminSeller: (payload: { name: string; phone: string; shgName?: string; category?: string; address?: string }) => request<{ message: string; seller: User }>('/api/v1/city-admin/sellers', { method: 'POST', body: JSON.stringify(payload) }),
   cityAdminProducts: (query: URLSearchParams = new URLSearchParams()) => request<PageResult<CityAdminProduct>>(`/api/v1/city-admin/products${query.size ? `?${query}` : ''}`),
   reviewCityAdminProduct: (productId: string, payload: { decision: 'approved' | 'rejected'; note?: string; categoryId?: string; subcategoryId?: string; productType?: string }) => request<{ productId: string; approvalStatus: 'approved' | 'rejected'; isActive: boolean }>(`/api/v1/city-admin/products/${encodeURIComponent(productId)}/review`, { method: 'PATCH', body: JSON.stringify(payload) }),
   flagCityAdminProduct: (productId: string, reason: string) => request<{ id: string; productId: string; status: string; createdAt: string }>(`/api/v1/city-admin/products/${encodeURIComponent(productId)}/flags`, { method: 'POST', body: JSON.stringify({ reason }) }),
@@ -390,6 +493,14 @@ export const api = {
     }
     return request<PageResult<CityAdminDeliveryPartner>>(`/api/v1/city-admin/delivery-partners?${params}`);
   },
+  updateCityAdminDeliveryPartnerStatus: (partnerId: string, status: 'active' | 'unavailable' | 'suspended' | 'deactivated', reason: string) =>
+    request<{ partnerId: string; status: string; availabilityStatus: string; message: string }>(
+      `/api/v1/city-admin/delivery-partners/${encodeURIComponent(partnerId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, reason }),
+      },
+    ),
   cityAdminDeliveryPartnerApplications: (query: URLSearchParams = new URLSearchParams()) => request<PageResult<DeliveryPartnerApplication>>(`/api/v1/city-admin/delivery-partner-applications${query.size ? `?${query}` : ''}`),
     onboardDeliveryPartner: (payload: DamohDeliveryPartnerOnboardingPayload) =>
     request<{
@@ -474,6 +585,24 @@ export const api = {
   cityAdminSellerApplications: (query: URLSearchParams = new URLSearchParams()) => request<PageResult<SellerApplication>>(`/api/v1/seller-applications${query.size ? `?${query}` : ''}`),
   reviewSellerApplication: (id: string, decision: 'approved' | 'rejected' | 'needs_info', note?: string, fssaiDecision?: 'verified' | 'needs_info') => request<{ applicationId: string; status: string; sellerId?: string }>(`/api/v1/seller-applications/${encodeURIComponent(id)}/review`, { method: 'PATCH', body: JSON.stringify({ decision, ...(note ? { note } : {}), ...(fssaiDecision ? { fssaiDecision } : {}) }) }),
   sellerDashboard: () => request<SellerDashboard>('/api/v1/seller/dashboard'),
+  updateSellerAvailability: (isOpen: boolean) =>
+    request<{ isOpen: boolean; isClosedOverride: boolean }>('/api/v1/seller/availability', {
+      method: 'PATCH',
+      body: JSON.stringify({ isOpen }),
+    }),
+  verifyIfsc: (ifscCode: string) =>
+    request<{
+      valid: boolean;
+      ifscCode: string;
+      bankName: string;
+      branch: string;
+      city: string;
+      state: string;
+      displayBranch: string;
+    }>('/api/v1/seller/verify-ifsc', {
+      method: 'POST',
+      body: JSON.stringify({ ifscCode }),
+    }),
   onboardSeller: (payload: SellerOnboardingPayload) =>
     request<{
       seller: SellerRecord;
@@ -818,6 +947,20 @@ export const api = {
   reviewPayment: (id: string, status: 'confirmed' | 'rejected', note: string) => request<Order>(`/api/v1/admin/orders/${encodeURIComponent(id)}/payment-review`, { method: 'POST', body: JSON.stringify({ status, note }) }),
   reviewCancellation: (id: string, decision: 'approved' | 'rejected', note?: string) => request<Order>(`/api/v1/admin/orders/${encodeURIComponent(id)}/cancellation-review`, { method: 'POST', body: JSON.stringify(note ? { decision, note } : { decision }) }),
   settings: () => request<Settings | null>('/api/v1/admin/settings'),
+  deliveryPricing: () => request<import('./types').DeliveryPricingConfig>('/api/v1/admin/settings/delivery-pricing'),
+  saveDeliveryPricing: (pricing: {
+    baseDistanceKm: number;
+    baseCustomerFeePaise: number | null;
+    basePartnerPayoutPaise: number | null;
+    perAdditionalKmCustomerFeePaise?: number | null;
+    perAdditionalKmPartnerPayoutPaise?: number | null;
+    additionalSlabs: import('./types').DeliveryPricingSlab[];
+    isActive: boolean;
+    effectiveFrom: string | null;
+  }) => request<import('./types').DeliveryPricingConfig>('/api/v1/admin/settings/delivery-pricing', {
+    method: 'PUT',
+    body: JSON.stringify(pricing),
+  }),
   saveSettings: (settings: Settings) => request<Settings>('/api/v1/admin/settings', {
     method: 'PUT',
     body: JSON.stringify({
@@ -827,6 +970,18 @@ export const api = {
       address: settings.address,
       city: settings.city,
       state: settings.state,
+      ...(settings.deliveryPricing ? {
+        deliveryPricing: {
+          baseDistanceKm: settings.deliveryPricing.baseDistanceKm,
+          baseCustomerFeePaise: settings.deliveryPricing.baseCustomerFeePaise,
+          basePartnerPayoutPaise: settings.deliveryPricing.basePartnerPayoutPaise,
+          perAdditionalKmCustomerFeePaise: settings.deliveryPricing.perAdditionalKmCustomerFeePaise ?? null,
+          perAdditionalKmPartnerPayoutPaise: settings.deliveryPricing.perAdditionalKmPartnerPayoutPaise ?? null,
+          additionalSlabs: settings.deliveryPricing.additionalSlabs,
+          isActive: settings.deliveryPricing.isActive,
+          effectiveFrom: settings.deliveryPricing.effectiveFrom,
+        },
+      } : {}),
       serviceableLocalities: settings.serviceableLocalities,
       pickupEnabled: settings.pickupEnabled,
       deliveryEnabled: settings.deliveryEnabled,

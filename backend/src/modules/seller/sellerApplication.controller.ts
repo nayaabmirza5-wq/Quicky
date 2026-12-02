@@ -7,6 +7,7 @@ import { sendData, sendPage } from '../../utils/apiResponse.js';
 import { AuditLog } from '../audit/auditLog.model.js';
 import { User } from '../auth/user.model.js';
 import { Seller } from '../../models/Seller.js';
+import { issueSession } from '../auth/auth.service.js';
 import { getCategorySelection } from '../catalog/categoryMaster.js';
 import { SellerApplication } from './sellerApplication.model.js';
 import { createSellerApplicationSchema, sellerApplicationPageQuerySchema, sellerApplicationReviewSchema } from './sellerApplication.schemas.js';
@@ -91,10 +92,24 @@ export const submitSellerApplication: RequestHandler = async (req, res) => {
     } : { fssaiStatus: 'not_required' }),
   });
 
+  const session = await issueSession(seller.id, 'seller');
+
   sendData(res, {
     status: 'approved',
     sellerId: seller.id,
     applicationId: application.id,
+    token: session.accessToken,
+    accessToken: session.accessToken,
+    user: {
+      id: seller.id,
+      _id: seller.id,
+      name: seller.name,
+      phone: seller.phoneE164,
+      phoneE164: seller.phoneE164,
+      role: 'seller',
+      assignedCity: seller.assignedCity,
+      status: 'active',
+    },
     message: 'Welcome to eSakhi! Your seller account is active and verified.',
   }, 201);
 };

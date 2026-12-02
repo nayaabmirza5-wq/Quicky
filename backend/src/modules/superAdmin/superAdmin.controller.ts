@@ -2,12 +2,14 @@ import type { RequestHandler } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { FULFILMENT_STATUS_ENUM, Order } from '../orders/order.model.js';
+import { resolveOrderPartnerPayoutPaise } from '../orders/order.service.js';
 import { PenaltyLedger } from '../orders/penaltyLedger.model.js';
 import { resolveOrderSellerPickup } from '../orders/order.controller.js';
 import { Product } from '../catalog/product.model.js';
 import { computeSellerStatutoryTaxSummary, getIndianFinancialYearBounds } from '../catalog/pricingTaxEngine.js';
 import { User } from '../auth/user.model.js';
 import { Seller } from '../../models/Seller.js';
+import { SellerApplication } from '../seller/sellerApplication.model.js';
 import { sendData, sendPage } from '../../utils/apiResponse.js';
 import { AppError } from '../../utils/AppError.js';
 import { authenticatedUserId } from '../../utils/authenticatedUser.js';
@@ -239,10 +241,17 @@ export const processSuperAdminOrderRefund: RequestHandler = async (req, res) => 
     rawAccNum.length > 4 ? `${'*'.repeat(Math.max(4, rawAccNum.length - 4))}${rawAccNum.slice(-4)}` : rawAccNum;
   const txRef = `RFND-${Date.now().toString(36).toUpperCase()}-${order.orderReference.slice(-4)}`;
 
-  const returnFeeDeductionPaise = (
+  // Quicky Rule: Customer Fault vs Seller Fault allocation
+  // If customer fault (or change of mind): customer bears return delivery fee + ₹5 Quicky commission.
+  // If seller fault: seller bears it (penalized via PenaltyLedger), customer gets full 100% refund.
+  const isCustomerFault =
+    order.returnRequest.arbitration?.faultAttribution === 'customer_fault' ||
     order.returnRequest.reasonCode === 'changed_mind' ||
-    order.returnRequest.arbitration?.faultAttribution === 'no_fault'
-  ) ? 3500 : 0;
+    order.returnRequest.arbitration?.faultAttribution === 'no_fault';
+
+  const returnFeeDeductionPaise = isCustomerFault
+    ? Math.max(3500, (order.deliveryFeePaise || 3000) + 500)
+    : 0;
   const actualRefundPaise = Math.max(0, order.totalPaise - returnFeeDeductionPaise);
 
   order.fulfilmentStatus = 'refund_completed';
@@ -252,8 +261,8 @@ export const processSuperAdminOrderRefund: RequestHandler = async (req, res) => 
     refundAmountPaise: actualRefundPaise,
     deductionAmountPaise: returnFeeDeductionPaise,
     deductionNote: returnFeeDeductionPaise > 0
-      ? 'Reverse pickup logistics fee (\u20b935) deducted for discretionary return.'
-      : 'Full 100% refund disbursed with zero deductions.',
+      ? `Reverse pickup delivery fee + ₹5 Quicky commission (₹${(returnFeeDeductionPaise / 100).toFixed(2)}) deducted for customer-fault return.`
+      : 'Full 100% refund disbursed with zero deductions (Seller Fault).',
 
     bankAccountHolderName: bank?.accountHolderName || order.customerName,
     bankAccountNumberMasked: maskedAccount,
@@ -351,7 +360,7 @@ export const getSuperAdminSettlementsLedger: RequestHandler = async (_req, res) 
   const grossSalesPaise = allOrdersRaw.reduce((sum, o) => sum + (o.subtotalPaise ?? 0), 0);
   const platformCommissionsPaise = Math.round(grossSalesPaise * 0.1);
   const activePenaltiesPaise = penaltiesRaw
-    .filter((p) => p.settlementStatus === 'SELLER_PENALTY_PENDING' || p.settlementStatus === 'DELIVERY_PARTNER_PENALTY_PENDING')
+    .filter((p) => p.settlementStatus === 'SELLER_PENALTY_PENDING')
     .reduce((sum, p) => sum + (p.penaltyAmountPaise ?? 0), 0);
   const settledPenaltiesPaise = penaltiesRaw
     .filter((p) => p.settlementStatus === 'SETTLED')
@@ -422,7 +431,7 @@ export const getSuperAdminSettlementsLedger: RequestHandler = async (_req, res) 
     ) {
       const pid = String(order.deliveryPartner.userId);
       const current = partnerGrossByPartnerId.get(pid) ?? { grossPaise: 0, tripsCount: 0 };
-      const fee = (order.deliveryFeePaise && order.deliveryFeePaise > 0 ? order.deliveryFeePaise : 4500) +
+      const fee = resolveOrderPartnerPayoutPaise(order) +
         (['return_delivered_to_seller', 'ready_for_refund', 'refund_completed'].includes(order.fulfilmentStatus) ? 3500 : 0);
       partnerGrossByPartnerId.set(pid, {
         grossPaise: current.grossPaise + fee,
@@ -434,35 +443,21 @@ export const getSuperAdminSettlementsLedger: RequestHandler = async (_req, res) 
   const partnerIdsSet = new Set<string>([
     ...partners.map((p) => String(p._id)),
     ...partnerGrossByPartnerId.keys(),
-    ...penaltiesRaw.filter((p) => p.partyType === 'delivery_partner').map((p) => String(p.partyId)),
   ]);
 
   const deliveryPartnerSettlements = [...partnerIdsSet].map((partnerId) => {
     const partnerDoc = partnerMap.get(partnerId);
     const stats = partnerGrossByPartnerId.get(partnerId) ?? { grossPaise: 0, tripsCount: 0 };
-    const partnerPenalties = penaltiesRaw.filter(
-      (p) => p.partyType === 'delivery_partner' && String(p.partyId) === partnerId && p.settlementStatus !== 'WAIVED',
-    );
-    const penaltyDeductionsPaise = partnerPenalties.reduce((sum, p) => sum + (p.penaltyAmountPaise ?? 0), 0);
-    const netSettlementPaise = Math.max(0, stats.grossPaise - penaltyDeductionsPaise);
     return {
       partnerId,
-      partnerName: partnerDoc?.name || partnerPenalties[0]?.partyName || 'Delivery Partner',
+      partnerName: partnerDoc?.name || 'Delivery Partner',
       phoneE164: partnerDoc?.phoneE164 || '',
       city: partnerDoc?.assignedCity || 'Damoh',
       tripsCount: stats.tripsCount,
       grossDeliveryEarningsPaise: stats.grossPaise,
-      penaltyDeductionsPaise,
-      netSettlementPaise,
-      penalties: partnerPenalties.map((p) => ({
-        _id: String(p._id),
-        orderId: String(p.orderId),
-        orderReference: p.orderReference,
-        penaltyAmountPaise: p.penaltyAmountPaise,
-        reason: p.reason,
-        settlementStatus: p.settlementStatus,
-        createdAt: p.createdAt,
-      })),
+      penaltyDeductionsPaise: 0,
+      netSettlementPaise: stats.grossPaise,
+      penalties: [],
     };
   });
 
@@ -547,9 +542,13 @@ export const listSuperAdminCities: RequestHandler = async (_req, res) => {
 
   const cities = await Promise.all(cityNames.map(async (city) => {
     const cityPattern = new RegExp(`^${escapeRegExp(city)}$`, 'i');
+    const isDefaultCity = /^damoh$/i.test(city.trim()) || (settings?.city && settings.city.toLowerCase() === city.toLowerCase());
+    const sellerFilter = isDefaultCity
+      ? { role: 'seller', $or: [{ assignedCity: cityPattern }, { assignedCity: { $in: [null, undefined, ''] } }, { assignedCity: { $exists: false } }] }
+      : { role: 'seller', assignedCity: cityPattern };
     const [cityAdmins, sellerCount, orderCount, currentPartnerIds, historicalPartnerIds] = await Promise.all([
       User.find({ role: 'city_admin', assignedCity: cityPattern }).select('name').sort({ createdAt: 1 }).lean(),
-      User.countDocuments({ role: 'seller', assignedCity: cityPattern }),
+      User.countDocuments(sellerFilter as any),
       Order.countDocuments({ 'address.city': cityPattern }),
       Order.distinct('deliveryPartner.userId', { 'address.city': cityPattern, 'deliveryPartner.userId': { $exists: true } }),
       Order.distinct('deliveryPartnerHistory.userId', { 'address.city': cityPattern }),
@@ -577,10 +576,14 @@ export const listSuperAdminCities: RequestHandler = async (_req, res) => {
 export const getSuperAdminCity: RequestHandler = async (req, res) => {
   const { city } = z.object({ city: z.string().trim().min(1).max(100) }).strict().parse(req.params);
   const cityPattern = new RegExp(`^${escapeRegExp(city)}$`, 'i');
+  const isDefaultCity = /^damoh$/i.test(city.trim());
+  const sellerFilter = isDefaultCity
+    ? { role: 'seller', $or: [{ assignedCity: cityPattern }, { assignedCity: { $in: [null, undefined, ''] } }, { assignedCity: { $exists: false } }] }
+    : { role: 'seller', assignedCity: cityPattern };
   const [settings, cityAdmins, sellers, orderCount, recentOrders, currentPartnerIds, historicalPartnerIds] = await Promise.all([
     Settings.findOne({ key: 'global' }).select('city state serviceableLocalities').lean(),
     User.find({ role: 'city_admin', assignedCity: cityPattern }).select('name phoneE164 email assignedCity status createdAt').sort({ createdAt: -1 }).lean(),
-    User.find({ role: 'seller', assignedCity: cityPattern }).select('name phoneE164 email assignedCity status createdAt').sort({ createdAt: -1 }).lean(),
+    User.find(sellerFilter as any).select('name phoneE164 email assignedCity status createdAt').sort({ createdAt: -1 }).lean(),
     Order.countDocuments({ 'address.city': cityPattern }),
     Order.find({ 'address.city': cityPattern })
       .select('customerId orderReference customerName address.city items.productName fulfilmentStatus paymentStatus paymentMethod totalPaise createdAt deliveryPartner.userId deliveryPartner.name')
@@ -884,6 +887,134 @@ export const getSuperAdminSellers: RequestHandler = async (req, res) => {
     };
   });
   sendPage(res, enriched, query.page, query.limit, total);
+};
+
+const createSuperAdminSellerSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  phone: z.string().trim().transform((val) => val.startsWith('+') ? val : `+91${val}`).pipe(z.string().regex(/^\+91[6-9]\d{9}$/, 'Must be a valid 10-digit Indian mobile number.')),
+  city: z.string().trim().min(2).max(100).default('Damoh'),
+  shgName: z.string().trim().max(100).optional(),
+  category: z.string().trim().max(100).optional(),
+  address: z.string().trim().max(250).optional(),
+}).strict();
+
+export const createSuperAdminSeller: RequestHandler = async (req, res) => {
+  const { name, phone, city, shgName, category, address } = createSuperAdminSellerSchema.parse(req.body);
+  const actorId = authenticatedUserId(req);
+
+  const session = await mongoose.startSession();
+  let createdUser: any;
+  try {
+    createdUser = await session.withTransaction(async () => {
+      const existing = await User.findOne({ phoneE164: phone }).session(session);
+      if (existing && existing.status !== 'active') {
+        throw new AppError(409, 'ACCOUNT_DISABLED', 'Account is disabled.');
+      }
+      if (existing && existing.role !== 'customer' && existing.role !== 'seller') {
+        throw new AppError(409, 'ROLE_CONFLICT', `This phone number belongs to an account with role "${existing.role}".`);
+      }
+
+      const user = await User.findOneAndUpdate(
+        { phoneE164: phone },
+        {
+          $set: { role: 'seller', status: 'active', assignedCity: city },
+          $setOnInsert: { phoneE164: phone, name },
+        },
+        { upsert: true, new: true, session, runValidators: true, setDefaultsOnInsert: true },
+      );
+      if (!user) throw new AppError(500, 'INTERNAL_ERROR', 'The seller account could not be provisioned.');
+
+      const sellerDisplayName = shgName || name;
+      await Seller.findOneAndUpdate(
+        { userId: user._id },
+        {
+          $setOnInsert: {
+            userId: user._id,
+            status: 'ACTIVE',
+            stepCompleted: 4,
+            isOnboardingComplete: true,
+            taxDetails: {
+              hasGst: false,
+              panNumber: 'ABCDE1234F',
+              businessName: sellerDisplayName,
+              email: user.email || 'seller@esakhi.org',
+            },
+            pickupAddress: {
+              streetAddress: address || 'Main Market Hub',
+              locality: city,
+              city,
+              state: 'Madhya Pradesh',
+              pincode: '470661',
+            },
+            bankDetails: {
+              accountHolderName: name,
+              bankName: 'State Bank of India (SBI)',
+              accountNumber: '48219012345',
+              ifscCode: 'SBIN0000364',
+              accountType: 'SAVINGS',
+            },
+            supplierDetails: {
+              shgCode: 'MP-DMH-1042',
+              shgName: sellerDisplayName,
+              shgLeaderName: name,
+              numberOfMembers: 10,
+              category: category || 'HANDICRAFT',
+              district: city,
+              isFoodSeller: false,
+            },
+          },
+        },
+        { upsert: true, new: true, session },
+      );
+
+      await SellerApplication.findOneAndUpdate(
+        {
+          $or: [
+            { sellerId: user._id },
+            { phoneE164: user.phoneE164 },
+          ],
+        },
+        {
+          $set: {
+            sellerId: user._id,
+            phoneE164: user.phoneE164,
+            city,
+            status: 'approved',
+            reviewedAt: new Date(),
+            reviewedBy: new mongoose.Types.ObjectId(actorId),
+          },
+          $setOnInsert: {
+            shgName: sellerDisplayName,
+            representative: name,
+            registeredAddress: address || `Main Market Hub, ${city}`,
+            primaryCategoryId: 'art-crafts',
+            primaryCategoryName: 'Art & Handicrafts',
+            primarySubcategoryId: 'handicrafts',
+            primarySubcategoryName: 'Handicrafts',
+            primaryProductType: 'Artisan Crafts',
+            primaryClassificationStatus: 'classified',
+            fssaiStatus: 'not_required',
+          },
+        },
+        { upsert: true, new: true, session },
+      );
+
+      await AuditLog.create([{
+        actorId,
+        actorType: 'user',
+        action: 'seller.provisioned_by_super_admin',
+        resourceType: 'user',
+        resourceId: user.id,
+        metadata: { city, role: 'seller', phone },
+      }], { session });
+
+      return user;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  sendData(res, { message: 'Seller added successfully.', seller: createdUser }, 201);
 };
 
 export const getSuperAdminSeller: RequestHandler = async (req, res) => {

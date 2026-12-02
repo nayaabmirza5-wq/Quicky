@@ -12,7 +12,10 @@ import {
   getProductBySlug,
   listAllProductsForAdmin,
   listProducts,
+  listPublicShopsController,
+  listQuickyCategoriesController,
   lookupMasterCatalogBySkuController,
+  subscribeProductNotifyMeController,
   updateProduct,
 } from './product.controller.js';
 import { receiveProductImage, saveProductImage } from './productImageUpload.js';
@@ -22,9 +25,12 @@ export const adminProductRoutes = Router();
 
 productRoutes.get('/', listProducts);
 productRoutes.get('/categories', categoriesController);
+productRoutes.get('/quicky-categories', listQuickyCategoriesController);
+productRoutes.get('/shops', listPublicShopsController);
 productRoutes.get('/bestsellers', listBestSellingProducts);
 productRoutes.get('/lookup-sku', lookupMasterCatalogBySkuController);
 productRoutes.post('/generate-sku', generateSkuPreviewController);
+productRoutes.post('/:id/notify-me', requireAuth, subscribeProductNotifyMeController);
 productRoutes.get('/:slug', getProductBySlug);
 
 adminProductRoutes.use(requireAuth, requireRole('admin', 'staff', 'super_admin'));

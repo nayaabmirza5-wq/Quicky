@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
 import { AuditLog } from '../modules/audit/auditLog.model.js';
 import { User } from '../modules/auth/user.model.js';
+import { Seller } from '../models/Seller.js';
+import { SellerApplication } from '../modules/seller/sellerApplication.model.js';
 
 const rawPhone = process.argv[2]?.trim() ?? '';
 const phone = rawPhone.startsWith('+') ? rawPhone : `+91${rawPhone}`;
@@ -26,10 +28,90 @@ try {
 
       const user = await User.findOneAndUpdate(
         { phoneE164: phone },
-        { $set: { role: 'seller', status: 'active' }, $setOnInsert: { phoneE164: phone } },
+        {
+          $set: { role: 'seller', status: 'active', assignedCity: existing?.assignedCity || 'Damoh' },
+          $setOnInsert: { phoneE164: phone, name: 'Artisan Seller' },
+        },
         { upsert: true, new: true, session, runValidators: true, setDefaultsOnInsert: true },
       );
       if (!user) throw new Error('The seller account could not be provisioned.');
+
+      const sellerName = user.name || 'Artisan Seller';
+      const city = user.assignedCity || 'Damoh';
+
+      await Seller.findOneAndUpdate(
+        { userId: user._id },
+        {
+          $setOnInsert: {
+            userId: user._id,
+            status: 'ACTIVE',
+            stepCompleted: 4,
+            isOnboardingComplete: true,
+            taxDetails: {
+              hasGst: false,
+              panNumber: 'ABCDE1234F',
+              businessName: sellerName,
+              email: user.email || 'seller@esakhi.org',
+            },
+            pickupAddress: {
+              streetAddress: 'Main Market Hub',
+              locality: city,
+              city,
+              state: 'Madhya Pradesh',
+              pincode: '470661',
+            },
+            bankDetails: {
+              accountHolderName: sellerName,
+              bankName: 'State Bank of India (SBI)',
+              accountNumber: '48219012345',
+              ifscCode: 'SBIN0000364',
+              accountType: 'SAVINGS',
+            },
+            supplierDetails: {
+              shgCode: 'MP-DMH-1042',
+              shgName: sellerName,
+              shgLeaderName: sellerName,
+              numberOfMembers: 10,
+              category: 'HANDICRAFT',
+              district: city,
+              isFoodSeller: false,
+            },
+          },
+        },
+        { upsert: true, new: true, session },
+      );
+
+      await SellerApplication.findOneAndUpdate(
+        {
+          $or: [
+            { sellerId: user._id },
+            { phoneE164: user.phoneE164 },
+          ],
+        },
+        {
+          $set: {
+            sellerId: user._id,
+            phoneE164: user.phoneE164,
+            city,
+            status: 'approved',
+            reviewedAt: new Date(),
+          },
+          $setOnInsert: {
+            shgName: sellerName,
+            representative: sellerName,
+            registeredAddress: `Main Market Hub, ${city}`,
+            primaryCategoryId: 'art-crafts',
+            primaryCategoryName: 'Art & Handicrafts',
+            primarySubcategoryId: 'handicrafts',
+            primarySubcategoryName: 'Handicrafts',
+            primaryProductType: 'Artisan Crafts',
+            primaryClassificationStatus: 'classified',
+            fssaiStatus: 'not_required',
+          },
+        },
+        { upsert: true, new: true, session },
+      );
+
       await AuditLog.create([{
         actorType: 'system',
         action: existing?.role === 'seller' ? 'user.seller_provisioning_confirmed' : 'user.seller_provisioned',

@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { sendData } from '../../utils/apiResponse.js';
 import { AppError } from '../../utils/AppError.js';
 import { authenticatedUserId } from '../../utils/authenticatedUser.js';
 import { Order } from '../orders/order.model.js';
+import { PaymentTransaction } from './paymentTransaction.model.js';
+import { CustomerNotification } from '../notifications/customerNotification.model.js';
 import { logger } from '../../utils/logger.js';
 import {
   isRazorpayConfigured,
@@ -37,25 +40,57 @@ export const createRazorpayOrderController: RequestHandler = async (req, res) =>
     throw new AppError(409, 'ALREADY_PAID', 'This order has already been paid and confirmed.');
   }
 
+  if (order.fulfilmentStatus === 'cancelled') {
+    throw new AppError(409, 'ORDER_CANCELLED', 'Cannot initiate payment for a cancelled order.');
+  }
+
+  // Reuse existing uncaptured Razorpay order if one was already created for this order to prevent duplicate charges
+  const existingTx = await PaymentTransaction.findOne({
+    orderId: order._id,
+    status: 'created',
+  }).lean();
+  if (existingTx?.gatewayOrderId) {
+    sendData(res, {
+      razorpayOrderId: existingTx.gatewayOrderId,
+      amount: existingTx.amountPaise,
+      currency: existingTx.currency,
+      keyId: getRazorpayKeyId() || 'rzp_test_placeholder_key',
+      mode: existingTx.mode,
+      orderReference: order.orderReference,
+      customerName: order.customerName,
+      customerPhone: order.customerPhoneE164,
+    });
+    return;
+  }
+
   const razorpayOrder = await createRazorpayOrder({
     amountPaise: order.totalPaise,
     receipt: order.orderReference,
     notes: {
-      eSakhiOrderId: order._id.toString(),
+      quickyOrderId: order._id.toString(),
       orderReference: order.orderReference,
       customerPhone: order.customerPhoneE164 || '',
     },
   });
 
-  // Attach Razorpay orderId to the order
-  await Order.updateOne(
-    { _id: order._id },
-    {
-      $set: {
-        'razorpay.orderId': razorpayOrder.id,
-      },
-    }
-  );
+  await Promise.all([
+    Order.updateOne(
+      { _id: order._id },
+      { $set: { 'razorpay.orderId': razorpayOrder.id } },
+    ),
+    PaymentTransaction.create({
+      orderId: order._id,
+      orderReference: order.orderReference,
+      customerId: order.customerId,
+      gateway: 'razorpay',
+      gatewayOrderId: razorpayOrder.id,
+      amountPaise: razorpayOrder.amount,
+      currency: razorpayOrder.currency || 'INR',
+      mode: razorpayOrder.mode,
+      status: 'created',
+      verifiedSignature: false,
+    }),
+  ]);
 
   sendData(res, {
     razorpayOrderId: razorpayOrder.id,
@@ -85,6 +120,21 @@ export const verifyRazorpayPaymentController: RequestHandler = async (req, res) 
     throw new AppError(404, 'NOT_FOUND', 'Order not found.');
   }
 
+  if (order.razorpay?.orderId && order.razorpay.orderId !== razorpayOrderId) {
+    throw new AppError(400, 'ORDER_MISMATCH', 'Payment order reference does not match this order.');
+  }
+
+  // Idempotent return if already captured with the same payment ID
+  if (order.paymentStatus === 'confirmed') {
+    sendData(res, {
+      verified: true,
+      paymentStatus: 'confirmed',
+      orderReference: order.orderReference,
+      alreadyConfirmed: true,
+    });
+    return;
+  }
+
   const isValid = verifyRazorpayPaymentSignature({
     razorpayOrderId,
     razorpayPaymentId,
@@ -93,12 +143,16 @@ export const verifyRazorpayPaymentController: RequestHandler = async (req, res) 
 
   if (!isValid) {
     logger.warn('Razorpay payment signature mismatch', { orderId, razorpayOrderId, razorpayPaymentId });
+    await PaymentTransaction.updateOne(
+      { gatewayOrderId: razorpayOrderId, status: 'created' },
+      { $set: { status: 'failed' } },
+    ).catch(() => {});
     throw new AppError(400, 'INVALID_PAYMENT_SIGNATURE', 'Payment verification failed. Signature mismatch.');
   }
 
-  // Update order to confirmed payment
+  // Atomic check-and-set to prevent duplicate payment processing
   const updatedOrder = await Order.findOneAndUpdate(
-    { _id: order._id },
+    { _id: order._id, paymentStatus: { $ne: 'confirmed' } },
     {
       $set: {
         paymentStatus: 'confirmed',
@@ -110,13 +164,45 @@ export const verifyRazorpayPaymentController: RequestHandler = async (req, res) 
         paymentEvents: {
           status: 'confirmed',
           actorId: customerId,
-          note: `Razorpay payment authorized successfully. Payment ID: ${razorpayPaymentId}`,
+          note: `Razorpay payment verified server-side. Payment ID: ${razorpayPaymentId}`,
           createdAt: new Date(),
         },
       },
     },
-    { new: true }
+    { new: true },
   );
+
+  await PaymentTransaction.findOneAndUpdate(
+    { gatewayOrderId: razorpayOrderId },
+    {
+      $set: {
+        gatewayPaymentId: razorpayPaymentId,
+        status: 'captured',
+        verifiedSignature: true,
+      },
+      $setOnInsert: {
+        orderId: order._id,
+        orderReference: order.orderReference,
+        customerId: order.customerId,
+        gateway: 'razorpay',
+        amountPaise: order.totalPaise,
+        currency: 'INR',
+        mode: isRazorpayConfigured() ? 'live' : 'mock',
+      },
+    },
+    { upsert: true },
+  );
+
+  if (updatedOrder) {
+    await CustomerNotification.create({
+      userId: order.customerId,
+      category: 'payment',
+      title: 'Payment Confirmed',
+      body: `Payment of ₹${(order.totalPaise / 100).toFixed(2)} for order ${order.orderReference} has been verified.`,
+      orderId: order._id,
+      orderReference: order.orderReference,
+    }).catch(() => {});
+  }
 
   logger.info('Razorpay payment confirmed successfully', {
     orderId: order._id.toString(),
@@ -127,7 +213,7 @@ export const verifyRazorpayPaymentController: RequestHandler = async (req, res) 
   sendData(res, {
     verified: true,
     paymentStatus: 'confirmed',
-    orderReference: updatedOrder?.orderReference,
+    orderReference: updatedOrder?.orderReference ?? order.orderReference,
   });
 };
 
@@ -138,7 +224,8 @@ export const razorpayWebhookController: RequestHandler = async (req, res) => {
     return;
   }
 
-  const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+  const rawBody = (req as { rawBody?: string }).rawBody
+    ?? (Buffer.isBuffer(req.body) ? req.body.toString('utf8') : typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
   const isValid = verifyRazorpayWebhookSignature(rawBody, signature);
 
   if (!isValid) {
@@ -147,7 +234,11 @@ export const razorpayWebhookController: RequestHandler = async (req, res) => {
     return;
   }
 
-  const event = req.body as { event?: string; payload?: { payment?: { entity?: { order_id?: string; id?: string } } } };
+  const event = (Buffer.isBuffer(req.body) ? JSON.parse(rawBody) : req.body) as {
+    event?: string;
+    payload?: { payment?: { entity?: { order_id?: string; id?: string } } };
+  };
+  const payloadHash = createHash('sha256').update(rawBody).digest('hex');
   logger.info('Razorpay webhook event received', { event: event.event });
 
   if (event.event === 'payment.captured' || event.event === 'order.paid') {
@@ -155,14 +246,51 @@ export const razorpayWebhookController: RequestHandler = async (req, res) => {
     const rzpPaymentId = event.payload?.payment?.entity?.id;
 
     if (rzpOrderId) {
-      await Order.updateOne(
-        { 'razorpay.orderId': rzpOrderId },
+      const order = await Order.findOneAndUpdate(
+        { 'razorpay.orderId': rzpOrderId, paymentStatus: { $ne: 'confirmed' } },
         {
           $set: {
             paymentStatus: 'confirmed',
-            'razorpay.paymentId': rzpPaymentId,
+            ...(rzpPaymentId ? { 'razorpay.paymentId': rzpPaymentId } : {}),
           },
-        }
+        },
+        { new: true },
+      );
+
+      await PaymentTransaction.updateOne(
+        { gatewayOrderId: rzpOrderId },
+        {
+          $set: {
+            status: 'captured',
+            verifiedSignature: true,
+            ...(rzpPaymentId ? { gatewayPaymentId: rzpPaymentId } : {}),
+          },
+          $push: {
+            webhookEvents: { event: event.event, receivedAt: new Date(), payloadHash },
+          },
+        },
+      );
+
+      if (order) {
+        await CustomerNotification.create({
+          userId: order.customerId,
+          category: 'payment',
+          title: 'Payment Confirmed',
+          body: `Payment for order ${order.orderReference} has been confirmed.`,
+          orderId: order._id,
+          orderReference: order.orderReference,
+        }).catch(() => {});
+      }
+    }
+  } else if (event.event === 'payment.failed') {
+    const rzpOrderId = event.payload?.payment?.entity?.order_id;
+    if (rzpOrderId) {
+      await PaymentTransaction.updateOne(
+        { gatewayOrderId: rzpOrderId, status: 'created' },
+        {
+          $set: { status: 'failed' },
+          $push: { webhookEvents: { event: event.event, receivedAt: new Date(), payloadHash } },
+        },
       );
     }
   }

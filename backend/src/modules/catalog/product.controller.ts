@@ -14,6 +14,10 @@ import { generateIndianBarcode, generateMasterSku, generateVariantSku } from './
 import { MASTER_PRODUCT_CATALOG } from './masterProductCatalog.js';
 import { categoryMaster, getCategoryHierarchy, getCategorySelection, isKnownProductType } from './categoryMaster.js';
 import { Product } from './product.model.js';
+import { ShopNotifyRequest } from './shopNotify.model.js';
+import { computeShopOperatingStatus } from './shopStatus.js';
+import { QUICKY_CATEGORIES, getQuickyCategoryById } from './quickyCategories.js';
+import { haversineDistanceKm } from '../orders/order.transitions.js';
 import { bestSellerQuerySchema, idParamsSchema, productCreateSchema, productListQuerySchema, productUpdateSchema, sellerProductCreateSchema, slugParamsSchema } from './product.schemas.js';
 
 const publishedProductFilter = {
@@ -28,41 +32,142 @@ const publishedProductFilter = {
 };
 
 const productSorts = {
+  nearby: { createdAt: -1, _id: -1 },
   newest: { createdAt: -1, _id: -1 },
   price_asc: { pricePaise: 1, _id: 1 },
   price_desc: { pricePaise: -1, _id: -1 },
 } as const;
 
-type SellerLinkedProduct = { _id: unknown; sellerId?: unknown; [key: string]: unknown };
+type SellerLinkedProduct = {
+  _id: unknown;
+  sellerId?: unknown;
+  pricePaise?: number;
+  minOrderQuantity?: number;
+  stock?: number;
+  variants?: Array<{ stock?: number }>;
+  [key: string]: unknown;
+};
 
-async function addPublicSellerNames<T extends SellerLinkedProduct>(products: T[]) {
+type LocationContext = {
+  lat?: number | undefined;
+  lng?: number | undefined;
+};
+
+type EnrichedShopFields = {
+  totalStock: number;
+  isOutOfStock: boolean;
+  effectiveMinQuantity: number;
+  productId: string;
+  sellerName: string | null;
+  shopName: string | null;
+  shopLocality: string | null;
+  shopCity: string | null;
+  shopLatitude: number | null;
+  shopLongitude: number | null;
+  distanceKm: number | null;
+  isShopOpen: boolean;
+  nextOpenTime: string | null;
+  operatingHoursLabel: string;
+  shopClosedReason?: string;
+};
+
+const MIN_LINE_SUBTOTAL_PAISE = 3000;
+
+async function addPublicSellerNames<T extends SellerLinkedProduct>(products: T[], loc?: LocationContext): Promise<Array<T & EnrichedShopFields>> {
   const sellerIds = [...new Set(products.flatMap((product) => product.sellerId ? [String(product.sellerId)] : []))];
-  if (!sellerIds.length) return products.map((product) => ({ ...product, productId: String(product._id), sellerName: null }));
+  const computeStockFields = (product: T) => {
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    const totalStock = variants.length > 0
+      ? variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock ?? 0)), 0)
+      : Math.max(0, Number(product.stock ?? 0));
+    const unitPrice = Math.max(1, Number(product.pricePaise ?? 1));
+    const minBySubtotal = Math.ceil(MIN_LINE_SUBTOTAL_PAISE / unitPrice);
+    const effectiveMinQuantity = Math.max(Number(product.minOrderQuantity ?? 1), minBySubtotal);
+    return {
+      totalStock,
+      isOutOfStock: totalStock <= 0,
+      effectiveMinQuantity,
+    };
+  };
 
-  const sellers = await User.find({ _id: { $in: sellerIds } }).select('name phoneE164').lean();
-  const sellerById = new Map(sellers.map((seller) => [String(seller._id), seller]));
-  const phoneNumbers = sellers.map((seller) => seller.phoneE164);
+  if (!sellerIds.length) {
+    return products.map((product) => ({
+      ...product,
+      ...computeStockFields(product),
+      productId: String(product._id),
+      sellerName: null,
+      shopName: null,
+      shopLocality: null,
+      shopCity: null,
+      shopLatitude: null,
+      shopLongitude: null,
+      distanceKm: null,
+      isShopOpen: true,
+      nextOpenTime: null,
+      operatingHoursLabel: '09:30 AM – 08:30 PM',
+    }));
+  }
+
+  const [users, sellerDocs] = await Promise.all([
+    User.find({ _id: { $in: sellerIds } }).select('name phoneE164 assignedCity currentLocation').lean(),
+    Seller.find({ userId: { $in: sellerIds } })
+      .select('userId status pickupAddress supplierDetails operatingHours')
+      .lean(),
+  ]);
+  const userById = new Map(users.map((seller) => [String(seller._id), seller]));
+  const sellerDocByUserId = new Map(sellerDocs.map((s) => [String(s.userId), s]));
+  const phoneNumbers = users.map((seller) => seller.phoneE164);
   const applications = await SellerApplication.find({
     status: 'approved',
     $or: [
       { sellerId: { $in: sellerIds } },
       { phoneE164: { $in: phoneNumbers } },
     ],
-  }).select('sellerId phoneE164 shgName').sort({ reviewedAt: -1 }).lean();
-  const shgNameBySellerId = new Map<string, string>();
-  const sellerIdByPhone = new Map(sellers.map((seller) => [seller.phoneE164, String(seller._id)]));
+  }).select('sellerId phoneE164 shgName registeredAddress city latitude longitude').sort({ reviewedAt: -1 }).lean();
+  const appBySellerId = new Map<string, (typeof applications)[number]>();
+  const sellerIdByPhone = new Map(users.map((seller) => [seller.phoneE164, String(seller._id)]));
   for (const application of applications) {
-    const sellerId = application.sellerId ? String(application.sellerId) : sellerIdByPhone.get(application.phoneE164);
-    if (sellerId && !shgNameBySellerId.has(sellerId)) shgNameBySellerId.set(sellerId, application.shgName);
+    const sid = application.sellerId ? String(application.sellerId) : sellerIdByPhone.get(application.phoneE164);
+    if (sid && !appBySellerId.has(sid)) appBySellerId.set(sid, application);
   }
 
   return products.map((product) => {
     const sellerId = product.sellerId ? String(product.sellerId) : null;
-    const seller = sellerId ? sellerById.get(sellerId) : undefined;
+    const user = sellerId ? userById.get(sellerId) : undefined;
+    const sellerDoc = sellerId ? sellerDocByUserId.get(sellerId) : undefined;
+    const app = sellerId ? appBySellerId.get(sellerId) : undefined;
+
+    const shopName = sellerId
+      ? (sellerDoc?.supplierDetails?.storeDisplayName
+          || sellerDoc?.supplierDetails?.shgName
+          || app?.shgName
+          || user?.name
+          || null)
+      : null;
+    const shopLocality = sellerDoc?.pickupAddress?.locality || app?.registeredAddress || null;
+    const shopCity = sellerDoc?.pickupAddress?.city || app?.city || user?.assignedCity || null;
+    const shopLatitude = sellerDoc?.pickupAddress?.latitude ?? app?.latitude ?? user?.currentLocation?.latitude ?? null;
+    const shopLongitude = sellerDoc?.pickupAddress?.longitude ?? app?.longitude ?? user?.currentLocation?.longitude ?? null;
+    const distanceKm = (loc?.lat !== undefined && loc?.lng !== undefined && shopLatitude !== null && shopLongitude !== null)
+      ? Math.round(haversineDistanceKm(loc.lat, loc.lng, shopLatitude, shopLongitude) * 10) / 10
+      : null;
+    const shopStatus = computeShopOperatingStatus(sellerDoc?.operatingHours, sellerDoc?.status);
+
     return {
       ...product,
+      ...computeStockFields(product),
       productId: String(product._id),
-      sellerName: sellerId ? shgNameBySellerId.get(sellerId) ?? seller?.name ?? null : null,
+      sellerName: shopName,
+      shopName,
+      shopLocality,
+      shopCity,
+      shopLatitude,
+      shopLongitude,
+      distanceKm,
+      isShopOpen: shopStatus.isOpen,
+      nextOpenTime: shopStatus.nextOpenTime,
+      operatingHoursLabel: shopStatus.operatingHoursLabel,
+      ...(shopStatus.closedReason ? { shopClosedReason: shopStatus.closedReason } : {}),
     };
   });
 }
@@ -109,13 +214,47 @@ function assertFoodPublicationAllowed(isFoodProduct: boolean, foodComplianceStat
 export const listProducts: RequestHandler = async (req, res) => {
   const query = productListQuerySchema.parse(req.query);
   const escapedQ = query.q ? query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
-  const filter = {
-    ...publishedProductFilter,
-    ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-    ...(query.subcategoryId ? { subcategoryId: query.subcategoryId } : {}),
-    ...(escapedQ ? {
+
+  const andClauses: Record<string, unknown>[] = [publishedProductFilter];
+  if (query.categoryId) andClauses.push({ categoryId: query.categoryId });
+  if (query.subcategoryId) andClauses.push({ subcategoryId: query.subcategoryId });
+  if (query.sellerId) andClauses.push({ sellerId: new mongoose.Types.ObjectId(query.sellerId) });
+
+  if (query.quickyCategory) {
+    const qc = getQuickyCategoryById(query.quickyCategory);
+    if (!qc) {
+      sendPage(res, [], query.page, query.limit, 0);
+      return;
+    }
+    const catOr: Record<string, unknown>[] = [{ categoryId: { $in: qc.mappedCategoryIds } }];
+    if (qc.mappedSubcategoryIds?.length) {
+      catOr.push({ subcategoryId: { $in: qc.mappedSubcategoryIds } });
+    }
+    andClauses.push({ $or: catOr });
+  }
+
+  if (escapedQ) {
+    const regex = new RegExp(escapedQ, 'i');
+    const [matchedSellers, matchedApps, matchedUsers] = await Promise.all([
+      Seller.find({
+        $or: [
+          { 'supplierDetails.storeDisplayName': regex },
+          { 'supplierDetails.shgName': regex },
+          { 'taxDetails.businessName': regex },
+        ],
+      }).select('userId').lean(),
+      SellerApplication.find({ status: 'approved', shgName: regex }).select('sellerId').lean(),
+      User.find({ role: 'seller', name: regex }).select('_id').lean(),
+    ]);
+    const matchedSellerIds = [
+      ...matchedSellers.map((s) => s.userId),
+      ...matchedApps.flatMap((a) => (a.sellerId ? [a.sellerId] : [])),
+      ...matchedUsers.map((u) => u._id),
+    ];
+    andClauses.push({
       $or: [
         { name: { $regex: escapedQ, $options: 'i' } },
+        { brand: { $regex: escapedQ, $options: 'i' } },
         { productType: { $regex: escapedQ, $options: 'i' } },
         { description: { $regex: escapedQ, $options: 'i' } },
         { categoryName: { $regex: escapedQ, $options: 'i' } },
@@ -124,19 +263,74 @@ export const listProducts: RequestHandler = async (req, res) => {
         { barcode: { $regex: escapedQ, $options: 'i' } },
         { hsnCode: { $regex: escapedQ, $options: 'i' } },
         { 'variants.sku': { $regex: escapedQ, $options: 'i' } },
+        ...(matchedSellerIds.length ? [{ sellerId: { $in: matchedSellerIds } }] : []),
       ],
-    } : {}),
+    });
+  }
+
+  const filter = andClauses.length === 1 ? andClauses[0]! : { $and: andClauses };
+  const projection = 'sellerId name slug brand description specifications category categoryId categoryName subcategoryId subcategoryName productType isFoodProduct pricePaise printedUnitMrpPaise minOrderQuantity masterSku barcode hsnCode productGstRate taxLedgerSnapshot imageUrls variants stock createdAt';
+  const loc: LocationContext = {
+    ...(query.lat !== undefined ? { lat: query.lat } : {}),
+    ...(query.lng !== undefined ? { lng: query.lng } : {}),
   };
-  const [products, total] = await Promise.all([
-    Product.find(filter)
-      .select('sellerId name slug description category categoryId categoryName subcategoryId subcategoryName productType isFoodProduct pricePaise printedUnitMrpPaise minOrderQuantity masterSku barcode hsnCode productGstRate taxLedgerSnapshot imageUrls variants stock')
-      .sort(productSorts[query.sort])
-      .skip((query.page - 1) * query.limit)
-      .limit(query.limit)
-      .lean<SellerLinkedProduct[]>(),
-    Product.countDocuments(filter),
-  ]);
-  sendPage(res, await addPublicSellerNames(products), query.page, query.limit, total);
+
+  const needsInMemoryGeoSortOrFilter =
+    query.sort === 'nearby' || (query.browseMode === 'my_area' && Boolean(query.locality || (query.lat !== undefined && query.lng !== undefined)));
+
+  if (!needsInMemoryGeoSortOrFilter) {
+    const [products, total] = await Promise.all([
+      Product.find(filter)
+        .select(projection)
+        .sort(productSorts[query.sort])
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit)
+        .lean<SellerLinkedProduct[]>(),
+      Product.countDocuments(filter),
+    ]);
+    sendPage(res, await addPublicSellerNames(products, loc), query.page, query.limit, total);
+    return;
+  }
+
+  // shortcut: in-memory geo filter/sort capped at 500 matching products; upgrade to MongoDB $geoNear aggregation if catalog exceeds thousands of SKUs per city
+  const rawProducts = await Product.find(filter)
+    .select(projection)
+    .sort(productSorts[query.sort])
+    .limit(500)
+    .lean<SellerLinkedProduct[]>();
+  let enriched = await addPublicSellerNames(rawProducts, loc);
+
+  if (query.browseMode === 'my_area') {
+    const targetLocality = query.locality?.trim().toLowerCase();
+    const hasCoords = query.lat !== undefined && query.lng !== undefined;
+    enriched = enriched.filter((item) => {
+      if (hasCoords && item.distanceKm !== null) {
+        return item.distanceKm <= query.radiusKm;
+      }
+      if (targetLocality) {
+        const hay = `${item.shopLocality ?? ''} ${item.shopCity ?? ''}`.toLowerCase();
+        return hay.includes(targetLocality);
+      }
+      return true;
+    });
+  }
+
+  if (query.sort === 'nearby') {
+    enriched.sort((a, b) => {
+      const da = a.distanceKm ?? Number.POSITIVE_INFINITY;
+      const db = b.distanceKm ?? Number.POSITIVE_INFINITY;
+      if (da !== db) return da - db;
+      return Number(a.pricePaise ?? 0) - Number(b.pricePaise ?? 0);
+    });
+  } else if (query.sort === 'price_asc') {
+    enriched.sort((a, b) => Number(a.pricePaise ?? 0) - Number(b.pricePaise ?? 0));
+  } else if (query.sort === 'price_desc') {
+    enriched.sort((a, b) => Number(b.pricePaise ?? 0) - Number(a.pricePaise ?? 0));
+  }
+
+  const total = enriched.length;
+  const start = (query.page - 1) * query.limit;
+  sendPage(res, enriched.slice(start, start + query.limit), query.page, query.limit, total);
 };
 
 export const listBestSellingProducts: RequestHandler = async (req, res) => {
@@ -205,12 +399,142 @@ export const listBestSellingProducts: RequestHandler = async (req, res) => {
 
 export const getProductBySlug: RequestHandler = async (req, res) => {
   const { slug } = slugParamsSchema.parse(req.params);
+  const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+  const lng = req.query.lng !== undefined ? Number(req.query.lng) : undefined;
+  const loc: LocationContext = Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : {};
   const product = await Product.findOne({ ...publishedProductFilter, slug })
-    .select('sellerId name slug description category categoryId categoryName subcategoryId subcategoryName productType isFoodProduct pricePaise printedUnitMrpPaise minOrderQuantity masterSku barcode hsnCode productGstRate taxLedgerSnapshot imageUrls variants stock')
+    .select('sellerId name slug brand description specifications category categoryId categoryName subcategoryId subcategoryName productType isFoodProduct pricePaise printedUnitMrpPaise minOrderQuantity masterSku barcode hsnCode productGstRate taxLedgerSnapshot imageUrls variants stock')
     .lean<SellerLinkedProduct | null>();
   if (!product) throw new AppError(404, 'NOT_FOUND', 'Product not found.');
-  const [withSellerName] = await addPublicSellerNames([product]);
+  const [withSellerName] = await addPublicSellerNames([product], loc);
   sendData(res, withSellerName);
+};
+
+export const listQuickyCategoriesController: RequestHandler = (_req, res) => {
+  sendData(res, QUICKY_CATEGORIES);
+};
+
+export const listPublicShopsController: RequestHandler = async (req, res) => {
+  const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+  const lng = req.query.lng !== undefined ? Number(req.query.lng) : undefined;
+  const browseMode = req.query.browseMode === 'my_area' ? 'my_area' : 'entire_city';
+  const localityFilter = typeof req.query.locality === 'string' ? req.query.locality.trim().toLowerCase() : '';
+  const radiusKm = req.query.radiusKm !== undefined && Number.isFinite(Number(req.query.radiusKm))
+    ? Math.max(0.5, Math.min(50, Number(req.query.radiusKm)))
+    : 5;
+
+  const grouped = await Product.aggregate<{
+    _id: mongoose.Types.ObjectId;
+    productCount: number;
+    sampleImageUrl?: string;
+    primaryCategoryName?: string;
+  }>([
+    { $match: { ...publishedProductFilter, sellerId: { $ne: null } } },
+    {
+      $group: {
+        _id: '$sellerId',
+        productCount: { $sum: 1 },
+        sampleImageUrl: { $first: { $arrayElemAt: ['$imageUrls', 0] } },
+        primaryCategoryName: { $first: '$categoryName' },
+      },
+    },
+    { $sort: { productCount: -1 } },
+    { $limit: 40 },
+  ]);
+
+  if (!grouped.length) {
+    sendData(res, []);
+    return;
+  }
+
+  const sellerIds = grouped.map((g) => g._id);
+  const [users, sellerDocs, apps] = await Promise.all([
+    User.find({ _id: { $in: sellerIds }, status: 'active' }).select('name phoneE164 assignedCity currentLocation').lean(),
+    Seller.find({ userId: { $in: sellerIds } }).select('userId status pickupAddress supplierDetails operatingHours').lean(),
+    SellerApplication.find({ sellerId: { $in: sellerIds }, status: 'approved' })
+      .select('sellerId shgName registeredAddress city latitude longitude')
+      .sort({ reviewedAt: -1 })
+      .lean(),
+  ]);
+
+  const userMap = new Map(users.map((u) => [String(u._id), u]));
+  const sellerMap = new Map(sellerDocs.map((s) => [String(s.userId), s]));
+  const appMap = new Map<string, (typeof apps)[number]>();
+  for (const a of apps) {
+    const sid = a.sellerId ? String(a.sellerId) : '';
+    if (sid && !appMap.has(sid)) appMap.set(sid, a);
+  }
+
+  let shops = grouped
+    .map((g) => {
+      const sid = String(g._id);
+      const user = userMap.get(sid);
+      const sellerDoc = sellerMap.get(sid);
+      const app = appMap.get(sid);
+      if (!user && !sellerDoc && !app) return null;
+
+      const shopName = sellerDoc?.supplierDetails?.storeDisplayName
+        || sellerDoc?.supplierDetails?.shgName
+        || app?.shgName
+        || user?.name
+        || 'Local Shop';
+      const locality = sellerDoc?.pickupAddress?.locality || app?.registeredAddress || 'Local Market';
+      const city = sellerDoc?.pickupAddress?.city || app?.city || user?.assignedCity || 'Damoh';
+      const shopLat = sellerDoc?.pickupAddress?.latitude ?? app?.latitude ?? user?.currentLocation?.latitude ?? null;
+      const shopLng = sellerDoc?.pickupAddress?.longitude ?? app?.longitude ?? user?.currentLocation?.longitude ?? null;
+      const distanceKm = (Number.isFinite(lat) && Number.isFinite(lng) && shopLat !== null && shopLng !== null)
+        ? Math.round(haversineDistanceKm(lat!, lng!, shopLat, shopLng) * 10) / 10
+        : null;
+      const status = computeShopOperatingStatus(sellerDoc?.operatingHours, sellerDoc?.status);
+
+      return {
+        sellerId: sid,
+        shopName,
+        category: g.primaryCategoryName || sellerDoc?.supplierDetails?.category || 'Local Essentials',
+        locality,
+        city,
+        distanceKm,
+        isShopOpen: status.isOpen,
+        nextOpenTime: status.nextOpenTime,
+        operatingHoursLabel: status.operatingHoursLabel,
+        closedReason: status.closedReason ?? null,
+        productCount: g.productCount,
+        imageUrl: sellerDoc?.pickupAddress?.storefrontPhotoUrl || g.sampleImageUrl || null,
+      };
+    })
+    .filter((s): s is NonNullable<typeof s> => Boolean(s));
+
+  if (browseMode === 'my_area') {
+    const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
+    shops = shops.filter((s) => {
+      if (hasCoords && s.distanceKm !== null) return s.distanceKm <= radiusKm;
+      if (localityFilter) return `${s.locality} ${s.city}`.toLowerCase().includes(localityFilter);
+      return true;
+    });
+  }
+
+  shops.sort((a, b) => {
+    if (a.isShopOpen !== b.isShopOpen) return a.isShopOpen ? -1 : 1;
+    const da = a.distanceKm ?? Number.POSITIVE_INFINITY;
+    const db = b.distanceKm ?? Number.POSITIVE_INFINITY;
+    if (da !== db) return da - db;
+    return b.productCount - a.productCount;
+  });
+
+  sendData(res, shops);
+};
+
+export const subscribeProductNotifyMeController: RequestHandler = async (req, res) => {
+  const { id } = idParamsSchema.parse(req.params);
+  const userId = authenticatedUserId(req);
+  const product = await Product.findOne({ _id: id, isArchived: false }).select('_id sellerId name').lean();
+  if (!product) throw new AppError(404, 'NOT_FOUND', 'Product not found.');
+  await ShopNotifyRequest.findOneAndUpdate(
+    { userId, productId: product._id },
+    { $set: { sellerId: product.sellerId ?? null, status: 'pending' } },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  );
+  sendData(res, { subscribed: true, productId: String(product._id) }, 201);
 };
 
 export const listAllProductsForAdmin: RequestHandler = async (req, res) => {

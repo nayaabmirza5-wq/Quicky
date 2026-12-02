@@ -2839,7 +2839,7 @@ export function SellerOnboardingPage({
                 setGstnInputOtp(e.target.value.replace(/\D/g, ''));
                 setGstnOtpError('');
               }}
-              placeholder="123456"
+              placeholder="246810"
               style={{
                 width: '100%',
                 textAlign: 'center',
@@ -2857,14 +2857,14 @@ export function SellerOnboardingPage({
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
               <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                Sandbox Test OTP: <strong>123456</strong>
+                Sandbox Test OTP: <strong>246810</strong>
               </span>
               <button
                 type="button"
-                onClick={() => setGstnInputOtp('123456')}
+                onClick={() => setGstnInputOtp('246810')}
                 style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}
               >
-                Auto-fill 123456
+                Auto-fill 246810
               </button>
             </div>
 

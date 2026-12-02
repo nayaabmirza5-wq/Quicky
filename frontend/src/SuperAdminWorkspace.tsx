@@ -975,7 +975,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
             <div style={{ fontSize: '24px', fontWeight: 800, color: '#ffffff', marginTop: '4px' }}>
               {formatRupees(totalPartnerPending)}
             </div>
-            <span style={{ fontSize: '11px', color: '#a7f3d0' }}>Net of transit penalties</span>
+            <span style={{ fontSize: '11px', color: '#a7f3d0' }}>100% Guaranteed Trip Payouts</span>
           </div>
         </div>
       </div>
@@ -1460,7 +1460,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                           {formatRupees(partner.netLockedPayablePaise)}
                         </div>
                         <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                          Gross Trips: {formatRupees(partner.grossEarningsPaise)} · Transit Penalties: {formatRupees(partner.penaltyDeductionsPaise)} · Disbursed: {formatRupees(partner.alreadyDisbursedPaise)}
+                          Gross Trips: {formatRupees(partner.grossEarningsPaise)} · Disbursed: {formatRupees(partner.alreadyDisbursedPaise)}
                         </div>
                         <button
                           disabled={partner.netLockedPayablePaise <= 0}

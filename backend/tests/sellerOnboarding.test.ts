@@ -6,6 +6,9 @@ import { User } from '../src/models/User.js';
 let DAMOH_SHG_DATABASE: any;
 let verifyEnrolmentIdHandler: any;
 let verifyGstinHandler: any;
+let initiateEnrolmentHandler: any;
+let confirmEnrolmentHandler: any;
+let Order: any;
 
 beforeAll(async () => {
   process.env.NODE_ENV = 'test';
@@ -17,9 +20,13 @@ beforeAll(async () => {
   process.env.DEV_OTP_CODE = '246810';
 
   const sellerController = await import('../src/modules/seller/seller.controller.js');
+  const orderModel = await import('../src/modules/orders/order.model.js');
   DAMOH_SHG_DATABASE = sellerController.DAMOH_SHG_DATABASE;
   verifyEnrolmentIdHandler = sellerController.verifyEnrolmentIdHandler;
   verifyGstinHandler = sellerController.verifyGstinHandler;
+  initiateEnrolmentHandler = sellerController.initiateEnrolmentHandler;
+  confirmEnrolmentHandler = sellerController.confirmEnrolmentHandler;
+  Order = orderModel.Order;
 });
 
 describe('Seller Onboarding & Auto-Activation Schema', () => {
@@ -354,5 +361,29 @@ describe('Seller Onboarding & Auto-Activation Schema', () => {
     const req = { body: { gstin: validGstin, panNumber: 'ABCDE1234F' } } as any;
     const res = createMockRes();
     await expect(verifyGstinHandler(req, res, () => {})).rejects.toThrow(/does not match/);
+  });
+
+  it('uses constant test OTP 246810 for GSTN enrolment and order deliveryOtp', async () => {
+    const createMockRes = () => {
+      const res: any = { statusCode: 200, status(code: number) { res.statusCode = code; return res; }, json(data: any) { res.data = data; return res; } };
+      return res;
+    };
+
+    const initRes = createMockRes();
+    await initiateEnrolmentHandler({ body: { panNumber: 'KKQPM7552B', phone: '9876543210' } } as any, initRes, () => {});
+    expect(initRes.data.data.demoOtp).toBe('246810');
+
+    const badConfirmRes = createMockRes();
+    await expect(
+      confirmEnrolmentHandler({ body: { sessionId: initRes.data.data.sessionId, panNumber: 'KKQPM7552B', otp: '123456' } } as any, badConfirmRes, () => {}),
+    ).rejects.toThrow(/Incorrect Government GSTN OTP/);
+
+    const okConfirmRes = createMockRes();
+    await confirmEnrolmentHandler({ body: { sessionId: initRes.data.data.sessionId, panNumber: 'KKQPM7552B', otp: '246810' } } as any, okConfirmRes, () => {});
+    expect(okConfirmRes.data.data.enrolmentId).toBeDefined();
+
+    const orderDoc = new Order({});
+    await orderDoc.validate().catch(() => {});
+    expect(orderDoc.deliveryOtp).toBe('246810');
   });
 });

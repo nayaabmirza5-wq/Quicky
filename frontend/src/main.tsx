@@ -6,6 +6,8 @@ import App from './App';
 import 'leaflet/dist/leaflet.css';
 import './styles.css';
 import './tailwind.css';
+import './styles/quicky.css';
+import './styles/quicky-seller.css';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -33,45 +35,56 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
   public render(): ReactNode {
     if (this.state.hasError) {
       return (
-        <div style={{
-          minHeight: '100vh',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '2rem',
-          fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
-          background: '#f8fafc',
-          color: '#1e293b',
-        }}>
-          <div style={{
-            maxWidth: '520px',
-            width: '100%',
-            background: '#ffffff',
-            borderRadius: '16px',
-            padding: '2.5rem',
-            boxShadow: '0 10px 30px rgba(0,0,0,0.08)',
-            textAlign: 'center',
-            border: '1px solid #e2e8f0',
-          }}>
-            <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>🌸</div>
-            <h1 style={{ fontSize: '1.4rem', fontWeight: 800, color: '#4a1553', marginBottom: '0.5rem' }}>
-              eSakhi Workspace
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '2rem',
+            fontFamily: 'Plus Jakarta Sans, Inter, system-ui, sans-serif',
+            background: '#F8F9FA',
+            color: '#1E1E24',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '520px',
+              width: '100%',
+              background: '#FFFFFF',
+              borderRadius: '16px',
+              padding: '2.5rem',
+              boxShadow: '0 10px 30px rgba(30,30,36,0.08)',
+              textAlign: 'center',
+              border: '1px solid #E5E7EB',
+            }}
+          >
+            <img
+              src="/images/quicky-logo-light.png"
+              alt="Quicky"
+              style={{ height: '42px', width: 'auto', margin: '0 auto 1rem' }}
+            />
+            <h1 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#1E1E24', marginBottom: '0.5rem' }}>
+              Something went wrong
             </h1>
-            <p style={{ fontSize: '0.92rem', color: '#64748b', marginBottom: '1.5rem', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.92rem', color: '#4A4A55', marginBottom: '1.5rem', lineHeight: 1.5 }}>
               A temporary issue occurred while rendering this page.
             </p>
             {this.state.error && (
-              <pre style={{
-                background: '#f1f5f9',
-                padding: '0.75rem 1rem',
-                borderRadius: '8px',
-                fontSize: '0.78rem',
-                color: '#dc2626',
-                textAlign: 'left',
-                overflowX: 'auto',
-                marginBottom: '1.5rem',
-              }}>
+              <pre
+                style={{
+                  background: '#F8F9FA',
+                  padding: '0.75rem 1rem',
+                  borderRadius: '10px',
+                  fontSize: '0.78rem',
+                  color: '#B91C1C',
+                  textAlign: 'left',
+                  overflowX: 'auto',
+                  marginBottom: '1.5rem',
+                  border: '1px solid #FECACA',
+                }}
+              >
                 {this.state.error.message}
               </pre>
             )}
@@ -79,32 +92,14 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
               <button
                 type="button"
                 onClick={() => { window.location.href = '/'; }}
-                style={{
-                  background: '#4A0E4E',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '8px',
-                  padding: '0.65rem 1.25rem',
-                  fontWeight: 700,
-                  fontSize: '0.88rem',
-                  cursor: 'pointer',
-                }}
+                className="q-btn q-btn-primary"
               >
                 Go to Home
               </button>
               <button
                 type="button"
                 onClick={() => { window.location.reload(); }}
-                style={{
-                  background: '#f1f5f9',
-                  color: '#334155',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '8px',
-                  padding: '0.65rem 1.25rem',
-                  fontWeight: 700,
-                  fontSize: '0.88rem',
-                  cursor: 'pointer',
-                }}
+                className="q-btn q-btn-secondary"
               >
                 Reload Page
               </button>

@@ -217,13 +217,13 @@ export function RiderOnboardingForm({
           boxShadow: '0 10px 25px -5px rgba(22, 163, 74, 0.1)',
         }}
       >
-        <div style={{ fontSize: '3.5rem', marginBottom: '0.75rem' }}>🎉🚴‍♂️</div>
+        <div style={{ fontSize: '3.5rem', marginBottom: '0.75rem' }}>📋🚴‍♂️</div>
         <span
           style={{
             display: 'inline-block',
             padding: '0.4rem 1.25rem',
-            background: '#dcfce7',
-            color: '#15803d',
+            background: '#dbeafe',
+            color: '#1d4ed8',
             borderRadius: '999px',
             fontSize: '0.85rem',
             fontWeight: 800,
@@ -231,15 +231,15 @@ export function RiderOnboardingForm({
             letterSpacing: '0.05em',
           }}
         >
-          Instant Auto-Activation Complete · Damoh Fleet
+          Application Submitted · Damoh City Admin Verification Pending
         </span>
 
-        <h1 style={{ marginTop: '1rem', color: '#14532d', fontSize: '1.85rem', fontWeight: 800 }}>
-          Welcome to the eSakhi Delivery Fleet!
+        <h1 style={{ marginTop: '1rem', color: '#1e3a8a', fontSize: '1.85rem', fontWeight: 800 }}>
+          Application Received!
         </h1>
 
-        <p style={{ maxWidth: '580px', margin: '0.75rem auto 1.5rem', color: '#166534', fontSize: '1rem', lineHeight: 1.6 }}>
-          Congratulations, <strong>{activatedPartner.personalDetails.fullName}</strong>! Your account has been instantly verified and auto-activated. No uniform, bag purchase, or security deposit is required.
+        <p style={{ maxWidth: '580px', margin: '0.75rem auto 1.5rem', color: '#1e40af', fontSize: '1rem', lineHeight: 1.6 }}>
+          Thank you, <strong>{activatedPartner.personalDetails.fullName}</strong>! Your application dossier has been submitted to the Quicky / eSakhi City Admin in Damoh. Local operations will verify your documents and invite you for hub induction prior to delivery duty activation.
         </p>
 
         {/* Partner ID Highlight Card */}

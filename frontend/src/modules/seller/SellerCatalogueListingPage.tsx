@@ -21,14 +21,14 @@ import {
   CheckCircle2,
   Languages,
   AlertTriangle,
-  HelpCircle,
   Layers,
   Scale,
   Tag,
   Copy,
+  Cookie,
+  Palette,
 } from 'lucide-react';
 import { DAMOH_PRODUCT_TEMPLATES, type DamohProductTemplate } from './DamohProductTemplates';
-import { MASTER_PRODUCT_CATALOG, findMasterProduct, type MasterCatalogProduct } from '../../data/masterProductCatalog';
 
 function buildClientMasterSku(categoryId: string, brand: string, productName: string): string {
   const catMap: Record<string, string> = {
@@ -97,10 +97,13 @@ function buildClientBarcode(seed: string): string {
 
 export type VariantDimensionType =
   | 'APPAREL_SIZE'
-  | 'BANGLE_JEWELLERY'
   | 'WEIGHT_GRAMS'
+  | 'PACK_COUNT'
+  | 'FLAVOUR_TYPE'
+  | 'COLOR_VARIANT'
+  | 'BANGLE_JEWELLERY'
   | 'VOLUME_ML'
-  | 'PACK_COUNT';
+  | 'CUSTOM_OPTION';
 
 export interface MeeshoSizeRow {
   id: string;
@@ -123,50 +126,68 @@ const DIMENSION_PRESETS: Record<
   }
 > = {
   APPAREL_SIZE: {
-    titleEn: 'Clothing / Saree / Apparel Sizes',
+    titleEn: 'Clothing & Apparel Sizes',
     titleHi: 'कपड़े / साड़ी / कुर्ती का साइज',
     attributeKey: 'Size',
-    subtitleEn: 'Tick all clothing sizes you have in stock (like Meesho Apparel upload)',
+    subtitleEn: 'Select clothing sizes you have in stock',
     options: ['Free Size', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'],
   },
+  WEIGHT_GRAMS: {
+    titleEn: 'Weight / Grams (Snacks, Grocery, Food, Spices)',
+    titleHi: 'वजन के अनुसार (किराना, स्नैक्स, मसाले, दाल)',
+    attributeKey: 'Weight',
+    subtitleEn: 'Select pouch, packet or jar weights (50g, 100g, 250g, 500g, 1kg)',
+    options: ['50g', '100g', '200g', '250g', '500g', '1 kg', '2 kg', '5 kg'],
+  },
+  PACK_COUNT: {
+    titleEn: 'Packs, Pieces & Combos (Diyas, Soaps, Multipacks)',
+    titleHi: 'पैक / पीस संख्या (सिंगल, पैक ऑफ 2, 4, 6)',
+    attributeKey: 'Pack',
+    subtitleEn: 'Select single piece or multi-piece combo packs',
+    options: ['Single (1 Pc)', 'Pack of 2', 'Pack of 3', 'Pack of 4', 'Pack of 6', 'Pack of 12'],
+  },
+  FLAVOUR_TYPE: {
+    titleEn: 'Flavours, Taste & Varieties (Chips, Chocolates, Tea, Namkeen)',
+    titleHi: 'स्वाद व फ्लेवर (मसाला, नमकीन, चॉकलेट, मीठा)',
+    attributeKey: 'Flavour',
+    subtitleEn: 'Select flavours, tastes or product varieties',
+    options: ['Masala Munch', 'Salted / Plain', 'Cream & Onion', 'Milk Chocolate', 'Dark Chocolate', 'Spicy Chilli', 'Pudina / Mint', 'Khatta Meetha'],
+  },
+  COLOR_VARIANT: {
+    titleEn: 'Colours & Shades (Sarees, Bangles, Crafts, Home Decor)',
+    titleHi: 'रंग व शेड्स (लाल, नीला, पीला, हरा, सुनहरा)',
+    attributeKey: 'Color',
+    subtitleEn: 'Select product color variants',
+    options: ['Red', 'Maroon', 'Royal Blue', 'Emerald Green', 'Mustard Yellow', 'Pink', 'Black', 'White / Off-White', 'Golden'],
+  },
   BANGLE_JEWELLERY: {
-    titleEn: 'Bangle / Kada / Jewellery Sizes & Sets',
-    titleHi: 'चूड़ी / कंगन / ज्वेलरी का साइज व सेट',
+    titleEn: 'Bangle & Jewellery Sizes & Sets',
+    titleHi: 'चूड़ी / कंगन का साइज व सेट',
     attributeKey: 'Bangle_Size',
-    subtitleEn: 'Tick standard Indian bangle sizes (2.2, 2.4, 2.6, 2.8, 2.10) or pair/set options',
+    subtitleEn: 'Select standard Indian bangle sizes or sets',
     options: [
       '2.2 (Small)',
       '2.4 (Medium)',
       '2.6 (Large)',
       '2.8 (XL)',
-      '2.10 (XXL)',
-      'Free Size (Adjustable)',
       'Pair (2 Bangles)',
       'Set of 4 Bangles',
-      'Set of 6 Bangles',
       'Set of 12 (Dozen)',
     ],
   },
-  WEIGHT_GRAMS: {
-    titleEn: 'Weight / Grammage (Food, Pickles, Grocery, Spices)',
-    titleHi: 'वजन के अनुसार (अचार, पापड़, मसाले, किराना)',
-    attributeKey: 'Weight',
-    subtitleEn: 'Tick all weight packs you sell (e.g. 250g, 500g, 1 kg)',
-    options: ['50g', '100g', '200g', '250g', '500g', '1 kg', '2 kg', '5 kg'],
-  },
-  PACK_COUNT: {
-    titleEn: 'Pack / Piece Quantity (Diyas, Handicrafts, Soaps, Combo)',
-    titleHi: 'पैक / पीस संख्या (दीये, हस्तशिल्प, साबुन)',
-    attributeKey: 'Pack',
-    subtitleEn: 'Tick single piece or multi-piece combo packs',
-    options: ['Single (1 Pc)', 'Pack of 2', 'Pack of 4', 'Pack of 6', 'Pack of 12', 'Pack of 24'],
-  },
   VOLUME_ML: {
-    titleEn: 'Liquid Volume (Oils, Honey, Sharbat, Herbal Wash)',
-    titleHi: 'मात्रा / लीटर-मिलीलीटर (तेल, शहद, शरबत)',
+    titleEn: 'Liquid Volume (Oils, Ghee, Beverages, Shampoos)',
+    titleHi: 'मात्रा / लीटर-मिलीलीटर (तेल, शहद, पेय, शैम्पू)',
     attributeKey: 'Volume',
-    subtitleEn: 'Tick bottle or pouch volumes available',
-    options: ['50 ml', '100 ml', '200 ml', '250 ml', '500 ml', '1 Litre'],
+    subtitleEn: 'Select bottle or pouch volumes available',
+    options: ['50 ml', '100 ml', '200 ml', '250 ml', '500 ml', '1 Litre', '2 Litre', '5 Litre'],
+  },
+  CUSTOM_OPTION: {
+    titleEn: 'Custom Option (Type Any Variant Name)',
+    titleHi: 'कस्टम विकल्प (अपनी पसंद का नाम लिखें)',
+    attributeKey: 'Option',
+    subtitleEn: 'Create custom options like "Gift Box", "Trial Pack", "Festival Special"',
+    options: ['Regular', 'Trial Pack', 'Festival Special', 'Gift Hamper', 'Deluxe Edition'],
   },
 };
 
@@ -211,6 +232,12 @@ export function SellerCatalogueListingPage({
   const [uploadingImage, setUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // E-Commerce Mode: Single Item (Default) vs Multi-Variant Matrix (Meesho Sizes/Weights)
+  const [hasVariants, setHasVariants] = useState<boolean>(false);
+  const [singlePrice, setSinglePrice] = useState<string>('499');
+  const [singleMrp, setSingleMrp] = useState<string>('799');
+  const [singleStock, setSingleStock] = useState<string>('25');
+
   // Step 2: Meesho-style Size / Weight / Pack Quantity Matrix
   const [dimensionType, setDimensionType] = useState<VariantDimensionType>('APPAREL_SIZE');
   const [customSizeInput, setCustomSizeInput] = useState('');
@@ -245,7 +272,6 @@ export function SellerCatalogueListingPage({
   const lowStockThreshold = '5';
   const [sku, setSku] = useState('ESK-WAP-AAR-CHANSR-101');
   const [barcode, setBarcode] = useState('8904706610105');
-  const [skuSearchInput, setSkuSearchInput] = useState('');
 
   // Dynamic Meesho-style Category Attributes
   const [attrFabricOrMaterial, setAttrFabricOrMaterial] = useState('Chanderi Silk');
@@ -257,9 +283,7 @@ export function SellerCatalogueListingPage({
   const [gstRate, setGstRate] = useState<number>(isGstMerchant ? 5 : 0);
   const [hsnCode, setHSNCode] = useState(isGstMerchant ? '5208' : '');
   const [chargeTax, setChargeTax] = useState(isGstMerchant);
-  const [showTaxHelp, setShowTaxHelp] = useState(false);
   const [annualSalesExceeds5Lakh, setAnnualSalesExceeds5Lakh] = useState(false);
-  const [fyGrossSalesPaise, setFyGrossSalesPaise] = useState(0);
 
   // Status
   const status = 'active' as const;
@@ -268,21 +292,31 @@ export function SellerCatalogueListingPage({
   const [errorMessage, setErrorMessage] = useState('');
 
   // Primary row for pricing & storefront preview
-  const primaryRow = sizeRows[activePreviewRowIdx] || sizeRows[0] || {
-    id: 'fallback',
-    label: 'Standard',
-    sellingPrice: '100',
-    wrongDefectivePrice: '95',
-    mrp: '150',
-    stock: '10',
-    sku: 'ESK-ITEM-1',
-  };
+  const primaryRow = hasVariants
+    ? (sizeRows[activePreviewRowIdx] || sizeRows[0] || {
+        id: 'fallback',
+        label: 'Standard',
+        sellingPrice: '100',
+        wrongDefectivePrice: '95',
+        mrp: '150',
+        stock: '10',
+        sku: sku || 'ESK-ITEM-1',
+      })
+    : {
+        id: 'single',
+        label: 'Standard',
+        sellingPrice: singlePrice || '100',
+        wrongDefectivePrice: String(Math.max(5, Math.round((Number(singlePrice) || 100) * 0.96))),
+        mrp: singleMrp || singlePrice || '100',
+        stock: singleStock || '10',
+        sku: sku || 'ESK-ITEM-1',
+      };
 
   const numSelling = Number(primaryRow.sellingPrice) || 0;
   const numCompare = Number(primaryRow.mrp) || 0;
   const totalStockAcrossSizes = useMemo(
-    () => sizeRows.reduce((sum, r) => sum + (Number(r.stock) || 0), 0),
-    [sizeRows]
+    () => hasVariants ? sizeRows.reduce((sum, r) => sum + (Number(r.stock) || 0), 0) : Number(singleStock) || 0,
+    [hasVariants, sizeRows, singleStock]
   );
 
   // Notify parent of draft changes
@@ -350,7 +384,6 @@ export function SellerCatalogueListingPage({
       .then((res) => {
         if (!active || !res) return;
         const fyGross = res.statutoryTaxLedger?.fyGrossSalesPaise ?? res.grossMonthlyPayoutPaise ?? 0;
-        setFyGrossSalesPaise(fyGross);
         setAnnualSalesExceeds5Lakh(Boolean(res.statutoryTaxLedger?.exceeds5LakhThreshold || fyGross > 50_000_000));
       })
       .catch(() => undefined);
@@ -397,33 +430,6 @@ export function SellerCatalogueListingPage({
     setTimeout(() => setSavedMessage(''), 3000);
   };
 
-  // Apply Master Catalog SKU / Barcode item
-  const handleApplyMasterCatalogSku = (item: MasterCatalogProduct) => {
-    setTitle(item.name);
-    setDescription(item.description);
-    setBrand(item.brand || brand);
-    setSku(item.masterSku);
-    setBarcode(item.barcode);
-    setHSNCode(item.hsnCode);
-    if (taxProfile === 'GST_REGISTERED') {
-      setGstRate(item.productGstRate);
-    }
-    setImageUrls([item.imageUrl]);
-    const retPrice = String(Math.max(5, Math.round(item.suggestedBasePrice * 0.96)));
-    setSizeRows([
-      {
-        id: `mc-${Date.now()}`,
-        label: 'Standard Pack',
-        sellingPrice: String(item.suggestedBasePrice),
-        wrongDefectivePrice: retPrice,
-        mrp: String(item.printedUnitMrp),
-        stock: '25',
-        sku: `${item.masterSku}-STD`,
-      },
-    ]);
-    setSavedMessage(`✓ Auto-filled SKU ${item.masterSku} (Barcode: ${item.barcode}, HSN: ${item.hsnCode})!`);
-    setTimeout(() => setSavedMessage(''), 3500);
-  };
 
   const activeCategory = useMemo(() => {
     return categories.find((c) => c.categoryId === categoryId);
@@ -460,15 +466,15 @@ export function SellerCatalogueListingPage({
     }
     if (categoryId === 'food-items' || dimensionType === 'WEIGHT_GRAMS') {
       return {
-        groupTitle: 'Food, Pickle & Grocery Specifications',
-        label1: 'Main Ingredients',
-        chips1: ['Raw Mango, Mustard Oil & Whole Spices', 'Urad Dal, Black Pepper & Hing', '100% Natural Farm Ingredients'],
-        label2: 'Food Preference & Purity',
-        chips2: ['100% Vegetarian · Zero Preservatives', 'Homemade SHG Recipe · Chemical-Free', 'Sun-Dried & Hygienically Packed'],
+        groupTitle: 'Food, Snacks & Grocery Specifications',
+        label1: 'Ingredients / Product Type',
+        chips1: ['Crispy Potato & Corn Snacks', 'Milk Chocolate & Cocoa', 'Packaged Namkeen & Sev', 'Raw Mango, Mustard Oil & Spices', '100% Farm Whole Grains'],
+        label2: 'Food Preference & Certification',
+        chips2: ['100% Vegetarian (Green Dot)', 'Sealed Packaged Brand', 'Homemade Recipe · Chemical-Free', 'FSSAI Certified Standard'],
         label3: 'Shelf Life / Best Before',
-        chips3: ['6 Months Shelf Life', '12 Months Shelf Life', '3 Months Shelf Life'],
+        chips3: ['6 Months Shelf Life', '9 Months Shelf Life', '12 Months Shelf Life', '45 Days Shelf Life'],
         label4: 'Container / Packaging Type',
-        chips4: ['Leak-Proof Sealed Jar', 'Food-Grade Standee Zip Pouch', 'Air-Tight Hygiene Box'],
+        chips4: ['Nitrogen Foil Pack (Stay-Crisp)', 'Food-Grade Standee Zip Pouch', 'Sealed Jar / PET Bottle', 'Chocolate Foil Wrap'],
       };
     }
     if (categoryId === 'personal-care') {
@@ -583,6 +589,21 @@ export function SellerCatalogueListingPage({
         { id: 'pk-1', label: 'Single (1 Pc)', sellingPrice: currentPrice, wrongDefectivePrice: retPrice, mrp: currentMrp, stock: currentStock, sku: 'ESK-PK-1' },
         { id: 'pk-2', label: 'Pack of 2', sellingPrice: String(Math.round(Number(currentPrice) * 1.85)), wrongDefectivePrice: String(Math.round(Number(currentPrice) * 1.75)), mrp: String(Number(currentMrp) * 2), stock: currentStock, sku: 'ESK-PK-2' },
       ]);
+    } else if (newType === 'FLAVOUR_TYPE') {
+      setSizeRows([
+        { id: 'flv-1', label: 'Masala Munch', sellingPrice: currentPrice, wrongDefectivePrice: retPrice, mrp: currentMrp, stock: currentStock, sku: 'ESK-FLV-MAS' },
+        { id: 'flv-2', label: 'Salted / Plain', sellingPrice: currentPrice, wrongDefectivePrice: retPrice, mrp: currentMrp, stock: currentStock, sku: 'ESK-FLV-SLT' },
+      ]);
+    } else if (newType === 'COLOR_VARIANT') {
+      setSizeRows([
+        { id: 'col-1', label: 'Red', sellingPrice: currentPrice, wrongDefectivePrice: retPrice, mrp: currentMrp, stock: currentStock, sku: 'ESK-COL-RED' },
+        { id: 'col-2', label: 'Royal Blue', sellingPrice: currentPrice, wrongDefectivePrice: retPrice, mrp: currentMrp, stock: currentStock, sku: 'ESK-COL-BLU' },
+      ]);
+    } else if (newType === 'CUSTOM_OPTION') {
+      setSizeRows([
+        { id: 'cst-1', label: 'Regular', sellingPrice: currentPrice, wrongDefectivePrice: retPrice, mrp: currentMrp, stock: currentStock, sku: 'ESK-OPT-REG' },
+        { id: 'cst-2', label: 'Combo Pack', sellingPrice: String(Math.round(Number(currentPrice) * 1.8)), wrongDefectivePrice: String(Math.round(Number(currentPrice) * 1.7)), mrp: String(Number(currentMrp) * 2), stock: currentStock, sku: 'ESK-OPT-CMB' },
+      ]);
     } else if (newType === 'VOLUME_ML') {
       setSizeRows([
         { id: 'vol-100', label: '100 ml', sellingPrice: '95', wrongDefectivePrice: '90', mrp: '130', stock: '30', sku: 'ESK-VOL-100ML' },
@@ -613,28 +634,31 @@ export function SellerCatalogueListingPage({
       setDimensionType('WEIGHT_GRAMS');
       setSizeRows([
         {
-          id: 'wt-250g',
-          label: '250g',
-          sellingPrice: '90',
-          wrongDefectivePrice: '85',
-          mrp: '120',
-          stock: '30',
-          sku: 'ESK-FOOD-250G',
+          id: 'wt-std',
+          label: 'Standard Pack',
+          sellingPrice: '50',
+          wrongDefectivePrice: '48',
+          mrp: '60',
+          stock: '50',
+          sku: 'ESK-SNK-STD',
         },
         {
-          id: 'wt-500g',
-          label: '500g',
-          sellingPrice: '160',
-          wrongDefectivePrice: '152',
-          mrp: '210',
-          stock: '25',
-          sku: 'ESK-FOOD-500G',
+          id: 'wt-combo',
+          label: 'Family Pack (Pack of 3)',
+          sellingPrice: '140',
+          wrongDefectivePrice: '135',
+          mrp: '180',
+          stock: '30',
+          sku: 'ESK-SNK-PK3',
         },
       ]);
-      setAttrFabricOrMaterial('Homemade Traditional Recipe');
-      setAttrPatternOrType('100% Vegetarian · No Preservatives');
+      setSinglePrice('50');
+      setSingleMrp('60');
+      setSingleStock('50');
+      setAttrFabricOrMaterial('Crispy Potato & Corn Snacks');
+      setAttrPatternOrType('100% Vegetarian (Green Dot)');
       setAttrOccasionOrShelfLife('6 Months Shelf Life');
-      setAttrPackOrBlouseInfo('Food-Grade Sealed Jar / Pouch');
+      setAttrPackOrBlouseInfo('Nitrogen Foil Pack (Stay-Crisp)');
       setActivePreviewRowIdx(0);
     } else if (newCatId === 'home-and-living') {
       setDimensionType('PACK_COUNT');
@@ -777,6 +801,24 @@ export function SellerCatalogueListingPage({
     setCustomSizeInput('');
   };
 
+  const handleAddBlankVariant = () => {
+    const basePrice = singlePrice || sizeRows[0]?.sellingPrice || '199';
+    const baseMrp = singleMrp || sizeRows[0]?.mrp || String(Math.round(Number(basePrice) * 1.3));
+    const baseStock = singleStock || sizeRows[0]?.stock || '20';
+    const nextIdx = sizeRows.length + 1;
+    const newRow: MeeshoSizeRow = {
+      id: `row-${crypto.randomUUID()}`,
+      label: `Option ${nextIdx}`,
+      sellingPrice: basePrice,
+      wrongDefectivePrice: String(Math.max(5, Math.round(Number(basePrice) * 0.96))),
+      mrp: baseMrp,
+      stock: baseStock,
+      sku: buildClientVariantSku(sku, `OPT${nextIdx}`, nextIdx),
+    };
+    setSizeRows((prev) => [...prev, newRow]);
+    setActivePreviewRowIdx(sizeRows.length);
+  };
+
   // Meesho "Apply to All Selected Sizes" 1-Click handler
   const handleApplyBulkToAllSizes = () => {
     setSizeRows((prev) =>
@@ -834,8 +876,6 @@ export function SellerCatalogueListingPage({
     gstRate,
   ]);
 
-  const deliveryFeeRupees = 15;
-  const customerTotalBill = financials.packSellingPrice + deliveryFeeRupees;
   const discountPercent = useMemo(() => {
     if (numCompare > numSelling && numSelling > 0) {
       return Math.round(((numCompare - numSelling) / numCompare) * 100);
@@ -886,14 +926,28 @@ export function SellerCatalogueListingPage({
 
   // Auto-write description from selected attributes & sizes
   const handleAutoWriteDescription = () => {
-    const sizesText = sizeRows.map((r) => r.label).join(', ');
-    const dimLabel = DIMENSION_PRESETS[dimensionType].attributeKey.replace('_', ' ');
-    const generated = [
-      `Authentic ${title || productType} handcrafted by ${brand} in Damoh, Madhya Pradesh.`,
-      `Crafted with ${attrFabricOrMaterial} featuring ${attrPatternOrType.toLowerCase()}.`,
-      `Available in ${dimLabel} options (${sizesText}) — ideal for ${attrOccasionOrShelfLife.toLowerCase()}.`,
-      `Comes as ${attrPackOrBlouseInfo} with fast ₹15 local doorstep delivery across Damoh.`,
-    ].join(' ');
+    const isFood = categoryId === 'food-items' || dimensionType === 'WEIGHT_GRAMS';
+    let generated = '';
+    if (isFood) {
+      const packInfo = hasVariants
+        ? `available in pack sizes (${sizeRows.map((r) => r.label).join(', ')})`
+        : `standard pack`;
+      generated = [
+        `Fresh and delicious ${title || productType} from ${brand}.`,
+        `Product details: ${attrFabricOrMaterial} (${attrPatternOrType.toLowerCase()}).`,
+        `Comes sealed in ${attrPackOrBlouseInfo.toLowerCase()} with ${attrOccasionOrShelfLife.toLowerCase()}, ${packInfo}.`,
+        `Hygienically stored with fast local doorstep delivery across Damoh.`,
+      ].join(' ');
+    } else {
+      const sizesText = sizeRows.map((r) => r.label).join(', ');
+      const dimLabel = DIMENSION_PRESETS[dimensionType].attributeKey.replace('_', ' ');
+      generated = [
+        `Authentic ${title || productType} by ${brand} in Damoh, Madhya Pradesh.`,
+        `Crafted with ${attrFabricOrMaterial} featuring ${attrPatternOrType.toLowerCase()}.`,
+        `Available in ${dimLabel} options (${sizesText}) — ideal for ${attrOccasionOrShelfLife.toLowerCase()}.`,
+        `Comes as ${attrPackOrBlouseInfo} with fast local doorstep delivery across Damoh.`,
+      ].join(' ');
+    }
     setDescription(generated);
     setSavedMessage('✓ Auto-generated clean product description!');
     setTimeout(() => setSavedMessage(''), 3000);
@@ -909,6 +963,9 @@ export function SellerCatalogueListingPage({
     setWeight('500');
     setWeightUnit('g');
     const mrpVal = Math.round(tmpl.defaultPrice * 1.3);
+    setSinglePrice(String(tmpl.defaultPrice));
+    setSingleMrp(String(mrpVal));
+    setSingleStock(String(tmpl.defaultStock || 15));
     const skuCode = tmpl.id.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
 
     if (tmpl.categoryId === 'womens-apparel-accessories') {
@@ -1035,28 +1092,41 @@ export function SellerCatalogueListingPage({
       setErrorMessage(
         lang === 'hi'
           ? 'कृपया उत्पाद का नाम दर्ज करें।'
-          : 'Please enter a Product Name / Title in Step 3.'
+          : 'Please enter a Product Name / Title.'
       );
       return;
     }
-    if (sizeRows.length === 0) {
-      setErrorMessage('Please select at least one Size, Weight, or Pack option in Step 2.');
-      return;
-    }
 
-    for (const row of sizeRows) {
-      const rowPrice = Number(row.sellingPrice) || 0;
-      const rowMrp = Number(row.mrp) || 0;
-      if (rowPrice < 5) {
-        setErrorMessage(
-          `Size "${row.label}": Minimum unit selling price is ₹5. Products below ₹5 are not eligible.`
-        );
+    if (hasVariants) {
+      if (sizeRows.length === 0) {
+        setErrorMessage('Please select at least one Size, Weight, or Pack option.');
         return;
       }
-      if (rowMrp > 0 && rowPrice > rowMrp) {
-        setErrorMessage(
-          `Size "${row.label}": Selling Price (₹${rowPrice}) cannot exceed Printed MRP (₹${rowMrp}).`
-        );
+      for (const row of sizeRows) {
+        const rowPrice = Number(row.sellingPrice) || 0;
+        const rowMrp = Number(row.mrp) || 0;
+        if (rowPrice < 5) {
+          setErrorMessage(
+            `Size "${row.label}": Minimum unit selling price is ₹5. Products below ₹5 are not eligible.`
+          );
+          return;
+        }
+        if (rowMrp > 0 && rowPrice > rowMrp) {
+          setErrorMessage(
+            `Size "${row.label}": Selling Price (₹${rowPrice}) cannot exceed Printed MRP (₹${rowMrp}).`
+          );
+          return;
+        }
+      }
+    } else {
+      const priceNum = Number(singlePrice) || 0;
+      const mrpNum = Number(singleMrp) || 0;
+      if (priceNum < 5) {
+        setErrorMessage('Minimum unit selling price is ₹5.');
+        return;
+      }
+      if (mrpNum > 0 && priceNum > mrpNum) {
+        setErrorMessage('Selling Price cannot exceed Printed MRP.');
         return;
       }
     }
@@ -1095,21 +1165,25 @@ export function SellerCatalogueListingPage({
         .filter(Boolean)
         .join('\n');
 
-      const firstRow = sizeRows[0];
-      const pricePaise = Math.round((Number(firstRow.sellingPrice) || 100) * 100);
-      const printedUnitMrpPaise =
-        Number(firstRow.mrp) > 0 ? Math.round(Number(firstRow.mrp) * 100) : undefined;
+      const pricePaise = hasVariants
+        ? Math.round((Number(sizeRows[0]?.sellingPrice) || 100) * 100)
+        : Math.round((Number(singlePrice) || 100) * 100);
+      const printedUnitMrpPaise = hasVariants
+        ? (Number(sizeRows[0]?.mrp) > 0 ? Math.round(Number(sizeRows[0].mrp) * 100) : undefined)
+        : (Number(singleMrp) > 0 ? Math.round(Number(singleMrp) * 100) : undefined);
       const basePricePaise = Math.round(pricePaise * 0.9);
 
-      const variantsPayload = sizeRows.map((r) => ({
-        sku: r.sku.trim() || undefined,
-        stock: Number(r.stock) || 0,
-        attributes: {
-          [dimKey]: r.label,
-          SellingPrice: String(r.sellingPrice),
-          MRP: String(r.mrp || r.sellingPrice),
-        },
-      }));
+      const variantsPayload = hasVariants
+        ? sizeRows.map((r) => ({
+            sku: r.sku.trim() || undefined,
+            stock: Number(r.stock) || 0,
+            attributes: {
+              [dimKey]: r.label,
+              SellingPrice: String(r.sellingPrice),
+              MRP: String(r.mrp || r.sellingPrice),
+            },
+          }))
+        : [];
 
       await api.createSellerProduct({
         name: title.trim(),
@@ -1126,7 +1200,7 @@ export function SellerCatalogueListingPage({
             : [
                 'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=800&q=80',
               ],
-        stock: variantsPayload.length > 0 ? 0 : Number(firstRow.stock) || 0,
+        stock: hasVariants && variantsPayload.length > 0 ? 0 : Number(singleStock) || 0,
         lowStockThreshold: Number(lowStockThreshold) || 5,
         variants: variantsPayload,
         masterSku: sku.trim() || undefined,
@@ -1174,14 +1248,14 @@ export function SellerCatalogueListingPage({
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900">
-                  {lang === 'hi' ? 'नया कैटलॉग जोड़ें (Meesho स्टाइल)' : 'Add Single Catalog'}
+                  {lang === 'hi' ? 'नया उत्पाद जोड़ें (Meesho, Flipkart व Amazon स्टाइल)' : 'Add New Product'}
                 </h1>
                 <span className="px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider bg-purple-100 text-purple-900 rounded-full border border-purple-200">
-                  Size · Weight · Pack Matrix
+                  E-Commerce Listing
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 hidden sm:block">
-                3 Simple Steps: Pick Category & Photos → Tick Sizes/Weights & Enter Prices → Add Product Details
+                List products easily with instant price, stock &amp; photos — just like Meesho, Flipkart, Blinkit &amp; Amazon
               </p>
             </div>
           </div>
@@ -1248,8 +1322,8 @@ export function SellerCatalogueListingPage({
                 {saving
                   ? 'Submitting…'
                   : lang === 'hi'
-                  ? 'कैटलॉग प्रकाशित करें'
-                  : 'Submit Catalog'}
+                  ? 'उत्पाद प्रकाशित करें'
+                  : 'Publish Product'}
               </span>
             </button>
           </div>
@@ -1280,10 +1354,10 @@ export function SellerCatalogueListingPage({
       {/* ===================================================================== */}
       <div className="max-w-7xl mx-auto px-4 sm:px-8 mt-5">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* LEFT 8 COLUMNS: 3 SIMPLE MEESHO STEPS */}
+          {/* LEFT 8 COLUMNS: E-COMMERCE SELLER STEPS */}
           <div className="lg:col-span-8 space-y-6">
             {/* =============================================================== */}
-            {/* STEP 1: SELECT CATEGORY & UPLOAD PRODUCT PHOTOS                 */}
+            {/* STEP 1: PRODUCT BASICS, BRAND & CATEGORY                        */}
             {/* =============================================================== */}
             <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -1294,21 +1368,65 @@ export function SellerCatalogueListingPage({
                   <div>
                     <h2 className="text-sm font-extrabold text-slate-900">
                       {lang === 'hi'
-                        ? 'श्रेणी चुनें और उत्पाद की फोटो अपलोड करें'
-                        : 'Select Category & Upload Product Photos'}
+                        ? 'उत्पाद का नाम, ब्रांड और श्रेणी'
+                        : 'Product Basics & Category'}
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      Choosing a category automatically sets up the right Size, Weight, or Pack options below.
+                      Give your product a clear title and pick the right category so shoppers can discover it.
                     </p>
                   </div>
                 </div>
                 <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-md border border-purple-200">
-                  Step 1 of 3
+                  Step 1 of 4
                 </span>
               </div>
 
+              {/* Product Title & Brand */}
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1">
+                    {lang === 'hi' ? 'उत्पाद का नाम (Product Title) *' : 'Product Name / Title *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g. Kurkure Masala Munch 80g / Lay's Magic Masala / Dairy Milk Silk 150g / Pure Chanderi Saree"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-[#3C1E70]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Brand / Store Name
+                    </label>
+                    <input
+                      type="text"
+                      value={brand}
+                      onChange={(e) => setBrand(e.target.value)}
+                      placeholder="e.g. Store Brand or Handcrafted Collective"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Product Type Tag (shown on card)
+                    </label>
+                    <input
+                      type="text"
+                      value={productType}
+                      onChange={(e) => setProductType(e.target.value)}
+                      placeholder="e.g. Chanderi Saree, Mango Pickle, Terracotta Diya"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* 1-Tap Visual Category Selector Pills */}
-              <div>
+              <div className="pt-2 border-t border-slate-100">
                 <label className="block text-xs font-bold text-slate-800 mb-2">
                   {lang === 'hi' ? 'आप क्या बेच रहे हैं? (मुख्य श्रेणी चुनें) *' : 'What are you selling? (Choose Category) *'}
                 </label>
@@ -1326,8 +1444,8 @@ export function SellerCatalogueListingPage({
                     },
                     {
                       id: 'food-items',
-                      label: '🫙 Pickles, Papad, Snacks & Grocery',
-                      sub: 'Weights: 100g, 250g, 500g, 1 kg',
+                      label: '🍿 Grocery, Snacks, Chips & Food',
+                      sub: 'Chips, Kurkure, Chocolates, Groceries, Pickles',
                     },
                     {
                       id: 'home-and-living',
@@ -1367,311 +1485,656 @@ export function SellerCatalogueListingPage({
                   })}
                 </div>
 
-                {/* Subcategory & Specific Product Type */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 pt-3 border-t border-slate-100">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Subcategory <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={subcategoryId}
-                      onChange={(e) => {
-                        const nextSub = e.target.value;
-                        setSubcategoryId(nextSub);
-                        const sub = subcategoryList.find((s) => s.subcategoryId === nextSub);
-                        if (sub) setProductType(sub.subcategoryName);
-                        if (nextSub === 'jewellery-accessories') {
-                          applyBangleJewelleryMode();
-                        }
-                      }}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 bg-white"
-                    >
-                      {subcategoryList.map((s) => (
-                        <option key={s.subcategoryId} value={s.subcategoryId}>
-                          {s.subcategoryName}
-                        </option>
-                      ))}
-                      {subcategoryList.length === 0 && (
-                        <option value={subcategoryId}>{subcategoryId || 'General'}</option>
-                      )}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Product Type Name (shown on tag)
-                    </label>
-                    <input
-                      type="text"
-                      value={productType}
-                      onChange={(e) => setProductType(e.target.value)}
-                      placeholder="e.g. Chanderi Silk Saree, Homemade Mango Pickle, Terracotta Diya"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900"
-                    />
-                  </div>
+                {/* Subcategory */}
+                <div className="mt-3 pt-3 border-t border-slate-100">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Subcategory <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={subcategoryId}
+                    onChange={(e) => {
+                      const nextSub = e.target.value;
+                      setSubcategoryId(nextSub);
+                      const sub = subcategoryList.find((s) => s.subcategoryId === nextSub);
+                      if (sub) setProductType(sub.subcategoryName);
+                      if (nextSub === 'jewellery-accessories') {
+                        applyBangleJewelleryMode();
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 bg-white"
+                  >
+                    {subcategoryList.map((s) => (
+                      <option key={s.subcategoryId} value={s.subcategoryId}>
+                        {s.subcategoryName}
+                      </option>
+                    ))}
+                    {subcategoryList.length === 0 && (
+                      <option value={subcategoryId}>{subcategoryId || 'General'}</option>
+                    )}
+                  </select>
                 </div>
               </div>
 
-              {/* Meesho-Style Product Photo Slots */}
-              <div className="pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between mb-2">
+              {/* Product Description with Auto-Write */}
+              <div className="pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                   <label className="text-xs font-bold text-slate-800">
-                    {lang === 'hi'
-                      ? 'उत्पाद की फोटो (पहली फोटो मुख्य कवर होगी) *'
-                      : 'Product Photos (Clear front photo gets 3x more orders) *'}
+                    Product Description (Optional — or click Auto-Write)
                   </label>
-                  <span className="text-[11px] font-bold text-slate-500">
-                    {imageUrls.length} / 8 Photos Uploaded
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {imageUrls.map((url, idx) => (
-                    <div
-                      key={idx}
-                      className="relative group aspect-square rounded-xl overflow-hidden border-2 border-slate-200 bg-slate-50"
-                    >
-                      <img
-                        src={url}
-                        alt={`Product ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#3C1E70] text-white text-[10px] font-bold">
-                        {idx === 0 ? '★ Main Cover' : `Photo ${idx + 1}`}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setImageUrls(imageUrls.filter((_, i) => i !== idx))}
-                        className="absolute top-2 right-2 p-1.5 rounded-lg bg-rose-600 text-white opacity-90 hover:opacity-100 shadow-xs"
-                        title="Remove Photo"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-
-                  {imageUrls.length < 8 && (
-                    <label className="aspect-square rounded-xl border-2 border-dashed border-purple-300 bg-purple-50/40 hover:bg-purple-50 flex flex-col items-center justify-center p-3 text-center cursor-pointer transition-all">
-                      <UploadCloud className="w-6 h-6 text-purple-700 mb-1" />
-                      <span className="text-xs font-bold text-purple-950">
-                        {uploadingImage ? 'Uploading…' : '+ Add Photo'}
-                      </span>
-                      <span className="text-[10px] text-slate-500 mt-0.5">
-                        Front, Back, or Pack Label
-                      </span>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        onChange={handleFileUpload}
-                        className="hidden"
-                      />
-                    </label>
-                  )}
-                </div>
-
-                <div className="flex gap-2 mt-3">
-                  <input
-                    type="url"
-                    value={imageUrlInput}
-                    onChange={(e) => setImageUrlInput(e.target.value)}
-                    placeholder="Or paste an image link (https://...) here"
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900"
-                  />
                   <button
                     type="button"
-                    onClick={handleAddImageUrl}
-                    className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                    onClick={handleAutoWriteDescription}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-[11px] font-bold cursor-pointer"
                   >
-                    Add Photo URL
+                    <Sparkles className="w-3 h-3" />
+                    <span>✨ Auto-Write Description</span>
                   </button>
                 </div>
+                <textarea
+                  rows={3}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Describe your product material, features, usage, or click 'Auto-Write Description' above..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs leading-relaxed text-slate-900"
+                />
               </div>
             </div>
 
             {/* =============================================================== */}
-            {/* STEP 2: MEESHO SIZE / WEIGHT / QUANTITY & PRICE-STOCK TABLE     */}
+            {/* STEP 2: PRODUCT PHOTOS                                          */}
             {/* =============================================================== */}
-            <div className="bg-white border-2 border-purple-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2.5">
                   <span className="w-6 h-6 rounded-full bg-[#3C1E70] text-white text-xs font-black flex items-center justify-center">
                     2
                   </span>
                   <div>
                     <h2 className="text-sm font-extrabold text-slate-900">
-                      {lang === 'hi'
-                        ? 'साइज / वजन / पैक चुनें और कीमत व स्टॉक भरें'
-                        : 'Select Sizes / Weights / Packs & Fill Price + Stock Table'}
+                      {lang === 'hi' ? 'उत्पाद की फोटो' : 'Product Photos'}
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      Just like Meesho: Tick all sizes or weights you sell and enter the price & stock for each row.
+                      Clear front photos get 3x more customer orders. The 1st photo is used as main cover image.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[11px] font-bold text-slate-500">
+                  {imageUrls.length} / 8 Photos Uploaded
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {imageUrls.map((url, idx) => (
+                  <div
+                    key={idx}
+                    className="relative group aspect-square rounded-xl overflow-hidden border-2 border-slate-200 bg-slate-50"
+                  >
+                    <img
+                      src={url}
+                      alt={`Product ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#3C1E70] text-white text-[10px] font-bold">
+                      {idx === 0 ? '★ Main Cover' : `Photo ${idx + 1}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setImageUrls(imageUrls.filter((_, i) => i !== idx))}
+                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-rose-600 text-white opacity-90 hover:opacity-100 shadow-xs"
+                      title="Remove Photo"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+
+                {imageUrls.length < 8 && (
+                  <label className="aspect-square rounded-xl border-2 border-dashed border-purple-300 bg-purple-50/40 hover:bg-purple-50 flex flex-col items-center justify-center p-3 text-center cursor-pointer transition-all">
+                    <UploadCloud className="w-6 h-6 text-purple-700 mb-1" />
+                    <span className="text-xs font-bold text-purple-950">
+                      {uploadingImage ? 'Uploading…' : '+ Add Photo'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 mt-0.5">
+                      Front, Back, or Pack Label
+                    </span>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="flex gap-2 mt-3">
+                <input
+                  type="url"
+                  value={imageUrlInput}
+                  onChange={(e) => setImageUrlInput(e.target.value)}
+                  placeholder="Or paste an image link (https://...) here"
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddImageUrl}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  Add Photo URL
+                </button>
+              </div>
+            </div>
+
+            {/* =============================================================== */}
+            {/* STEP 3: PRICING, STOCK & VARIANTS (UNIVERSAL E-COMMERCE ENGINE) */}
+            {/* =============================================================== */}
+            <div className="bg-white border-2 border-purple-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-6 h-6 rounded-full bg-[#3C1E70] text-white text-xs font-black flex items-center justify-center">
+                    3
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      {lang === 'hi'
+                        ? 'कीमत, स्टॉक और वेरिएंट (Pricing, Stock & Variants)'
+                        : 'Pricing, Stock & Variants'}
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Enter selling price, printed MRP, and available stock. Easily add sizes, weights, packs, or flavors if applicable.
                     </p>
                   </div>
                 </div>
                 <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-md border border-purple-200">
-                  Step 2 of 3 · {sizeRows.length} Variant{sizeRows.length === 1 ? '' : 's'} Active
+                  Step 3 of 4
                 </span>
               </div>
 
-              {/* Dimension Type Switcher (Size vs Weight vs Pack Count vs Volume) */}
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-2">
-                  How is this product measured or sold?
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {(
-                    [
-                      { key: 'APPAREL_SIZE', icon: Tag, label: 'Clothing Size (S, M, L, Free)' },
-                      { key: 'BANGLE_JEWELLERY', icon: Sparkles, label: 'Bangle / Jewellery (2.2, 2.4, 2.6, 2.8)' },
-                      { key: 'WEIGHT_GRAMS', icon: Scale, label: 'Weight (100g, 250g, 500g, 1kg)' },
-                      { key: 'PACK_COUNT', icon: Layers, label: 'Pack / Pieces (Pack of 2, 6, 12)' },
-                      { key: 'VOLUME_ML', icon: Package, label: 'Liquid Volume (100ml, 500ml, 1L)' },
-                    ] as const
-                  ).map((item) => {
-                    const Icon = item.icon;
-                    const isSelected = dimensionType === item.key;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => handleSwitchDimensionType(item.key)}
-                        className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
-                          isSelected
-                            ? 'border-[#3C1E70] bg-[#3C1E70] text-white font-bold shadow-2xs'
-                            : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span className="text-[11px] leading-tight">{item.label}</span>
-                      </button>
-                    );
-                  })}
+              {/* 1. Base Product Pricing & Stock (Always visible & simple) */}
+              <div className="p-4 bg-purple-50/40 rounded-xl border border-purple-200 space-y-3">
+                <div className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center justify-between">
+                  <span>💰 {hasVariants ? 'Base Pricing & Stock (Default for all variants)' : 'Standard Pricing & Stock'}</span>
+                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
+                    Net Payout: ₹{financials.netBankPayout.toFixed(2)}
+                  </span>
                 </div>
-              </div>
 
-              {/* 1-Click Size / Weight / Pack Chips (Meesho Multi-Select) */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <div>
-                    <div className="text-xs font-extrabold text-slate-900">
-                      {lang === 'hi' ? activePreset.titleHi : activePreset.titleEn}
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Selling Price (₹) <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-2 text-slate-400 font-bold text-xs">₹</span>
+                      <input
+                        type="number"
+                        min="5"
+                        value={singlePrice}
+                        onChange={(e) => {
+                          setSinglePrice(e.target.value);
+                          if (hasVariants && sizeRows.length > 0) {
+                            updateSizeRow(0, 'sellingPrice', e.target.value);
+                          }
+                        }}
+                        placeholder="e.g. 499"
+                        className="w-full pl-7 pr-3 py-2 rounded-lg border border-purple-300 bg-white text-xs font-extrabold text-[#3C1E70]"
+                      />
                     </div>
-                    <div className="text-[11px] text-slate-500">{activePreset.subtitleEn}</div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Printed MRP (₹) <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-2 text-slate-400 font-bold text-xs">₹</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={singleMrp}
+                        onChange={(e) => {
+                          setSingleMrp(e.target.value);
+                          if (hasVariants && sizeRows.length > 0) {
+                            updateSizeRow(0, 'mrp', e.target.value);
+                          }
+                        }}
+                        placeholder="e.g. 799"
+                        className="w-full pl-7 pr-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                    {Number(singleMrp) > Number(singlePrice) && Number(singlePrice) > 0 && (
+                      <div className="text-[10px] font-bold text-emerald-700 mt-1">
+                        🎉 {Math.round(((Number(singleMrp) - Number(singlePrice)) / Number(singleMrp)) * 100)}% Discount for shoppers!
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Available Stock (Units) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={hasVariants ? totalStockAcrossSizes : singleStock}
+                      onChange={(e) => {
+                        setSingleStock(e.target.value);
+                        if (hasVariants && sizeRows.length > 0) {
+                          updateSizeRow(0, 'stock', e.target.value);
+                        }
+                      }}
+                      placeholder="e.g. 25"
+                      disabled={hasVariants}
+                      className={`w-full px-3 py-2 rounded-lg border text-xs font-bold ${
+                        hasVariants
+                          ? 'border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed'
+                          : 'border-slate-300 bg-white text-slate-900'
+                      }`}
+                    />
+                    {hasVariants && (
+                      <div className="text-[10px] text-slate-500 mt-0.5">
+                        Summed from variant rows below
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Preset Checkable Pills */}
-                <div className="flex flex-wrap gap-2">
-                  {activePreset.options.map((opt) => {
-                    const isChecked = sizeRows.some(
-                      (r) => r.label.toLowerCase() === opt.toLowerCase()
-                    );
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => toggleSizeOption(opt)}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 flex items-center gap-1.5 transition-all cursor-pointer ${
-                          isChecked
-                            ? 'border-[#3C1E70] bg-purple-100/80 text-[#3C1E70] shadow-2xs'
-                            : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
-                        }`}
-                      >
-                        <span
-                          className={`w-4 h-4 rounded flex items-center justify-center text-[10px] ${
-                            isChecked
-                              ? 'bg-[#3C1E70] text-white'
-                              : 'border border-slate-300 bg-slate-50'
-                          }`}
-                        >
-                          {isChecked ? '✓' : ''}
-                        </span>
-                        <span>{opt}</span>
-                      </button>
-                    );
-                  })}
+                <div className="pt-2 border-t border-purple-100 flex flex-wrap items-center justify-between text-[11px] text-slate-600">
+                  <div className="flex items-center gap-1.5 text-purple-900 font-semibold">
+                    <span>✨ Free Doorstep Pickup</span>
+                    <span>·</span>
+                    <span>10% Platform Fee</span>
+                    <span>·</span>
+                    <span>Daily T+1 Bank Transfer</span>
+                  </div>
+                  <div className="text-emerald-700 font-extrabold">
+                    You receive ₹{financials.netBankPayout.toFixed(2)} / item sold
+                  </div>
                 </div>
+              </div>
 
-                {/* Custom Size / Weight Input */}
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
-                  <span className="text-[11px] font-bold text-slate-600">
-                    Need a custom size, weight, or combo?
-                  </span>
-                  <input
-                    type="text"
-                    value={customSizeInput}
-                    onChange={(e) => setCustomSizeInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddCustomSize();
-                      }
-                    }}
-                    placeholder="e.g. 350g Jar, 42 Inch, Pack of 3, Family Pack"
-                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
-                  />
+              {/* 2. Variant Switcher Toggle Card */}
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-lg">📐</span>
+                    <div>
+                      <div className="text-xs font-black text-slate-900">
+                        Does this product have multiple variants?
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Turn ON to sell different Sizes (S, M, L), Weights (250g, 500g), Packs, Flavours, or Colors.
+                      </div>
+                    </div>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={handleAddCustomSize}
-                    className="px-3 py-1.5 rounded-lg bg-[#3C1E70] text-white text-xs font-bold hover:bg-[#2c1554] flex items-center gap-1 cursor-pointer"
+                    onClick={() => {
+                      const next = !hasVariants;
+                      setHasVariants(next);
+                      if (next && sizeRows.length === 0) {
+                        const p = singlePrice || '199';
+                        const m = singleMrp || String(Math.round(Number(p) * 1.3));
+                        const s = singleStock || '20';
+                        setSizeRows([
+                          {
+                            id: `row-${crypto.randomUUID()}`,
+                            label: activePreset.options[0] || 'Standard',
+                            sellingPrice: p,
+                            wrongDefectivePrice: String(Math.max(5, Math.round(Number(p) * 0.96))),
+                            mrp: m,
+                            stock: s,
+                            sku: buildClientVariantSku(sku, activePreset.options[0] || 'STD', 0),
+                          },
+                        ]);
+                      }
+                    }}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      hasVariants ? 'bg-[#3C1E70]' : 'bg-slate-300'
+                    }`}
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Option</span>
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                        hasVariants ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
                   </button>
                 </div>
+
+                {!hasVariants && (
+                  <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5 mt-1">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Single Product active — ready with price &amp; stock above. No variant setup needed!</span>
+                  </div>
+                )}
               </div>
 
-              {/* Meesho "Copy Price, MRP & Stock to All Sizes" Bar (shows when >1 size is ticked) */}
-              {sizeRows.length > 1 && (
-                <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-purple-950">
-                    <Copy className="w-3.5 h-3.5 text-purple-700" />
-                    <span>Same price for all sizes? Quick fill all rows:</span>
+              {/* 3. Multi-Variant Matrix Workspace (Shows when hasVariants === true) */}
+              {hasVariants && (
+                <div className="space-y-4 pt-1">
+                  {/* Dimension Type Switcher */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-2">
+                      Choose Variant Type:
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(
+                        [
+                          { key: 'APPAREL_SIZE', icon: Tag, label: 'Clothing Sizes' },
+                          { key: 'WEIGHT_GRAMS', icon: Scale, label: 'Weight / Grams' },
+                          { key: 'PACK_COUNT', icon: Layers, label: 'Packs & Combos' },
+                          { key: 'FLAVOUR_TYPE', icon: Cookie, label: 'Flavours & Taste' },
+                          { key: 'COLOR_VARIANT', icon: Palette, label: 'Colours & Shades' },
+                          { key: 'BANGLE_JEWELLERY', icon: Sparkles, label: 'Bangles & Sets' },
+                          { key: 'VOLUME_ML', icon: Package, label: 'Liquid Volume' },
+                          { key: 'CUSTOM_OPTION', icon: Plus, label: 'Custom Option' },
+                        ] as const
+                      ).map((item) => {
+                        const Icon = item.icon;
+                        const isSelected = dimensionType === item.key;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => handleSwitchDimensionType(item.key)}
+                            className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
+                              isSelected
+                                ? 'border-[#3C1E70] bg-[#3C1E70] text-white font-bold shadow-2xs'
+                                : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 shrink-0" />
+                            <span className="text-[11px] leading-tight">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="number"
-                      placeholder="Price ₹"
-                      value={bulkPrice}
-                      onChange={(e) => setBulkPrice(e.target.value)}
-                      className="w-24 px-2.5 py-1 rounded-lg border border-purple-300 bg-white text-xs font-bold"
-                    />
-                    <input
-                      type="number"
-                      placeholder="MRP ₹"
-                      value={bulkMrp}
-                      onChange={(e) => setBulkMrp(e.target.value)}
-                      className="w-24 px-2.5 py-1 rounded-lg border border-purple-300 bg-white text-xs font-bold"
-                    />
-                    <input
-                      type="number"
-                      placeholder="Stock Qty"
-                      value={bulkStock}
-                      onChange={(e) => setBulkStock(e.target.value)}
-                      className="w-24 px-2.5 py-1 rounded-lg border border-purple-300 bg-white text-xs font-bold"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleApplyBulkToAllSizes}
-                      className="px-3 py-1 rounded-lg bg-purple-800 hover:bg-purple-900 text-white text-xs font-bold cursor-pointer"
-                    >
-                      Apply to All {sizeRows.length} Sizes
-                    </button>
+
+                  {/* Preset Checkable Pills */}
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900">
+                          {lang === 'hi' ? activePreset.titleHi : activePreset.titleEn}
+                        </div>
+                        <div className="text-[11px] text-slate-500">{activePreset.subtitleEn}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {activePreset.options.map((opt) => {
+                        const isChecked = sizeRows.some(
+                          (r) => r.label.toLowerCase() === opt.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => toggleSizeOption(opt)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border-2 flex items-center gap-1.5 transition-all cursor-pointer ${
+                              isChecked
+                                ? 'border-[#3C1E70] bg-purple-100/80 text-[#3C1E70] shadow-2xs'
+                                : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                            }`}
+                          >
+                            <span
+                              className={`w-3.5 h-3.5 rounded flex items-center justify-center text-[10px] ${
+                                isChecked
+                                  ? 'bg-[#3C1E70] text-white'
+                                  : 'border border-slate-300 bg-slate-50'
+                              }`}
+                            >
+                              {isChecked ? '✓' : ''}
+                            </span>
+                            <span>{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Custom Option Input */}
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
+                      <span className="text-[11px] font-bold text-slate-600">
+                        Need a custom size, weight, pack, or combo?
+                      </span>
+                      <input
+                        type="text"
+                        value={customSizeInput}
+                        onChange={(e) => setCustomSizeInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomSize();
+                          }
+                        }}
+                        placeholder="e.g. 350g Jar, Special Combo, Family Pack"
+                        className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomSize}
+                        className="px-3 py-1.5 rounded-lg bg-[#3C1E70] text-white text-xs font-bold hover:bg-[#2c1554] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Option</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Bulk Fill Tool */}
+                  {sizeRows.length > 1 && (
+                    <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-purple-950">
+                        <Copy className="w-3.5 h-3.5 text-purple-700" />
+                        <span>Same price for all variants? Fill once:</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          placeholder="Price ₹"
+                          value={bulkPrice}
+                          onChange={(e) => setBulkPrice(e.target.value)}
+                          className="w-24 px-2.5 py-1 rounded-lg border border-purple-300 bg-white text-xs font-bold"
+                        />
+                        <input
+                          type="number"
+                          placeholder="MRP ₹"
+                          value={bulkMrp}
+                          onChange={(e) => setBulkMrp(e.target.value)}
+                          className="w-24 px-2.5 py-1 rounded-lg border border-purple-300 bg-white text-xs font-bold"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Stock Qty"
+                          value={bulkStock}
+                          onChange={(e) => setBulkStock(e.target.value)}
+                          className="w-24 px-2.5 py-1 rounded-lg border border-purple-300 bg-white text-xs font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleApplyBulkToAllSizes}
+                          className="px-3 py-1 rounded-lg bg-purple-800 hover:bg-purple-900 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Apply to All {sizeRows.length} Variants
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Unified Variant Table */}
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-2xs">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider">
+                          <th className="py-2.5 px-2.5">{activePreset.attributeKey} Name</th>
+                          <th className="py-2.5 px-2">Selling Price (₹) *</th>
+                          <th className="py-2.5 px-2">Printed MRP (₹)</th>
+                          <th className="py-2.5 px-2">Stock (Qty) *</th>
+                          <th className="py-2.5 px-2">SKU ID</th>
+                          <th className="py-2.5 px-2">Bank Payout</th>
+                          <th className="py-2.5 px-1.5 text-center">Del</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-xs">
+                        {sizeRows.map((row, idx) => {
+                          const rowFin = computeRowFinancials(row);
+                          const rowPriceNum = Number(row.sellingPrice) || 0;
+                          const rowMrpNum = Number(row.mrp) || 0;
+                          const isMrpInvalid = rowMrpNum > 0 && rowPriceNum > rowMrpNum;
+                          const isFloorInvalid = rowPriceNum > 0 && rowPriceNum < 5;
+
+                          return (
+                            <tr
+                              key={row.id}
+                              onClick={() => setActivePreviewRowIdx(idx)}
+                              className={`transition-colors cursor-pointer ${
+                                activePreviewRowIdx === idx ? 'bg-purple-50/50' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <td className="py-2.5 px-2.5 font-extrabold text-slate-900 whitespace-nowrap">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-300 text-xs font-black text-slate-900">
+                                  {row.label}
+                                </span>
+                              </td>
+
+                              <td className="py-2.5 px-2">
+                                <div className="relative w-20">
+                                  <span className="absolute left-2 top-1.5 text-slate-400 font-bold text-xs">₹</span>
+                                  <input
+                                    type="number"
+                                    min="5"
+                                    value={row.sellingPrice}
+                                    onChange={(e) => updateSizeRow(idx, 'sellingPrice', e.target.value)}
+                                    className={`w-full pl-5 pr-1.5 py-1 rounded-lg border text-xs font-extrabold text-slate-900 ${
+                                      isFloorInvalid
+                                        ? 'border-rose-500 bg-rose-50'
+                                        : 'border-slate-300 bg-white'
+                                    }`}
+                                  />
+                                </div>
+                              </td>
+
+                              <td className="py-2.5 px-2">
+                                <div className="relative w-20">
+                                  <span className="absolute left-2 top-1.5 text-slate-400 font-bold text-xs">₹</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    value={row.mrp}
+                                    onChange={(e) => updateSizeRow(idx, 'mrp', e.target.value)}
+                                    className={`w-full pl-5 pr-1.5 py-1 rounded-lg border text-xs font-bold text-slate-900 ${
+                                      isMrpInvalid
+                                        ? 'border-rose-500 bg-rose-50'
+                                        : 'border-slate-300 bg-white'
+                                    }`}
+                                  />
+                                </div>
+                                {rowMrpNum > rowPriceNum && rowPriceNum > 0 && (
+                                  <div className="text-[9px] font-bold text-emerald-700 mt-0.5">
+                                    {Math.round(((rowMrpNum - rowPriceNum) / rowMrpNum) * 100)}% OFF
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-2.5 px-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={row.stock}
+                                  onChange={(e) => updateSizeRow(idx, 'stock', e.target.value)}
+                                  className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-extrabold text-slate-900"
+                                />
+                              </td>
+
+                              <td className="py-2.5 px-2">
+                                <input
+                                  type="text"
+                                  value={row.sku}
+                                  onChange={(e) => updateSizeRow(idx, 'sku', e.target.value)}
+                                  className="w-24 px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-mono text-slate-800"
+                                />
+                              </td>
+
+                              <td className="py-2.5 px-2 whitespace-nowrap">
+                                <div className="text-xs font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg inline-block">
+                                  ₹{rowFin.netBankPayout.toFixed(2)}
+                                </div>
+                              </td>
+
+                              <td className="py-2.5 px-1.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleSizeOption(row.label);
+                                  }}
+                                  className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Remove this variant"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+
+                    <div className="p-2.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddBlankVariant}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer shadow-2xs"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-purple-700" />
+                        <span>Add Another Variant Row</span>
+                      </button>
+
+                      <div className="text-xs text-slate-600 flex items-center gap-2">
+                        <span><strong>Total Variant Stock:</strong> <span className="font-black text-slate-900">{totalStockAcrossSizes} Units</span></span>
+                        <span className="text-slate-300">|</span>
+                        <span className="text-[11px] text-slate-500">Click any row to preview customer card</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
+            </div>
 
-              {/* MASTER SKU, BARCODE & 1-CLICK SKU GENERATOR BAR */}
+            {/* =============================================================== */}
+            {/* STEP 4: SPECIFICATIONS, SKU & COMPLIANCE                        */}
+            {/* =============================================================== */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-5">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-6 h-6 rounded-full bg-[#3C1E70] text-white text-xs font-black flex items-center justify-center">
+                    4
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      {lang === 'hi'
+                        ? 'उत्पाद विवरण, SKU और अनुपालन'
+                        : 'Specifications, SKU & Compliance'}
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Auto-generated identifiers, packaging weights, and material specifications.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-md border border-purple-200">
+                  Step 4 of 4
+                </span>
+              </div>
+
+              {/* SKU & Barcode */}
               <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
-                      <Tag className="w-3.5 h-3.5 text-indigo-700" />
-                      <span>Master SKU, Barcode & Auto-SKU Generator</span>
-                    </div>
-                    <div className="text-[11px] text-indigo-800">
-                      Standardized eSakhi SKU format: <code>ESK-[CATEGORY]-[SHG]-[PRODUCT]-[ID]</code> + per-size Variant SKUs
-                    </div>
+                  <div className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5 text-indigo-700" />
+                    <span>Master SKU & Barcode</span>
                   </div>
                   <button
                     type="button"
@@ -1679,7 +2142,7 @@ export function SellerCatalogueListingPage({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3C1E70] hover:bg-[#2c1554] text-white text-xs font-extrabold shadow-2xs cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5 text-[#A3E635]" />
-                    <span>⚡ Auto-Generate Master & Variant SKUs</span>
+                    <span>⚡ Re-Generate SKU</span>
                   </button>
                 </div>
 
@@ -1691,277 +2154,40 @@ export function SellerCatalogueListingPage({
                     <input
                       type="text"
                       value={sku}
-                      onChange={(e) => {
-                        const nextMaster = e.target.value.toUpperCase();
-                        setSku(nextMaster);
-                        setSizeRows((prev) =>
-                          prev.map((r, i) => ({
-                            ...r,
-                            sku: buildClientVariantSku(nextMaster, r.label, i),
-                          }))
-                        );
-                      }}
+                      onChange={(e) => setSku(e.target.value.toUpperCase())}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs font-mono font-bold text-slate-900"
                     />
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                      GS1 India EAN-13 Barcode
+                      GS1 India Barcode
                     </label>
                     <input
                       type="text"
                       value={barcode}
                       onChange={(e) => setBarcode(e.target.value)}
-                      placeholder="890..."
                       className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs font-mono font-bold text-slate-900"
                     />
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                      Quick Lookup by Master SKU / Barcode
+                      HSN / SAC Code
                     </label>
-                    <div className="flex gap-1.5">
-                      <select
-                        value={skuSearchInput}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setSkuSearchInput(val);
-                          const found = findMasterProduct(val);
-                          if (found) handleApplyMasterCatalogSku(found);
-                        }}
-                        className="w-full px-2 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs font-semibold text-slate-800"
-                      >
-                        <option value="">Select Master SKU Template…</option>
-                        {MASTER_PRODUCT_CATALOG.map((mp) => (
-                          <option key={mp.masterSku} value={mp.masterSku}>
-                            {mp.masterSku} — {mp.name.slice(0, 28)} (₹{mp.suggestedBasePrice})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <input
+                      type="text"
+                      value={hsnCode}
+                      onChange={(e) => setHSNCode(e.target.value)}
+                      placeholder="e.g. 5208 / 1905"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs font-mono font-bold text-slate-900"
+                    />
                   </div>
                 </div>
               </div>
 
-              {/* MEESHO UNIFIED SIZE, PRICE, MRP & INVENTORY MATRIX TABLE */}
-              <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-2xs">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider">
-                      <th className="py-2.5 px-2.5">{activePreset.attributeKey}</th>
-                      <th className="py-2.5 px-2">Selling Price (₹) *</th>
-                      <th className="py-2.5 px-2">Printed MRP (₹) *</th>
-                      <th className="py-2.5 px-2">Stock (Qty) *</th>
-                      <th className="py-2.5 px-2">SKU ID</th>
-                      <th className="py-2.5 px-2">Bank Payout</th>
-                      <th className="py-2.5 px-1.5 text-center">Del</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 text-xs">
-                    {sizeRows.map((row, idx) => {
-                      const rowFin = computeRowFinancials(row);
-                      const rowPriceNum = Number(row.sellingPrice) || 0;
-                      const rowMrpNum = Number(row.mrp) || 0;
-                      const isMrpInvalid = rowMrpNum > 0 && rowPriceNum > rowMrpNum;
-                      const isFloorInvalid = rowPriceNum > 0 && rowPriceNum < 5;
-
-                      return (
-                        <tr
-                          key={row.id}
-                          onClick={() => setActivePreviewRowIdx(idx)}
-                          className={`transition-colors ${
-                            activePreviewRowIdx === idx ? 'bg-purple-50/40' : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          {/* 1. Size / Weight Label */}
-                          <td className="py-2.5 px-2.5 font-extrabold text-slate-900 whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 border border-slate-300 text-xs font-black text-slate-900">
-                              {row.label}
-                            </span>
-                            {rowFin.isMoqLocked && (
-                              <div className="text-[9px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded mt-1 block">
-                                Pack of {rowFin.minOrderQuantity} (₹{rowFin.packSellingPrice})
-                              </div>
-                            )}
-                          </td>
-
-                          {/* 2. Selling Price */}
-                          <td className="py-2.5 px-2">
-                            <div className="relative w-20">
-                              <span className="absolute left-2 top-1.5 text-slate-400 font-bold text-xs">₹</span>
-                              <input
-                                type="number"
-                                min="5"
-                                value={row.sellingPrice}
-                                onChange={(e) => updateSizeRow(idx, 'sellingPrice', e.target.value)}
-                                className={`w-full pl-5 pr-1.5 py-1 rounded-lg border text-xs font-extrabold text-slate-900 ${
-                                  isFloorInvalid
-                                    ? 'border-rose-500 bg-rose-50'
-                                    : 'border-slate-300 bg-white'
-                                }`}
-                              />
-                            </div>
-                            <div className="text-[9px] text-slate-500 mt-0.5">
-                              Return: ₹{row.wrongDefectivePrice}
-                            </div>
-                          </td>
-
-                          {/* 3. MRP */}
-                          <td className="py-2.5 px-2">
-                            <div className="relative w-20">
-                              <span className="absolute left-2 top-1.5 text-slate-400 font-bold text-xs">₹</span>
-                              <input
-                                type="number"
-                                min="5"
-                                value={row.mrp}
-                                onChange={(e) => updateSizeRow(idx, 'mrp', e.target.value)}
-                                className={`w-full pl-5 pr-1.5 py-1 rounded-lg border text-xs font-bold text-slate-900 ${
-                                  isMrpInvalid
-                                    ? 'border-rose-500 bg-rose-50'
-                                    : 'border-slate-300 bg-white'
-                                }`}
-                              />
-                            </div>
-                            {isMrpInvalid ? (
-                              <div className="text-[9px] font-bold text-rose-600 mt-0.5">
-                                ≥ ₹{row.sellingPrice}
-                              </div>
-                            ) : rowMrpNum > rowPriceNum && rowPriceNum > 0 ? (
-                              <div className="text-[9px] font-bold text-emerald-700 mt-0.5">
-                                {Math.round(((rowMrpNum - rowPriceNum) / rowMrpNum) * 100)}% OFF
-                              </div>
-                            ) : null}
-                          </td>
-
-                          {/* 4. Inventory / Stock Qty */}
-                          <td className="py-2.5 px-2">
-                            <input
-                              type="number"
-                              min="0"
-                              value={row.stock}
-                              onChange={(e) => updateSizeRow(idx, 'stock', e.target.value)}
-                              className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-extrabold text-slate-900"
-                            />
-                            <div className="text-[9px] text-slate-400 mt-0.5">Units</div>
-                          </td>
-
-                          {/* 5. SKU ID */}
-                          <td className="py-2.5 px-2">
-                            <input
-                              type="text"
-                              value={row.sku}
-                              onChange={(e) => updateSizeRow(idx, 'sku', e.target.value)}
-                              className="w-24 px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-mono text-slate-800"
-                            />
-                          </td>
-
-                          {/* 6. Net Bank Payout */}
-                          <td className="py-2.5 px-2 whitespace-nowrap">
-                            <div className="text-xs font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg inline-block">
-                              ₹{rowFin.netBankPayout.toFixed(2)}
-                            </div>
-                            <div className="text-[9px] text-slate-500 mt-0.5">
-                              {rowFin.minOrderQuantity > 1
-                                ? `pack of ${rowFin.minOrderQuantity}`
-                                : 'in bank'}
-                            </div>
-                          </td>
-
-                          {/* 7. Delete Row */}
-                          <td className="py-2.5 px-1.5 text-center">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleSizeOption(row.label);
-                              }}
-                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                              title="Remove this size"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Total Stock & ₹30 Minimum Order Rule Footnote */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200">
-                <div>
-                  <strong>Total Stock Across {sizeRows.length} Sizes:</strong>{' '}
-                  <span className="font-black text-slate-900">{totalStockAcrossSizes} Units</span>
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  💡 <strong>Hyperlocal Rule:</strong> Any size priced between ₹5–₹29 automatically bundles into a ₹30 minimum pack so the ₹15 delivery fee stays economical.
-                </div>
-              </div>
-            </div>
-
-            {/* =============================================================== */}
-            {/* STEP 3: PRODUCT NAME, CATEGORY ATTRIBUTES & AUTO-COMPLIANCE     */}
-            {/* =============================================================== */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-5">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-6 h-6 rounded-full bg-[#3C1E70] text-white text-xs font-black flex items-center justify-center">
-                    3
-                  </span>
-                  <div>
-                    <h2 className="text-sm font-extrabold text-slate-900">
-                      {lang === 'hi'
-                        ? 'उत्पाद का नाम और विवरण (Meesho कैटलॉग विशेषताएं)'
-                        : 'Product Title & Category Specifications'}
-                    </h2>
-                    <p className="text-[11px] text-slate-500">
-                      Fill out basic product attributes so customers can easily find your item.
-                    </p>
-                  </div>
-                </div>
-                <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-md border border-purple-200">
-                  Step 3 of 3
-                </span>
-              </div>
-
-              {/* Product Title & Brand */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                <div className="sm:col-span-8">
-                  <label className="block text-xs font-bold text-slate-800 mb-1">
-                    {lang === 'hi' ? 'उत्पाद का नाम (Product Title) *' : 'Product Name / Title *'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Homemade Raw Mango Pickle (Aam Ka Achar) or Handloom Chanderi Silk Saree"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-[#3C1E70]"
-                  />
-                </div>
-                <div className="sm:col-span-4">
-                  <label className="block text-xs font-bold text-slate-800 mb-1">
-                    Brand / SHG Name
-                  </label>
-                  <input
-                    type="text"
-                    value={brand}
-                    onChange={(e) => setBrand(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-900"
-                  />
-                </div>
-              </div>
-
-              {/* Meesho-Style Category Specific Attribute Grid */}
+              {/* Dynamic Specifications */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
-                    {attrMeta.groupTitle}
-                  </div>
-                  <span className="text-[10px] font-bold text-purple-800 bg-purple-100 px-2 py-0.5 rounded">
-                    Click a chip below any field to quick-fill
-                  </span>
+                <div className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                  {attrMeta.groupTitle}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
@@ -2011,57 +2237,9 @@ export function SellerCatalogueListingPage({
                       ))}
                     </div>
                   </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      {attrMeta.label3}
-                    </label>
-                    <input
-                      type="text"
-                      value={attrOccasionOrShelfLife}
-                      onChange={(e) => setAttrOccasionOrShelfLife(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                    />
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {attrMeta.chips3.map((chip) => (
-                        <button
-                          key={chip}
-                          type="button"
-                          onClick={() => setAttrOccasionOrShelfLife(chip)}
-                          className="px-2 py-0.5 rounded bg-white hover:bg-purple-50 border border-slate-200 text-[10px] font-medium text-slate-600 hover:text-purple-800 cursor-pointer"
-                        >
-                          + {chip}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      {attrMeta.label4}
-                    </label>
-                    <input
-                      type="text"
-                      value={attrPackOrBlouseInfo}
-                      onChange={(e) => setAttrPackOrBlouseInfo(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
-                    />
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {attrMeta.chips4.map((chip) => (
-                        <button
-                          key={chip}
-                          type="button"
-                          onClick={() => setAttrPackOrBlouseInfo(chip)}
-                          className="px-2 py-0.5 rounded bg-white hover:bg-purple-50 border border-slate-200 text-[10px] font-medium text-slate-600 hover:text-purple-800 cursor-pointer"
-                        >
-                          + {chip}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
 
-                {/* Net Quantity (N), Package Weight & Country of Origin */}
+                {/* Net Quantity, Weight & Country */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
@@ -2077,7 +2255,7 @@ export function SellerCatalogueListingPage({
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Parcel Weight (for Rider)
+                      Parcel Weight
                     </label>
                     <div className="flex">
                       <input
@@ -2110,133 +2288,32 @@ export function SellerCatalogueListingPage({
                 </div>
               </div>
 
-              {/* Description with 1-Tap Auto-Write */}
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                  <label className="text-xs font-bold text-slate-800">
-                    Product Description (Optional — or click Auto-Write)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleAutoWriteDescription}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-[11px] font-bold cursor-pointer"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>✨ Auto-Write Description from Sizes & Details</span>
-                  </button>
-                </div>
-                <textarea
-                  rows={3}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Describe your product or click 'Auto-Write Description' above..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs leading-relaxed text-slate-900"
-                />
-              </div>
-
-              {/* Read-Only Store Tax Status Banner (Auto-Synced from Seller Profile — No Radio Buttons) */}
-              <div className="pt-3 border-t border-slate-100 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
-                    Store Tax & Bill Compliance (Auto-Synced from Store Profile)
+              {/* Tax & Bill Compliance (Clean Collapsed Note) */}
+              <div className="pt-2 border-t border-slate-100">
+                <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 flex items-center justify-between text-xs text-emerald-900">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
+                    <div>
+                      <strong>100% Tax Compliant Store:</strong>{' '}
+                      {taxProfile === 'NON_GST_ENROLMENT'
+                        ? `Enrolment ID (${registeredEnrolmentId}) — 0% GST, 0% TCS under Govt Notification 34/2023-CT.`
+                        : `GSTIN (${registeredGstin || '23AAAAA0000A1Z5'}) active.`}
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
+                    ✓ Verified
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowTaxHelp(!showTaxHelp)}
-                    className="text-[11px] text-purple-700 font-bold flex items-center gap-1"
-                  >
-                    <HelpCircle className="w-3.5 h-3.5" />
-                    <span>{showTaxHelp ? 'Hide Tax Info' : 'How Tax Works'}</span>
-                  </button>
                 </div>
-
-                {showTaxHelp && (
-                  <div className="p-3.5 bg-purple-50 border border-purple-200 rounded-xl text-[11px] space-y-1.5 text-purple-950">
-                    <div>
-                      • <strong>Enrolment ID Artisans:</strong> 0.0% GST on customer Bill of Supply, ₹0 GST TCS, and optional HSN code.
-                    </div>
-                    <div>
-                      • <strong>GSTIN Merchants:</strong> HSN code mandatory, intra-state CGST + SGST on Tax Invoice, and 0.5% GSTR-8 TCS credit in your GST Cash Ledger.
-                    </div>
-                  </div>
-                )}
-
-                {taxProfile === 'NON_GST_ENROLMENT' ? (
-                  <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
-                      <div>
-                        <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                          <span>Enrolment ID Artisan · 0.0% GST (Bill of Supply)</span>
-                          <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
-                            ✓ Locked by Law
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-emerald-900">
-                          ID: <strong>{registeredEnrolmentId}</strong> · Exempt from GST & Section 52 TCS under Notification 34/2023-CT.
-                        </div>
-                      </div>
-                    </div>
-                    <div className="w-full sm:w-56">
-                      <input
-                        type="text"
-                        value={hsnCode}
-                        onChange={(e) => setHSNCode(e.target.value)}
-                        placeholder="HSN Code (Optional)"
-                        className="w-full px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-xs text-slate-900"
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-3.5 rounded-xl border border-purple-200 bg-purple-50/70 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                    <div className="sm:col-span-1">
-                      <div className="text-xs font-bold text-purple-950">
-                        GSTIN: {registeredGstin || '23AAAAA0000A1Z5'}
-                      </div>
-                      <div className="text-[10px] text-purple-800">
-                        Splits 50/50 CGST + SGST · 0.5% TCS
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                        HSN / SAC Code *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={hsnCode}
-                        onChange={(e) => setHSNCode(e.target.value)}
-                        placeholder="e.g. 5208, 1905"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                        GST Slab (%)
-                      </label>
-                      <select
-                        value={gstRate}
-                        onChange={(e) => setGstRate(Number(e.target.value))}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
-                      >
-                        <option value={0}>0% (Exempt)</option>
-                        <option value={5}>5% (CGST 2.5% + SGST 2.5%)</option>
-                        <option value={12}>12% (CGST 6% + SGST 6%)</option>
-                        <option value={18}>18% (CGST 9% + SGST 9%)</option>
-                      </select>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           </div>
 
           {/* =============================================================== */}
-          {/* RIGHT 4 COLUMNS: LIVE MEESHO BUYER CARD & PAYOUT PREVIEW        */}
+          {/* RIGHT 4 COLUMNS: LIVE E-COMMERCE BUYER CARD & SELLER PAYOUT     */}
           {/* =============================================================== */}
           <div className="lg:col-span-4 space-y-5">
-            {/* 1. LIVE CUSTOMER APP PREVIEW WITH CLICKABLE SIZE / WEIGHT CHIPS */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3">
+            {/* 1. LIVE CUSTOMER APP PREVIEW */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3 sticky top-20">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
                   Live Customer App Preview
@@ -2262,43 +2339,54 @@ export function SellerCatalogueListingPage({
                     </span>
                   )}
                   <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold">
-                    🚚 ₹15 Local Delivery
+                    🚚 Fast Courier Delivery
                   </span>
                 </div>
 
                 <div className="p-3.5 space-y-2.5">
                   <div className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">
-                    {brand || 'Damoh SHG Collective'}
+                    {brand || 'Store Brand'}
                   </div>
                   <div className="text-sm font-bold text-slate-900 line-clamp-2">
                     {title || `${productType} (${primaryRow.label})`}
                   </div>
 
-                  {/* Interactive Size / Weight Selector on Buyer Card */}
-                  <div className="pt-1">
-                    <div className="text-[10px] font-bold text-slate-500 mb-1">
-                      Select {activePreset.attributeKey} (Click to preview price):
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {sizeRows.map((r, idx) => (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => setActivePreviewRowIdx(idx)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-all cursor-pointer ${
-                            activePreviewRowIdx === idx
-                              ? 'border-[#3C1E70] bg-purple-100 text-[#3C1E70]'
-                              : 'border-slate-200 bg-slate-50 text-slate-700'
-                          }`}
-                        >
-                          {r.label} · ₹{r.sellingPrice}
-                        </button>
-                      ))}
-                    </div>
+                  {/* Rating Stars Mock */}
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="text-amber-500 font-extrabold">★ 4.8</span>
+                    <span className="text-[11px] text-slate-400">· 120+ ratings</span>
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded ml-auto">
+                      In Stock
+                    </span>
                   </div>
 
-                  <div className="flex items-baseline gap-2 pt-1">
-                    <span className="text-lg font-black text-slate-900">
+                  {/* Interactive Size / Weight Selector on Buyer Card (if hasVariants) */}
+                  {hasVariants && sizeRows.length > 1 && (
+                    <div className="pt-1">
+                      <div className="text-[10px] font-bold text-slate-500 mb-1">
+                        Select {activePreset.attributeKey} (Click to preview):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {sizeRows.map((r, idx) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => setActivePreviewRowIdx(idx)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-all cursor-pointer ${
+                              activePreviewRowIdx === idx
+                                ? 'border-[#3C1E70] bg-purple-100 text-[#3C1E70]'
+                                : 'border-slate-200 bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            {r.label} · ₹{r.sellingPrice}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-baseline gap-2 pt-1 border-t border-slate-100">
+                    <span className="text-xl font-black text-slate-900">
                       ₹{financials.packSellingPrice.toFixed(0)}
                     </span>
                     {numCompare > numSelling && (
@@ -2306,87 +2394,58 @@ export function SellerCatalogueListingPage({
                         ₹{(numCompare * financials.minOrderQuantity).toFixed(0)}
                       </span>
                     )}
-                    <span className="text-[11px] text-slate-500 font-semibold">
-                      ({primaryRow.label}
-                      {financials.minOrderQuantity > 1
-                        ? ` · Pack of ${financials.minOrderQuantity}`
-                        : ''}
-                      )
+                    <span className="text-[11px] text-slate-500 font-semibold ml-auto">
+                      Free Doorstep Pickup
                     </span>
                   </div>
+
+                  <button
+                    type="button"
+                    className="w-full py-2 bg-[#3C1E70] text-white text-xs font-extrabold rounded-lg text-center cursor-default"
+                  >
+                    🛒 Add to Cart
+                  </button>
                 </div>
               </div>
-            </div>
 
-            {/* 2. NET BANK SETTLEMENT & CUSTOMER BILL FOR SELECTED SIZE */}
-            <div className="bg-gradient-to-br from-[#1E1B4B] to-[#311042] text-white rounded-2xl p-5 shadow-md space-y-3.5">
-              <div className="flex items-center justify-between border-b border-white/15 pb-2.5">
-                <div>
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-purple-200 block">
-                    Bank Payout ({primaryRow.label})
+              {/* 2. SELLER EARNINGS & NET BANK PAYOUT */}
+              <div className="bg-gradient-to-br from-[#1E1B4B] to-[#311042] text-white rounded-2xl p-5 shadow-md space-y-3">
+                <div className="flex items-center justify-between border-b border-white/15 pb-2.5">
+                  <div>
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#A3E635] block">
+                      💰 Your Net Bank Payout
+                    </span>
+                    <span className="text-[10px] text-purple-300">
+                      Direct deposit to verified bank
+                    </span>
+                  </div>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-bold">
+                    Stock: {primaryRow.stock}
                   </span>
-                  <span className="text-[10px] text-purple-300">
-                    {taxProfile === 'GST_REGISTERED'
-                      ? 'Tax Invoice (CGST+SGST)'
-                      : 'Bill of Supply (0% GST)'}
-                  </span>
-                </div>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-bold">
-                  Stock: {primaryRow.stock}
-                </span>
-              </div>
-
-              <div className="space-y-1.5 text-xs">
-                <div className="flex justify-between text-purple-100">
-                  <span>
-                    Selling Price ({primaryRow.label}
-                    {financials.minOrderQuantity > 1 ? ` × ${financials.minOrderQuantity}` : ''}):
-                  </span>
-                  <span className="font-bold">₹{financials.packSellingPrice.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-purple-200/80 text-[11px]">
-                  <span>+ Customer Delivery Fee:</span>
-                  <span>₹{deliveryFeeRupees.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-white font-extrabold pt-1 border-t border-white/10">
-                  <span>Total Customer Pays:</span>
-                  <span className="text-[#A3E635]">₹{customerTotalBill.toFixed(2)}</span>
                 </div>
 
-                <div className="pt-2 border-t border-white/15 space-y-1 text-[11px]">
-                  <div className="flex justify-between text-rose-200">
-                    <span>Platform Commission ({financials.categoryCommissionRate}%):</span>
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex justify-between text-purple-100">
+                    <span>Customer Selling Price:</span>
+                    <span className="font-bold">₹{financials.packSellingPrice.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-purple-200/80 text-[11px]">
+                    <span>Courier Pickup from Store:</span>
+                    <span className="text-emerald-300 font-bold">FREE</span>
+                  </div>
+                  <div className="flex justify-between text-rose-200 text-[11px]">
+                    <span>Platform Fee (10%):</span>
                     <span>-₹{financials.commissionAmount.toFixed(2)}</span>
                   </div>
-                  <div className="flex justify-between text-rose-200">
-                    <span>18% GST on Commission:</span>
-                    <span>-₹{financials.gstOnCommission.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-sky-200">
-                    <span>GST TCS (Sec 52 · GSTR-8):</span>
-                    <span>
-                      {taxProfile === 'GST_REGISTERED'
-                        ? `-₹${financials.gstTcsAmount.toFixed(2)}`
-                        : '₹0.00 (Enrolment Exempt)'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-amber-200">
-                    <span>Income Tax TDS (Sec 194-O):</span>
-                    <span>
-                      {annualSalesExceeds5Lakh
-                        ? `-₹${financials.incomeTaxTdsAmount.toFixed(2)} (0.1% >₹5L)`
-                        : `₹0.00 (FY Sales ₹${Math.round(fyGrossSalesPaise / 100).toLocaleString('en-IN')} ≤ ₹5L)`}
-                    </span>
-                  </div>
-                </div>
 
-                <div className="pt-2.5 border-t border-white/20 flex justify-between items-baseline">
-                  <div>
-                    <div className="text-xs font-extrabold text-white">Net Bank Settlement</div>
-                    <div className="text-[10px] text-purple-300">Direct NEFT/UPI to your bank</div>
-                  </div>
-                  <div className="text-xl font-black text-[#A3E635]">
-                    ₹{financials.netBankPayout.toFixed(2)}
+                  <div className="pt-2 border-t border-white/20 flex justify-between items-baseline">
+                    <div>
+                      <div className="text-xs font-extrabold text-white">Net You Receive:</div>
+                      <div className="text-[10px] text-purple-300">Settles daily via T+1</div>
+                    </div>
+                    <div className="text-2xl font-black text-[#A3E635]">
+                      ₹{financials.netBankPayout.toFixed(2)}
+                    </div>
                   </div>
                 </div>
               </div>

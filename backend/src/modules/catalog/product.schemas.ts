@@ -34,6 +34,7 @@ function isUploadedProductImage(value: string): boolean {
 const variantInputSchema = z.object({
   sku: z.string().trim().max(80).optional(),
   attributes: z.record(mapKeySchema, z.string().trim().min(1).max(80)).default({}),
+  pricePaise: z.number().int().min(1).max(100_000_000).optional(),
   stock: z.number().int().min(0).default(0),
 });
 
@@ -41,7 +42,9 @@ const productCreateBaseSchema = z.object({
   sellerId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   name: z.string().trim().min(1).max(160),
   slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(180).optional(),
+  brand: z.string().trim().max(120).optional(),
   description: z.string().trim().min(1).max(5000),
+  specifications: z.record(mapKeySchema, z.string().trim().min(1).max(240)).optional(),
   categoryId: categoryIdSchema,
   subcategoryId: subcategoryIdSchema,
   productType: z.string().trim().min(1).max(160),
@@ -83,7 +86,9 @@ export const productUpdateSchema = z.object({
   sellerId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   name: z.string().trim().min(1).max(160).optional(),
   slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(180).optional(),
+  brand: z.string().trim().max(120).optional(),
   description: z.string().trim().min(1).max(5000).optional(),
+  specifications: z.record(mapKeySchema, z.string().trim().min(1).max(240)).optional(),
   categoryId: categoryIdSchema.optional(),
   subcategoryId: subcategoryIdSchema.optional(),
   productType: z.string().trim().min(1).max(160).optional(),
@@ -108,8 +113,15 @@ export const productListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   categoryId: categoryIdSchema.optional(),
   subcategoryId: subcategoryIdSchema.optional(),
+  quickyCategory: z.string().trim().min(1).max(60).optional(),
+  sellerId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   q: z.string().trim().max(100).optional(),
-  sort: z.enum(['newest', 'price_asc', 'price_desc']).default('newest'),
+  sort: z.enum(['nearby', 'newest', 'price_asc', 'price_desc']).default('newest'),
+  browseMode: z.enum(['my_area', 'entire_city']).default('entire_city'),
+  locality: z.string().trim().max(100).optional(),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+  radiusKm: z.coerce.number().min(0.5).max(50).default(5),
 }).strict();
 
 export const sellerProductCreateSchema = productCreateBaseSchema

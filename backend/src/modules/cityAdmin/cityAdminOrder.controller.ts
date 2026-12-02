@@ -259,10 +259,8 @@ export const assignCityAdminDeliveryPartner: RequestHandler = async (req, res) =
       if (partner.isOnline === false || partner.availabilityStatus === 'offline') {
         throw new AppError(409, 'PARTNER_OFFLINE', 'The selected delivery partner is currently offline. Please select an ONLINE and AVAILABLE partner.');
       }
-      const partnerLocalities = partner.serviceableLocalities?.length ? partner.serviceableLocalities : [order.address.locality];
-      if (!localityMatches(partnerLocalities, order.address.locality)) {
-        throw new AppError(409, 'PARTNER_ZONE_INELIGIBLE', 'This delivery partner is not approved for the order locality.');
-      }
+      // Quicky Rule: No fixed delivery partner zones within Damoh municipal service boundaries.
+      // Any verified active delivery partner assigned to Damoh can be assigned across all localities.
 
       const resolvedPickup = await resolveOrderSellerPickup(order.toObject());
       order.sellerPickup = {
@@ -417,26 +415,8 @@ export const arbitrateCityAdminReturnDispute: RequestHandler = async (req, res) 
       });
       createdLedgerId = ledgerEntry._id;
     }
-  } else if (input.decision === 'approved' && faultAttribution === 'delivery_partner_fault' && penaltyPaise > 0) {
-    const partnerId = order.deliveryPartner?.userId;
-    if (partnerId) {
-      penaltyPartyId = new mongoose.Types.ObjectId(String(partnerId));
-      const ledgerEntry = await PenaltyLedger.create({
-        orderId: order._id,
-        orderReference: order.orderReference,
-        city,
-        partyType: 'delivery_partner',
-        partyId: penaltyPartyId,
-        partyName: order.deliveryPartner?.name || 'Delivery Partner',
-        penaltyAmountPaise: penaltyPaise,
-        reason: `Transit damage penalty on Order #${order.orderReference}: ${input.reviewNote}`,
-        faultType: 'delivery_partner_fault',
-        cityAdminId: new mongoose.Types.ObjectId(actorId),
-        settlementStatus: 'DELIVERY_PARTNER_PENALTY_PENDING',
-      });
-      createdLedgerId = ledgerEntry._id;
-    }
   }
+  // Zero-Penalty Policy: Delivery partners are never penalized. Only sellers or consumer return fees apply.
 
   let nextStatus: 'return_accepted' | 'return_rejected' = input.decision === 'approved' ? 'return_accepted' : 'return_rejected';
   order.fulfilmentStatus = nextStatus;

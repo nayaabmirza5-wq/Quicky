@@ -46,6 +46,7 @@ export const createOrderSchema = z.object({
   deliveryInstructions: z.string().trim().max(500).optional(),
   items: z.array(orderItemSchema).min(1).max(30),
   paymentMethod: z.enum(['upi', 'cash', 'card', 'netbanking', 'doorstep_upi', 'razorpay']),
+  expectedDeliveryFeePaise: z.number().int().min(0).max(100_000_000).optional(),
 }).strict().superRefine((order, context) => {
   if (order.fulfilmentMethod === 'delivery' && !order.address) {
     context.addIssue({ code: 'custom', path: ['address'], message: 'A delivery address is required.' });
@@ -73,13 +74,34 @@ export const cancellationRequestSchema = z.object({ note: z.string().trim().max(
 export const directCancelOrderSchema = z.object({
   reason: z.string().trim().min(2).max(500).optional(),
 }).strict();
+const UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/;
+
 export const customerBankAccountSchema = z.object({
-  accountHolderName: z.string().trim().min(2).max(120),
-  accountNumber: z.string().trim().min(6).max(32),
-  ifscCode: z.string().trim().min(4).max(20),
-  bankName: z.string().trim().min(2).max(120),
-  upiId: z.string().trim().max(120).optional(),
-}).strict();
+  fullName: z.string().trim().min(2).max(120).optional().or(z.literal('')),
+  accountHolderName: z.string().trim().max(120).optional().default(''),
+  accountNumber: z.string().trim().max(32).optional().default(''),
+  ifscCode: z.string().trim().max(20).optional().default(''),
+  bankName: z.string().trim().max(120).optional().default(''),
+  upiId: z.string().trim().max(120).optional().default(''),
+}).strict().superRefine((data, ctx) => {
+  const hasHolder = data.accountHolderName.length >= 2;
+  const hasAccount = data.accountNumber.length >= 6;
+  const hasIfsc = data.ifscCode.length >= 4;
+  const hasCompleteBank = hasHolder && hasAccount && hasIfsc;
+  const hasAnyBankField = Boolean(data.accountNumber || data.ifscCode || data.bankName);
+  const hasValidUpi = UPI_ID_REGEX.test(data.upiId);
+
+  if (data.upiId && !hasValidUpi) {
+    ctx.addIssue({ code: 'custom', path: ['upiId'], message: 'Enter a valid UPI ID (e.g. name@upi).' });
+  }
+  if (!hasCompleteBank && !hasValidUpi) {
+    ctx.addIssue({
+      code: 'custom',
+      path: hasAnyBankField ? ['accountNumber'] : ['upiId'],
+      message: 'Provide complete bank account details (account holder name, account number, and IFSC) or a valid UPI ID.',
+    });
+  }
+});
 export const returnRequestInputSchema = z.object({
   reasonCode: z.enum(RETURN_REASON_CODES),
   reasonText: z.string().trim().min(3).max(800),

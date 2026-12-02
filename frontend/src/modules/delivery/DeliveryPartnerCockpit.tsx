@@ -32,6 +32,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
   const [showUpiModal, setShowUpiModal] = useState(false);
   const [reportingIssueOrder, setReportingIssueOrder] = useState<Order | null>(null);
   const [showRemittanceModal, setShowRemittanceModal] = useState(false);
+  const [completedStopIndexes, setCompletedStopIndexes] = useState<number[]>([]);
 
   // GPS Telemetry stream
   const [gpsStreamState, setGpsStreamState] = useState<'GPS_STREAM_ACTIVE' | 'GPS_STREAM_INACTIVE'>('GPS_STREAM_INACTIVE');
@@ -77,6 +78,30 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
       ) ?? orders[0]
     );
   }, [orders]);
+
+  // Derived multi-stop pickup manifest for current delivery
+  const effectivePickupStops = useMemo(() => {
+    if (!activeDelivery) return [];
+    if (activeDelivery.pickupStops && activeDelivery.pickupStops.length > 0) {
+      return activeDelivery.pickupStops;
+    }
+    if (activeDelivery.sellerPickup) {
+      return [
+        {
+          stopIndex: 1,
+          sellerName: activeDelivery.sellerPickup.sellerName || 'Primary Seller',
+          address: activeDelivery.sellerPickup.address || 'Seller Workshop',
+          city: activeDelivery.sellerPickup.city || 'Damoh',
+          phoneE164: activeDelivery.sellerPickup.phoneE164,
+          latitude: activeDelivery.sellerPickup.latitude ?? 23.8388,
+          longitude: activeDelivery.sellerPickup.longitude ?? 79.4422,
+          items: activeDelivery.items?.map((it) => ({ productName: it.productName, quantity: it.quantity })),
+          pickedUp: false,
+        },
+      ];
+    }
+    return [];
+  }, [activeDelivery]);
 
   // GPS Battery-Optimized Broadcast
   useEffect(() => {
@@ -148,8 +173,13 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
 
     let cashInHandPaise = 0;
     let doorstepUpiPaise = 0;
+    let todayEarningsPaise = 0;
 
     for (const o of completedToday) {
+      const tripPayout =
+        o.deliveryPartnerPayoutPaise ??
+        Math.max(1500, (o.deliveryFeePaise || 2000) - 500);
+      todayEarningsPaise += tripPayout;
       if (o.doorstepPayment?.remittedToCityAdmin === true) {
         continue; // Already settled with City Admin!
       }
@@ -162,6 +192,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
 
     return {
       completedCount: completedToday.length,
+      todayEarningsRupees: (todayEarningsPaise / 100).toFixed(2),
       cashInHandRupees: (cashInHandPaise / 100).toFixed(2),
       doorstepUpiRupees: (doorstepUpiPaise / 100).toFixed(2),
     };
@@ -452,16 +483,39 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
           </div>
         )}
 
-        {/* Shift Metrics Strip - 3 Elevated Cards */}
+        {/* Shift Metrics Strip - 4 Elevated Cards */}
         <section
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(3, 1fr)',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
             gap: '0.65rem',
             marginBottom: '1rem',
           }}
         >
-          {/* Card 1: Completed Orders */}
+          {/* Card 1: Today's Earnings */}
+          <div
+            style={{
+              background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
+              padding: '0.85rem 0.6rem',
+              borderRadius: '16px',
+              border: '1.5px solid #86efac',
+              textAlign: 'center',
+              boxShadow: '0 2px 8px rgba(22, 163, 74, 0.08)',
+            }}
+          >
+            <span style={{ fontSize: '1.1rem', display: 'block', marginBottom: '0.2rem' }}>💰</span>
+            <small style={{ fontSize: '0.68rem', color: '#166534', fontWeight: 800, display: 'block', textTransform: 'uppercase' }}>
+              Today's Earnings
+            </small>
+            <strong style={{ fontSize: '1.45rem', color: '#14532d', fontWeight: 900 }}>
+              ₹{shiftMetrics.todayEarningsRupees}
+            </strong>
+            <small style={{ display: 'block', fontSize: '0.62rem', color: '#15803d', fontWeight: 700, marginTop: '0.15rem' }}>
+              Guaranteed Pay ✓
+            </small>
+          </div>
+
+          {/* Card 2: Completed Orders */}
           <div
             style={{
               background: '#ffffff',
@@ -479,9 +533,12 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
             <strong style={{ fontSize: '1.45rem', color: '#0f172a', fontWeight: 900 }}>
               {shiftMetrics.completedCount}
             </strong>
+            <small style={{ display: 'block', fontSize: '0.62rem', color: '#64748b', fontWeight: 600, marginTop: '0.15rem' }}>
+              Trips Delivered
+            </small>
           </div>
 
-          {/* Card 2: Cash in Hand (Interactive Remit Trigger) */}
+          {/* Card 3: Cash in Hand (Interactive Remit Trigger) */}
           <div
             onClick={() => setShowRemittanceModal(true)}
             style={{
@@ -516,29 +573,6 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
             >
               {parseFloat(shiftMetrics.cashInHandRupees) > 0 ? 'Clear at Hub ⇗' : 'All Clear ✓'}
             </span>
-          </div>
-
-          {/* Card 3: Doorstep UPI */}
-          <div
-            style={{
-              background: '#ffffff',
-              padding: '0.85rem 0.6rem',
-              borderRadius: '16px',
-              border: '1px solid #e2e8f0',
-              textAlign: 'center',
-              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.03)',
-            }}
-          >
-            <span style={{ fontSize: '1.1rem', display: 'block', marginBottom: '0.2rem' }}>📲</span>
-            <small style={{ fontSize: '0.68rem', color: '#4A0E4E', fontWeight: 800, display: 'block', textTransform: 'uppercase' }}>
-              Doorstep UPI
-            </small>
-            <strong style={{ fontSize: '1.35rem', color: '#4A0E4E', fontWeight: 900 }}>
-              ₹{shiftMetrics.doorstepUpiRupees}
-            </strong>
-            <small style={{ display: 'block', fontSize: '0.62rem', color: '#16a34a', fontWeight: 700, marginTop: '0.15rem' }}>
-              Zero cash risk ✓
-            </small>
           </div>
         </section>
 
@@ -705,7 +739,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
             }}
           >
             <span>💰</span>
-            <span>Pay Slip</span>
+            <span>Earnings & Payout</span>
           </button>
         </div>
 
@@ -787,6 +821,33 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                   </span>
                 </div>
 
+                {/* GUARANTEED TRIP EARNINGS BANNER */}
+                <div
+                  style={{
+                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                    borderRadius: '14px',
+                    padding: '0.85rem 1.1rem',
+                    marginBottom: '1.1rem',
+                    color: '#ffffff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)',
+                  }}
+                >
+                  <div>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', opacity: 0.9, display: 'block' }}>
+                      💰 Your Guaranteed Trip Payout
+                    </span>
+                    <strong style={{ fontSize: '1.3rem', fontWeight: 900 }}>
+                      +₹{isReverseOrder ? '35.00' : '30.00'}
+                    </strong>
+                    <span style={{ fontSize: '0.74rem', opacity: 0.9, marginLeft: '0.45rem' }}>
+                      (Direct Bank Settlement)
+                    </span>
+                  </div>
+                </div>
+
                 {/* 2-Step Stage Progress Indicator */}
                 {!isReverseOrder && (
                   <div
@@ -860,7 +921,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                           </strong>
                         </div>
                         <p style={{ margin: 0, fontSize: '0.84rem', color: '#dbeafe', lineHeight: 1.4 }}>
-                          Customer already paid online. <strong>Do not collect any cash.</strong> Ask for customer's 4-digit Delivery OTP.
+                          Customer already paid online. <strong>Do not collect any cash.</strong> Ask for customer's 6-digit Delivery OTP.
                         </p>
                       </div>
                     ) : (
@@ -940,78 +1001,225 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                   </div>
                 )}
 
-                {/* STAGE A: ROUTE TO ARTISAN SELLER (PICKUP) */}
+                {/* STAGE A: ROUTE TO ARTISAN SELLER(S) (MULTI-STOP PICKUP MANIFEST) */}
                 {isPickupStage && (
-                  <section style={{ background: '#fdf2f8', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid #fbcfe8', marginBottom: '1.25rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                      <strong style={{ fontSize: '0.84rem', color: '#4A0E4E', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                        📍 STEP 1 · PICK UP FROM ARTISAN
-                      </strong>
-                      <span style={{ fontSize: '0.76rem', background: '#ffffff', padding: '0.2rem 0.6rem', borderRadius: '999px', color: '#4A0E4E', fontWeight: 800, border: '1px solid #fbcfe8' }}>
-                        {activeDelivery.deliveryPartner?.distanceKm ? `${activeDelivery.deliveryPartner.distanceKm} km away` : 'Damoh Fleet Hub'}
-                      </span>
-                    </div>
+                  <div style={{ marginBottom: '1.25rem' }}>
+                    {effectivePickupStops.length > 1 ? (
+                      /* MULTI-SELLER PICKUP ROUTE */
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                        <div style={{ background: '#fdf2f8', padding: '0.85rem 1rem', borderRadius: '12px', border: '1.5px solid #fbcfe8', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                          <div>
+                            <strong style={{ fontSize: '0.85rem', color: '#4A0E4E', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block' }}>
+                              📍 Multi-Store Route · {effectivePickupStops.length} Pickups{activeDelivery.riderPickupRoute ? ` (${activeDelivery.riderPickupRoute.totalRouteDistanceKm} km route)` : ''}
+                            </strong>
+                            <small style={{ color: '#64748b', fontSize: '0.78rem' }}>
+                              Nearest-shop pickup sequence from your current location before delivering to customer
+                            </small>
+                          </div>
+                          <span style={{ fontSize: '0.75rem', fontWeight: 800, background: '#4A0E4E', color: '#ffffff', padding: '0.25rem 0.65rem', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+                            {completedStopIndexes.length} / {effectivePickupStops.length} Done
+                          </span>
+                        </div>
 
-                    <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
-                      {activeDelivery.sellerPickup?.sellerName || 'Maitri SHG Damoh'}
-                    </h4>
-                    <p style={{ fontSize: '0.86rem', color: '#475569', margin: '0.2rem 0 0.85rem', lineHeight: 1.45 }}>
-                      {activeDelivery.sellerPickup?.address}, {activeDelivery.sellerPickup?.city || 'Damoh'}
-                    </p>
+                        {effectivePickupStops.map((stop, sIdx) => {
+                          const isStopDone = completedStopIndexes.includes(stop.stopIndex) || Boolean(stop.pickedUp);
+                          return (
+                            <section
+                              key={sIdx}
+                              style={{
+                                background: isStopDone ? '#f0fdf4' : '#ffffff',
+                                padding: '1.1rem',
+                                borderRadius: '14px',
+                                border: isStopDone ? '1.5px solid #bbf7d0' : '1.5px solid #cbd5e1',
+                                boxShadow: isStopDone ? 'none' : '0 2px 6px rgba(0,0,0,0.03)',
+                                transition: 'all 0.2s ease',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                                <strong style={{ fontSize: '0.8rem', color: isStopDone ? '#16a34a' : '#4A0E4E', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                  {isStopDone ? '✓ PICKUP COMPLETED' : `STOP ${sIdx + 1} OF ${effectivePickupStops.length} · SELLER PICKUP`}
+                                </strong>
+                                <span style={{ fontSize: '0.72rem', background: isStopDone ? '#dcfce7' : '#fdf2f8', padding: '0.15rem 0.55rem', borderRadius: '999px', color: isStopDone ? '#166534' : '#4A0E4E', fontWeight: 800 }}>
+                                  {stop.city || 'Local Store'}
+                                </span>
+                              </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem', marginBottom: '1.1rem' }}>
-                      {activeDelivery.sellerPickup?.phoneE164 && (
-                        <a
-                          href={`tel:${activeDelivery.sellerPickup.phoneE164}`}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '0.4rem',
-                            padding: '0.7rem',
-                            background: '#ffffff',
-                            border: '1.5px solid #cbd5e1',
-                            borderRadius: '10px',
-                            color: '#0f172a',
-                            fontWeight: 800,
-                            fontSize: '0.84rem',
-                            textDecoration: 'none',
-                          }}
-                        >
-                          📞 Call Artisan
-                        </a>
-                      )}
-                      <a
-                        href={`https://www.google.com/maps/dir/?api=1&destination=${activeDelivery.sellerPickup?.latitude ?? 23.8388},${activeDelivery.sellerPickup?.longitude ?? 79.4422}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '0.4rem',
-                          padding: '0.7rem',
-                          background: '#4A0E4E',
-                          color: '#ffffff',
-                          borderRadius: '10px',
-                          fontWeight: 800,
-                          fontSize: '0.84rem',
-                          textDecoration: 'none',
-                          boxShadow: '0 2px 8px rgba(107, 33, 92, 0.25)',
-                        }}
-                      >
-                        🧭 Open Maps ↗
-                      </a>
-                    </div>
+                              <h4 style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0' }}>
+                                {stop.sellerName}
+                              </h4>
+                              <p style={{ fontSize: '0.84rem', color: '#475569', margin: '0.15rem 0 0.65rem', lineHeight: 1.4 }}>
+                                {stop.address}, {stop.city || 'Damoh'}
+                              </p>
 
-                    {/* Swipe to Confirm Picked Up */}
-                    <SwipeToConfirmSlider
-                      label="Swipe: Confirmed Picked Up from Seller"
-                      confirmLabel="Package Picked Up!"
-                      themeColor="#4A0E4E"
-                      onConfirm={() => executeStatusTransition('picked_up')}
-                    />
-                  </section>
+                              {/* Items to collect from this seller */}
+                              <div style={{ background: isStopDone ? '#ffffff' : '#f8fafc', padding: '0.6rem 0.75rem', borderRadius: '10px', border: '1px solid #e2e8f0', marginBottom: '0.85rem' }}>
+                                <small style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '0.25rem' }}>
+                                  Items to collect from {stop.sellerName}:
+                                </small>
+                                {stop.items && stop.items.length > 0 ? (
+                                  stop.items.map((it, itIdx) => (
+                                    <div key={itIdx} style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                      <span>•</span>
+                                      <span>{it.productName}</span>
+                                      <span style={{ color: '#64748b', fontWeight: 600 }}>× {it.quantity}</span>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <div style={{ fontSize: '0.8rem', color: '#64748b' }}>Assigned store parcel</div>
+                                )}
+                              </div>
+
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.85rem' }}>
+                                {stop.phoneE164 && (
+                                  <a
+                                    href={`tel:${stop.phoneE164}`}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      gap: '0.35rem',
+                                      padding: '0.6rem',
+                                      background: '#ffffff',
+                                      border: '1.5px solid #cbd5e1',
+                                      borderRadius: '9px',
+                                      color: '#0f172a',
+                                      fontWeight: 800,
+                                      fontSize: '0.8rem',
+                                      textDecoration: 'none',
+                                    }}
+                                  >
+                                    📞 Call Store
+                                  </a>
+                                )}
+                                <a
+                                  href={`https://www.google.com/maps/dir/?api=1&destination=${stop.latitude ?? 23.8388},${stop.longitude ?? 79.4422}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '0.35rem',
+                                    padding: '0.6rem',
+                                    background: isStopDone ? '#166534' : '#4A0E4E',
+                                    color: '#ffffff',
+                                    borderRadius: '9px',
+                                    fontWeight: 800,
+                                    fontSize: '0.8rem',
+                                    textDecoration: 'none',
+                                  }}
+                                >
+                                  🧭 Open Maps ↗
+                                </a>
+                              </div>
+
+                              {isStopDone ? (
+                                <div style={{ background: '#dcfce7', color: '#166534', padding: '0.6rem', borderRadius: '10px', textAlign: 'center', fontSize: '0.82rem', fontWeight: 800, border: '1px solid #86efac' }}>
+                                  ✓ Parcel Collected from this Store
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = [...completedStopIndexes, stop.stopIndex];
+                                    setCompletedStopIndexes(next);
+                                    if (next.length >= effectivePickupStops.length) {
+                                      void executeStatusTransition('picked_up');
+                                    }
+                                  }}
+                                  style={{
+                                    width: '100%',
+                                    padding: '0.75rem',
+                                    borderRadius: '10px',
+                                    background: '#4A0E4E',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    fontWeight: 800,
+                                    fontSize: '0.84rem',
+                                    cursor: 'pointer',
+                                    boxShadow: '0 2px 6px rgba(74, 14, 78, 0.25)',
+                                  }}
+                                >
+                                  ✓ Confirm Collected from {stop.sellerName}
+                                </button>
+                              )}
+                            </section>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      /* SINGLE SELLER PICKUP */
+                      <section style={{ background: '#fdf2f8', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid #fbcfe8' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                          <strong style={{ fontSize: '0.84rem', color: '#4A0E4E', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                            📍 STEP 1 · PICK UP FROM SELLER
+                          </strong>
+                          <span style={{ fontSize: '0.76rem', background: '#ffffff', padding: '0.2rem 0.6rem', borderRadius: '999px', color: '#4A0E4E', fontWeight: 800, border: '1px solid #fbcfe8' }}>
+                            {activeDelivery.deliveryPartner?.distanceKm ? `${activeDelivery.deliveryPartner.distanceKm} km away` : 'Damoh Fleet Hub'}
+                          </span>
+                        </div>
+
+                        <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
+                          {activeDelivery.sellerPickup?.sellerName || 'Maitri SHG Damoh'}
+                        </h4>
+                        <p style={{ fontSize: '0.86rem', color: '#475569', margin: '0.2rem 0 0.85rem', lineHeight: 1.45 }}>
+                          {activeDelivery.sellerPickup?.address}, {activeDelivery.sellerPickup?.city || 'Damoh'}
+                        </p>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem', marginBottom: '1.1rem' }}>
+                          {activeDelivery.sellerPickup?.phoneE164 && (
+                            <a
+                              href={`tel:${activeDelivery.sellerPickup.phoneE164}`}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '0.4rem',
+                                padding: '0.7rem',
+                                background: '#ffffff',
+                                border: '1.5px solid #cbd5e1',
+                                borderRadius: '10px',
+                                color: '#0f172a',
+                                fontWeight: 800,
+                                fontSize: '0.84rem',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              📞 Call Seller
+                            </a>
+                          )}
+                          <a
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${activeDelivery.sellerPickup?.latitude ?? 23.8388},${activeDelivery.sellerPickup?.longitude ?? 79.4422}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '0.4rem',
+                              padding: '0.7rem',
+                              background: '#4A0E4E',
+                              color: '#ffffff',
+                              borderRadius: '10px',
+                              fontWeight: 800,
+                              fontSize: '0.84rem',
+                              textDecoration: 'none',
+                              boxShadow: '0 2px 8px rgba(107, 33, 92, 0.25)',
+                            }}
+                          >
+                            🧭 Open Maps ↗
+                          </a>
+                        </div>
+
+                        <SwipeToConfirmSlider
+                          label="Swipe: Confirmed Picked Up from Seller"
+                          confirmLabel="Package Picked Up!"
+                          themeColor="#4A0E4E"
+                          onConfirm={() => executeStatusTransition('picked_up')}
+                        />
+                      </section>
+                    )}
+                  </div>
                 )}
 
                 {/* STAGE B: ROUTE TO CUSTOMER (DELIVERY AT DOORSTEP) */}
@@ -1019,12 +1227,30 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                   <section style={{ background: '#f0fdf4', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid #bbf7d0', marginBottom: '1.25rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                       <strong style={{ fontSize: '0.84rem', color: '#16a34a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                        🏁 STEP 2 · DELIVER TO CUSTOMER
+                        🏁 {effectivePickupStops.length > 1 ? `FINAL STEP ${effectivePickupStops.length + 1}` : 'STEP 2'} · DELIVER TO CUSTOMER
                       </strong>
                       <span style={{ fontSize: '0.76rem', background: '#ffffff', padding: '0.2rem 0.6rem', borderRadius: '999px', color: '#15803d', fontWeight: 800, border: '1px solid #bbf7d0' }}>
                         {activeDelivery.address?.locality || 'Damoh'}
                       </span>
                     </div>
+
+                    {/* Multi-Seller Consolidated Bag Checklist */}
+                    {effectivePickupStops.length > 1 && (
+                      <div style={{ background: '#ffffff', padding: '0.75rem 0.9rem', borderRadius: '10px', border: '1px solid #bbf7d0', margin: '0.5rem 0 0.85rem' }}>
+                        <small style={{ fontSize: '0.72rem', fontWeight: 800, color: '#166534', textTransform: 'uppercase', display: 'block', marginBottom: '0.35rem' }}>
+                          📦 All {effectivePickupStops.length} Store Parcels in Hand:
+                        </small>
+                        {effectivePickupStops.map((stop, i) => (
+                          <div key={i} style={{ fontSize: '0.8rem', color: '#0f172a', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.15rem 0' }}>
+                            <span style={{ color: '#16a34a' }}>✓</span>
+                            <span>{stop.sellerName}:</span>
+                            <span style={{ color: '#64748b', fontWeight: 500 }}>
+                              {stop.items?.map((it) => `${it.productName} ×${it.quantity}`).join(', ') || 'Assigned Items'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
                       {activeDelivery.address?.name || activeDelivery.customerName}
@@ -1110,12 +1336,12 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                         }}
                       >
                         <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#1e40af', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
-                          Enter Customer's 4-Digit Delivery OTP:
+                          Enter Customer's 6-Digit Delivery OTP:
                         </label>
                         <input
                           type="text"
                           maxLength={6}
-                          placeholder="• • • •"
+                          placeholder="246810"
                           value={deliveryOtpInput}
                           onChange={(e) => setDeliveryOtpInput(e.target.value.replace(/\D/g, ''))}
                           style={{
@@ -1133,7 +1359,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                           }}
                         />
                         <small style={{ display: 'block', fontSize: '0.74rem', color: '#64748b', marginTop: '0.35rem', textAlign: 'center' }}>
-                          Customer receives this 4-digit code on their phone screen.
+                          Customer receives this 6-digit code on their phone screen.
                         </small>
                       </div>
                     )}
@@ -1261,36 +1487,49 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
         {/* TAB 2: ALL ASSIGNED ORDERS */}
         {activeTab === 'all' && (
           <div>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 900, marginBottom: '0.85rem', color: '#0f172a' }}>
-              All Current Assigned Deliveries ({orders.length})
-            </h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0, color: '#0f172a' }}>
+                All Current Assigned Deliveries ({orders.length})
+              </h3>
+            </div>
             {orders.length === 0 ? (
               <div style={{ background: '#ffffff', padding: '2.5rem', borderRadius: '16px', textAlign: 'center', border: '1px dashed #cbd5e1' }}>
                 <p style={{ color: '#64748b', fontSize: '0.9rem', margin: 0 }}>No orders assigned currently.</p>
               </div>
             ) : (
               <div style={{ display: 'grid', gap: '0.85rem' }}>
-                {orders.map((o) => (
-                  <div key={o._id} style={{ background: '#ffffff', padding: '1.15rem', borderRadius: '14px', border: '1px solid #e2e8f0', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                      <strong style={{ fontSize: '0.95rem', fontFamily: 'monospace' }}>#{o.orderReference}</strong>
-                      <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#2563eb', backgroundColor: '#eff6ff', padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-                        {o.fulfilmentStatus.replaceAll('_', ' ').toUpperCase()}
-                      </span>
+                {orders.map((o) => {
+                  const isReturn = o.fulfilmentStatus?.startsWith('return_');
+                  return (
+                    <div key={o._id} style={{ background: '#ffffff', padding: '1.15rem', borderRadius: '14px', border: '1px solid #e2e8f0', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                        <strong style={{ fontSize: '0.95rem', fontFamily: 'monospace' }}>#{o.orderReference}</strong>
+                        <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                          <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#16a34a', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '0.2rem 0.55rem', borderRadius: '6px' }}>
+                            💰 Payout: +₹{isReturn ? '35.00' : '30.00'}
+                          </span>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#2563eb', backgroundColor: '#eff6ff', padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
+                            {o.fulfilmentStatus.replaceAll('_', ' ').toUpperCase()}
+                          </span>
+                        </div>
+                      </div>
+                      <p style={{ fontSize: '0.85rem', color: '#475569', margin: '0 0 0.45rem' }}>
+                        Customer: <strong>{o.customerName}</strong> · Locality: {o.address?.locality || 'Damoh'}
+                      </p>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed #e2e8f0' }}>
+                        <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                          {o.items?.length || 1} item(s) · {o.paymentMethod === 'cod' ? '💵 COD' : '💳 Prepaid'}
+                        </span>
+                        <div style={{ textAlign: 'right' }}>
+                          <small style={{ display: 'block', fontSize: '0.68rem', color: '#64748b' }}>Order Bill Amount</small>
+                          <strong style={{ fontSize: '0.95rem', color: '#0f172a' }}>
+                            ₹{((o.totalPaise || 0) / 100).toFixed(2)}
+                          </strong>
+                        </div>
+                      </div>
                     </div>
-                    <p style={{ fontSize: '0.85rem', color: '#475569', margin: '0 0 0.35rem' }}>
-                      Customer: <strong>{o.customerName}</strong> · Locality: {o.address?.locality || 'Damoh'}
-                    </p>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed #e2e8f0' }}>
-                      <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                        {o.items?.length || 1} item(s)
-                      </span>
-                      <strong style={{ fontSize: '0.95rem', color: '#0f172a' }}>
-                        ₹{((o.totalPaise || 0) / 100).toFixed(2)}
-                      </strong>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1299,28 +1538,38 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
         {/* TAB 3: HISTORY */}
         {activeTab === 'history' && (
           <div>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 900, marginBottom: '0.85rem', color: '#0f172a' }}>
-              Delivery Shift History ({historyOrders.length})
-            </h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0, color: '#0f172a' }}>
+                Delivery Shift History ({historyOrders.length})
+              </h3>
+            </div>
             {historyOrders.length === 0 ? (
               <div style={{ background: '#ffffff', padding: '2.5rem', borderRadius: '16px', textAlign: 'center', border: '1px dashed #cbd5e1' }}>
                 <p style={{ color: '#64748b', fontSize: '0.9rem', margin: 0 }}>No completed orders in history yet.</p>
               </div>
             ) : (
               <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {historyOrders.slice(0, 20).map((o) => (
-                  <div key={o._id} style={{ background: '#ffffff', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-                    <div>
-                      <strong style={{ fontSize: '0.9rem', fontFamily: 'monospace' }}>#{o.orderReference}</strong>
-                      <small style={{ display: 'block', color: '#64748b', fontSize: '0.76rem', marginTop: '0.15rem' }}>
-                        {o.customerName} · {o.address?.locality || 'Damoh'}
-                      </small>
+                {historyOrders.slice(0, 20).map((o) => {
+                  const isReturn = o.fulfilmentStatus?.startsWith('return_');
+                  return (
+                    <div key={o._id} style={{ background: '#ffffff', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+                      <div>
+                        <strong style={{ fontSize: '0.9rem', fontFamily: 'monospace' }}>#{o.orderReference}</strong>
+                        <small style={{ display: 'block', color: '#64748b', fontSize: '0.76rem', marginTop: '0.15rem' }}>
+                          {o.customerName} · {o.address?.locality || 'Damoh'}
+                        </small>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <span style={{ display: 'inline-block', fontSize: '0.86rem', fontWeight: 900, color: '#16a34a', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '0.25rem 0.65rem', borderRadius: '8px' }}>
+                          +₹{isReturn ? '35.00' : '30.00'} Earned
+                        </span>
+                        <small style={{ display: 'block', fontSize: '0.68rem', color: '#64748b', marginTop: '0.1rem' }}>
+                          Order: ₹{((o.totalPaise || 0) / 100).toFixed(2)}
+                        </small>
+                      </div>
                     </div>
-                    <span style={{ fontSize: '0.85rem', fontWeight: 900, color: '#16a34a', backgroundColor: '#f0fdf4', padding: '0.25rem 0.65rem', borderRadius: '8px' }}>
-                      ✓ ₹{((o.totalPaise || 0) / 100).toFixed(2)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

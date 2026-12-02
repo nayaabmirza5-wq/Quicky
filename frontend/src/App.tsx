@@ -1,27 +1,21 @@
-import { launchRazorpayPayment } from './utils/razorpay';
-import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-// Firebase Phone Auth removed in favor of direct OTP
+import { createContext, Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, api, onSessionRefresh, refreshSession, resolveProductImageUrl, setAccessToken } from './api';
-import type { AuditLogEntry, CityAdminDeliveryPartner, CityAdminOrder, CityAdminProduct, Locality, Order, Product, Settings, SuperAdminOrder, User } from './types';
-import { autoRegisterPushNotifications, disableOrderPushNotifications, enableOrderPushNotifications, pushNotificationsConfigured } from './pushNotifications';
+import type { AuditLogEntry, CityAdminDeliveryPartner, CityAdminOrder, CityAdminProduct, DeliveryPricingConfig, Locality, Order, Product, Settings, SuperAdminOrder, User } from './types';
+import { autoRegisterPushNotifications } from './pushNotifications';
 import type { ForegroundPushMessage } from './pushNotifications';
-import { AddressBook } from './AddressBook';
-import { MeeshoSlipModal } from './components/MeeshoSlipModal';
 import { CityAdminLiveTracker } from './CityAdminLiveTracker';
 import { CityAdminCashRemittanceDesk } from './CityAdminCashRemittanceDesk';
 import { DeliveryPartnerCockpit } from './modules/delivery/DeliveryPartnerCockpit';
 import { SellerPortal } from './modules/seller/SellerPortal';
-import { SellerProfileManagementView } from './modules/seller/SellerProfileManagementView';
 import { SellerOnboardingWizard } from './pages/seller/SellerOnboardingWizard';
-import { BazaarProvider, useBazaar, resolveShopLocality } from './modules/bazaar/BazaarContext';
-import { BazaarLocationBar, ClosedShopNoticeModal } from './modules/bazaar/BazaarComponents';
+import { BazaarProvider } from './modules/bazaar/BazaarContext';
+import { ClosedShopNoticeModal } from './modules/bazaar/BazaarComponents';
 import {
   CityAdminDeliveryResolutionPanel,
 } from './DeliveryEscalationSystem';
 import {
-  CustomerReturnAndCancelPanel,
   CityAdminDisputeArbitrationPanel,
   SuperAdminRefundsAndSettlementsView,
 } from './ReturnDisputeSystem';
@@ -31,6 +25,26 @@ import {
   CityAdminRaiseTicketModal,
 } from './SuperAdminWorkspace';
 import { AuthContext, useAuth } from './AuthContext';
+import { QuickyHeader } from './modules/quicky/QuickyHeader';
+import { QuickyFooter } from './modules/quicky/QuickyFooter';
+import { QuickyHomePage } from './modules/quicky/QuickyHomePage';
+import { QuickySignInPage } from './modules/quicky/QuickySignInPage';
+import { QuickyShopPage } from './modules/quicky/QuickyShopPage';
+import { QuickyProductDetailPage } from './modules/quicky/QuickyProductDetailPage';
+import { QuickyCartPage } from './modules/quicky/QuickyCartPage';
+import { QuickyCheckoutPage } from './modules/quicky/QuickyCheckoutPage';
+import { QuickyOrderDetailPage, QuickyOrdersPage } from './modules/quicky/QuickyOrderPages';
+import { QuickyProfilePage } from './modules/quicky/QuickyProfilePage';
+import { QuickyNotificationsPage } from './modules/quicky/QuickyNotificationsPage';
+import { QuickyHelpPage } from './modules/quicky/QuickyHelpPage';
+import {
+  QuickyAboutPage,
+  QuickyContactPage,
+  QuickyPrivacyPage,
+  QuickyReturnsPolicyPage,
+  QuickyTermsPage,
+} from './modules/quicky/QuickyInfoPages';
+import { DeliveryPartnerCityAdminOnlyPage } from './modules/quicky/RoleGuards';
 
 type CartLine = { product: Product; quantity: number; variantId?: string; unavailable?: boolean };
 type CartContextValue = {
@@ -42,12 +56,6 @@ type CartContextValue = {
   syncProduct: (key: string, product: Product | null, unavailable: boolean) => void;
 };
 const CartContext = createContext<CartContextValue | null>(null);
-
-function useCart(): CartContextValue {
-  const context = useContext(CartContext);
-  if (!context) throw new Error('Cart context is unavailable.');
-  return context;
-}
 
 function productKey(line: Pick<CartLine, 'product' | 'variantId'>): string {
   return `${line.product._id ?? line.product.id}:${line.variantId ?? 'base'}`;
@@ -66,19 +74,8 @@ function isCartLine(value: unknown): value is CartLine {
     && typeof product.pricePaise === 'number';
 }
 
-function getBuyNowLine(state: unknown): CartLine | null {
-  if (!state || typeof state !== 'object') return null;
-  const buyNow = (state as { buyNow?: unknown }).buyNow;
-  return isCartLine(buyNow) ? buyNow : null;
-}
-
 function formatMoney(paise?: number): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format((paise ?? 0) / 100);
-}
-
-function normalizeIndianPhone(phone: string): string {
-  const compact = phone.replace(/[\s()-]/g, '');
-  return /^[6-9]\d{9}$/.test(compact) ? `+91${compact}` : compact;
 }
 
 function displayError(error: unknown): string {
@@ -95,15 +92,6 @@ function displayError(error: unknown): string {
 
 function getId(item: { _id?: string; id?: string }): string {
   return item._id ?? item.id ?? '';
-}
-
-function workspacePathForRole(role: User['role']): string {
-  if (role === 'super_admin') return '/super-admin';
-  if (role === 'city_admin') return '/city-admin';
-  if (role === 'admin' || role === 'staff') return '/admin';
-  if (role === 'delivery_partner') return '/delivery-partner';
-  if (role === 'seller') return '/seller';
-  return '/account';
 }
 
 const EMPTY_DEPENDENCIES: unknown[] = [];
@@ -151,7 +139,10 @@ function App(): ReactNode {
   const location = useLocation();
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
-  const [theme, setTheme] = useState(() => localStorage.getItem('esakhi-theme') || 'system');
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem('quicky-theme') || localStorage.getItem('esakhi-theme');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
   const [lines, setLines] = useState<CartLine[]>(() => {
     try {
       const stored: unknown = JSON.parse(localStorage.getItem('esakhi-cart') || '[]');
@@ -198,7 +189,11 @@ function App(): ReactNode {
           : line
       );
     });
-  }, []);
+    const productId = getId(product);
+    if (user && productId) {
+      void api.addCartItem({ productId, ...(variantId ? { variantId } : {}), quantity }).catch(() => {});
+    }
+  }, [user]);
 
   const setQuantity = useCallback((key: string, quantity: number) => {
     setLines((existing) =>
@@ -243,8 +238,10 @@ function App(): ReactNode {
   );
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('esakhi-theme', theme);
+    const resolved = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = resolved;
+    localStorage.setItem('quicky-theme', resolved);
+    localStorage.setItem('esakhi-theme', resolved);
   }, [theme]);
 
   useEffect(() => {
@@ -341,24 +338,41 @@ function App(): ReactNode {
               <span style={{ fontSize: '0.88rem' }}>{pushToast.body}</span>
             </div>
           )}
-          {!location.pathname.startsWith('/super-admin') && !location.pathname.startsWith('/city-admin') && !isDeliveryPortal && !isSellerPortal && <Header theme={theme} setTheme={setTheme} />}
+          {!location.pathname.startsWith('/super-admin') && !location.pathname.startsWith('/city-admin') && !isDeliveryPortal && !isSellerPortal && (
+            <QuickyHeader
+              theme={theme}
+              setTheme={setTheme}
+              cartCount={lines.reduce((sum, l) => sum + l.quantity, 0)}
+            />
+          )}
           <main id="main-content">
             <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/shop" element={<ShopPage />} />
-              <Route path="/products/:slug" element={<ProductPage />} />
-              <Route path="/our-story" element={<StoryPage />} />
+              <Route path="/" element={<QuickyHomePage theme={theme} onAddToCart={add} />} />
+              <Route path="/shop" element={<QuickyShopPage onAddToCart={add} />} />
+              <Route path="/category/:slug" element={<QuickyShopPage onAddToCart={add} />} />
+              <Route path="/search" element={<QuickyShopPage onAddToCart={add} />} />
+              <Route path="/shops/:sellerId" element={<QuickyShopPage onAddToCart={add} />} />
+              <Route path="/products/:slug" element={<QuickyProductDetailPage onAddToCart={add} />} />
+              <Route path="/our-story" element={<QuickyAboutPage />} />
+              <Route path="/about" element={<QuickyAboutPage />} />
+              <Route path="/contact" element={<QuickyContactPage />} />
+              <Route path="/faqs" element={<QuickyHelpPage />} />
+              <Route path="/terms" element={<QuickyTermsPage />} />
+              <Route path="/privacy" element={<QuickyPrivacyPage />} />
+              <Route path="/returns-policy" element={<QuickyReturnsPolicyPage />} />
               <Route path="/service-area" element={<ServiceAreaPage />} />
-              <Route path="/help" element={<HelpPage />} />
-              <Route path="/sign-in" element={<SignInPage />} />
+              <Route path="/help" element={<QuickyHelpPage />} />
+              <Route path="/sign-in" element={<QuickySignInPage theme={theme} cartLines={lines} onAddToCart={add} />} />
               <Route path="/signin" element={<Navigate to="/sign-in" replace />} />
-              <Route path="/cart" element={<CartPage />} />
-              <Route path="/checkout" element={<CheckoutPage />} />
-              <Route path="/account" element={<AccountPage />} />
-              <Route path="/account/profile" element={<AccountProfilePage />} />
-              <Route path="/orders" element={<OrdersPage />} />
-              <Route path="/orders/:id" element={<CustomerOrderPage />} />
-              <Route path="/delivery-partner/apply" element={<DeliveryPartnerApplicationPage />} />
+              <Route path="/cart" element={<QuickyCartPage lines={lines} onSetQuantity={setQuantity} onRemove={remove} onClear={clear} />} />
+              <Route path="/checkout" element={<QuickyCheckoutPage lines={lines} onClearCart={clear} />} />
+              <Route path="/complete-profile" element={<QuickyProfilePage forceOnboarding />} />
+              <Route path="/account" element={<QuickyProfilePage />} />
+              <Route path="/account/profile" element={<QuickyProfilePage />} />
+              <Route path="/orders" element={<QuickyOrdersPage />} />
+              <Route path="/orders/:id" element={<QuickyOrderDetailPage />} />
+              <Route path="/notifications" element={<QuickyNotificationsPage />} />
+              <Route path="/delivery-partner/apply" element={<DeliveryPartnerCityAdminOnlyPage />} />
               <Route path="/delivery" element={<Navigate to="/delivery-partner" replace />} />
               <Route path="/delivery-partner" element={<DeliveryPartnerGate><DeliveryPartnerCockpitPage /></DeliveryPartnerGate>} />
               <Route path="/seller" element={<SellerGate><SellerPortal /></SellerGate>} />
@@ -417,83 +431,17 @@ function App(): ReactNode {
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </main>
-          {!location.pathname.startsWith('/super-admin') && !isCityAdminPortal && !isDeliveryPortal && !isSellerPortal && <Footer />}
+          {!location.pathname.startsWith('/super-admin')
+            && !isCityAdminPortal
+            && !isDeliveryPortal
+            && !isSellerPortal
+            && location.pathname !== '/complete-profile'
+            && !(location.pathname === '/account/profile' && Boolean((location.state as { onboarding?: boolean } | null)?.onboarding))
+            && <QuickyFooter theme={theme} />}
         </div>
       </BazaarProvider>
     </CartContext.Provider>
     </AuthContext.Provider>
-  );
-}
-
-function Header({ theme, setTheme }: { theme: string; setTheme: (value: string) => void }): ReactNode {
-  const { user, signOut } = useAuth();
-  const { lines } = useCart();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const count = lines.reduce((total, line) => total + line.quantity, 0);
-  return (
-    <>
-      <BazaarLocationBar />
-      <header className="site-header">
-        <div className="header-inner">
-          <Link to="/" className="brand" aria-label="Bazaar to Home">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', textDecoration: 'none' }}>
-              <div style={{ width: '38px', height: '38px', borderRadius: '11px', background: '#A3E635', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#1E1B4B', fontWeight: 900, fontSize: '21px', boxShadow: '0 2px 8px rgba(163, 230, 53, 0.4)', border: '1.5px solid #84CC16' }}>
-                B
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
-                <span style={{ fontWeight: 900, fontSize: '1.22rem', color: '#1E1B4B', letterSpacing: '-0.025em', lineHeight: 1.05 }}>
-                  Bazaar to Home
-                </span>
-                <span style={{ fontSize: '0.67rem', fontWeight: 800, color: '#1E1B4B', opacity: 0.85, textTransform: 'uppercase', letterSpacing: '0.06em', marginTop: '3px' }}>
-                  Damoh Local Marketplace
-                </span>
-              </div>
-            </div>
-          </Link>
-        <nav className="main-nav" aria-label="Main navigation">
-          <NavLink to="/shop">Shop</NavLink>
-          <NavLink to="/our-story">Our story</NavLink>
-          {user && user.role !== 'seller' && <NavLink to="/orders">My orders</NavLink>}
-          {user?.role === 'seller' && <NavLink to="/seller">Seller dashboard</NavLink>}
-          {user?.role === 'city_admin' && <NavLink to="/city-admin">City Admin</NavLink>}
-          {user && (user.role === 'admin' || user.role === 'staff') && <NavLink to="/admin">Workspace</NavLink>}
-          {user?.role === 'super_admin' && <NavLink to="/super-admin">Super Admin</NavLink>}
-          {user?.role === 'delivery_partner' && <NavLink to="/delivery-partner">Delivery portal</NavLink>}
-        </nav>
-        <div className="header-actions">
-          <label className="theme-select">
-            <span className="sr-only">Color theme</span>
-            <select aria-label="Color theme" value={theme} onChange={(event) => setTheme(event.target.value)}>
-              <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-            </select>
-          </label>
-          <Link className="icon-link" to="/cart" aria-label={`Cart, ${count} items`}><span aria-hidden="true">Bag</span><b>{count}</b></Link>
-          {user ? (
-            <div className="account-actions">
-              <Link className="account-link" to="/account">{user.name || user.phone || 'Account'}</Link>
-              <button className="text-button" onClick={() => void signOut().then(() => navigate('/'))}>Sign out</button>
-            </div>
-          ) : <Link className="button button-small button-outline" to="/sign-in" state={{ from: location.pathname }}>Sign in</Link>}
-        </div>
-      </div>
-    </header>
-    </>
-  );
-}
-
-function Footer(): ReactNode {
-  const { data, loading } = useLoad(() => api.health());
-  return (
-    <footer className="site-footer">
-      <div className="footer-main">
-        <Link to="/" className="footer-brand"><img src="/images/esakhi-logo-transparent.png" alt="eSakhi" /><span>Handmade with Love.<br />Empowered by You.</span></Link>
-        <div><strong>Explore</strong><Link to="/shop">Shop handmade</Link><Link to="/our-story">Our story</Link><Link to="/service-area">Service area</Link><Link to="/help">Help & policies</Link><Link to="/cart">Your bag</Link></div>
-        <div><strong>Your account</strong><Link to="/account">Profile</Link><Link to="/orders">Order history</Link><Link to="/sign-in">Sign in</Link></div>
-        <div><strong>Artisans & Sellers</strong><Link to="/seller">Seller Dashboard</Link><Link to="/seller/onboarding">Register as Seller</Link></div>
-      </div>
-      <div className="footer-bottom"><span>eSakhi · Made together, with care.</span><span className={`api-status ${loading ? '' : data ? 'online' : 'offline'}`}><i />{loading ? 'Checking store connection' : data ? 'Store API online' : 'Store connection issue'}</span></div>
-    </footer>
   );
 }
 
@@ -513,798 +461,8 @@ function EmptyState({ title, children }: { title: string; children?: ReactNode }
   return <div className="empty-state"><span className="empty-mark" aria-hidden="true">✿</span><h3>{title}</h3>{children}</div>;
 }
 
-function ProductImageWithFallback({
-  src,
-  alt,
-  category,
-  name,
-  className = '',
-}: {
-  src?: string;
-  alt: string;
-  category?: string;
-  name?: string;
-  className?: string;
-}): ReactNode {
-  const [imgError, setImgError] = useState(false);
-
-  if (!src || imgError) {
-    return (
-      <div className={`image-placeholder ${className}`.trim()} aria-label={alt || 'eSakhi handcrafted piece'}>
-        <div className="artisan-card-fallback">
-          <span className="artisan-fallback-icon" role="img" aria-label="handcrafted">🪷</span>
-          <span className="artisan-fallback-cat">{name || category || 'Handcrafted Piece'}</span>
-          <span className="artisan-fallback-brand">eSakhi Artisan</span>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={src}
-      alt={alt}
-      className={className}
-      loading="lazy"
-      onError={() => setImgError(true)}
-    />
-  );
-}
-
-function ProductCard({ product }: { product: Product }): ReactNode {
-  const { add } = useCart();
-  const navigate = useNavigate();
-  const { isShopOpen, getShopDistance, setClosedShopModalProduct, getShopHours } = useBazaar();
-
-  const locality = resolveShopLocality(product.sellerName);
-  const distance = getShopDistance(locality.name);
-  const open = isShopOpen(product.sellerName);
-  const hours = getShopHours(product.sellerName);
-
-  const image = product.imageUrls?.[0] ? resolveProductImageUrl(product.imageUrls[0]) : undefined;
-  const stock = product.variants?.length
-    ? product.variants.reduce((total, variant) => total + variant.stock, 0)
-    : product.stock;
-  const available = stock > 0;
-
-  const handlePurchaseAttempt = () => {
-    if (!open) {
-      setClosedShopModalProduct({
-        ...product,
-        shopLocality: locality.name,
-        distanceKm: distance,
-        isStoreOpen: false,
-        operatingHours: hours,
-      });
-      return;
-    }
-    if (product.variants?.length) {
-      navigate(`/products/${encodeURIComponent(product.slug)}`);
-    } else {
-      add(product);
-      navigate('/cart');
-    }
-  };
-
-  return (
-    <article className="product-card" style={!open ? { opacity: 0.95 } : undefined}>
-      <Link to={`/products/${encodeURIComponent(product.slug)}`} className="product-image">
-        {/* Bazaar to Home: Proximity & Store Status Badges */}
-        <div style={{ position: 'absolute', top: '8px', left: '8px', zIndex: 3, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 8px', borderRadius: '6px', background: '#1E1B4B', color: '#F8FAFC', display: 'inline-flex', alignItems: 'center', gap: '3px', boxShadow: '0 2px 4px rgba(0,0,0,0.2)' }}>
-            <span>📍</span> {distance} km · {locality.name}
-          </span>
-          {open ? (
-            <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 8px', borderRadius: '6px', background: '#A3E635', color: '#1E1B4B', display: 'inline-flex', alignItems: 'center', gap: '4px', border: '1px solid #84CC16', boxShadow: '0 2px 4px rgba(163, 230, 53, 0.2)' }}>
-              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#1E1B4B' }} /> Open Now
-            </span>
-          ) : (
-            <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 8px', borderRadius: '6px', background: '#991b1b', color: '#fee2e2', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#ef4444' }} /> Closed · Opens {hours.openTime}
-            </span>
-          )}
-        </div>
-
-        <ProductImageWithFallback
-          src={image}
-          alt={product.name}
-          category={product.categoryName || product.subcategoryName}
-          name={product.name}
-        />
-        {!available && <span className="image-badge">Out of stock</span>}
-      </Link>
-      <div className="product-card-body">
-        <div className="product-category">{product.categoryName} · {product.subcategoryName}</div>
-        <Link to={`/products/${encodeURIComponent(product.slug)}`} className="product-name">
-          {product.name}{product.minOrderQuantity && product.minOrderQuantity > 1 ? ` (Pack of ${product.minOrderQuantity})` : ''}
-        </Link>
-        <p className="product-seller" style={{ fontSize: '0.82rem', color: '#1E1B4B', fontWeight: 700 }}>
-          🏪 {product.sellerName || 'Local Shop'}
-        </p>
-        <div className="product-availability">
-          <span className={available ? 'stock-indicator' : 'stock-indicator unavailable'}>
-            {available ? (open ? 'In stock • Fast Delivery' : `Available (Shop Closed until ${hours.openTime})`) : 'Out of stock'}
-          </span>
-        </div>
-        <div className="product-card-bottom">
-          <div>
-            <strong>{formatMoney(product.pricePaise)}</strong>
-            {product.minOrderQuantity && product.minOrderQuantity > 1 && (
-              <span style={{ fontSize: '0.72rem', color: '#64748b', display: 'block', fontWeight: 600 }}>
-                ₹{(product.pricePaise / 100 / product.minOrderQuantity).toFixed(2)}/unit · MOQ {product.minOrderQuantity}
-              </span>
-            )}
-          </div>
-          <button
-            className="add-button"
-            disabled={!available}
-            onClick={handlePurchaseAttempt}
-            style={!open ? { background: '#fef2f2', color: '#991b1b', border: '1px solid #fecdd3', fontSize: '0.74rem', padding: '6px 8px' } : undefined}
-            aria-label={!open ? `${product.name} - Shop Closed` : product.variants?.length ? `Choose options for ${product.name}` : `Add ${product.name} to bag`}
-          >
-            {!open ? `Closed (${hours.openTime})` : product.variants?.length ? 'View options' : 'Add +'}
-          </button>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function ProductGrid({ products, loading, error, reload, emptyTitle = 'No products to show just yet' }: { products: Product[]; loading: boolean; error: string; reload?: () => void; emptyTitle?: string }): ReactNode {
-  const { rankProducts, searchScope, setSearchScope, selectedLocality } = useBazaar();
-  if (loading) return <Loading label="Finding local products in Damoh…" />;
-  if (error) return <div className="section-state"><Notice tone="error">{error}</Notice>{reload && <button className="button button-outline" onClick={() => void reload()}>Try again</button>}</div>;
-  if (!products.length) return <EmptyState title={emptyTitle}>Please check back soon as local shops update their inventory.</EmptyState>;
-  
-  const sorted = rankProducts(products);
-
-  if (sorted.length === 0 && searchScope === 'my_area') {
-    return (
-      <div style={{ padding: '36px 24px', background: '#F8FAFC', borderRadius: '16px', border: '1.5px dashed #C084FC', textAlign: 'center', margin: '20px 0' }}>
-        <div style={{ fontSize: '40px', marginBottom: '12px' }}>🏪</div>
-        <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#1E1B4B', marginBottom: '8px' }}>
-          Not Available in {selectedLocality.name}
-        </h3>
-        <p style={{ color: '#64748B', fontSize: '0.95rem', maxWidth: '520px', margin: '0 auto 16px', lineHeight: 1.5 }}>
-          No shops in your selected mohalla ({selectedLocality.name}) have this item in stock right now, but verified shops across Damoh (Ghanta Ghar, Nuri Nagar, etc.) carry it with doorstep delivery.
-        </p>
-        <button
-          type="button"
-          onClick={() => setSearchScope('entire_damoh')}
-          style={{
-            background: '#A3E635',
-            color: '#1E1B4B',
-            padding: '10px 24px',
-            borderRadius: '10px',
-            fontWeight: 800,
-            fontSize: '14px',
-            border: '1px solid #84CC16',
-            cursor: 'pointer',
-            boxShadow: '0 4px 12px rgba(163, 230, 53, 0.35)',
-          }}
-        >
-          🔍 Search Entire Damoh ({products.length} shops available) →
-        </button>
-      </div>
-    );
-  }
-
-  if (!sorted.length) return <EmptyState title={emptyTitle}>Please check back soon as local shops update their inventory.</EmptyState>;
-  return <div className="product-grid">{sorted.map((product) => <ProductCard key={getId(product) || product.slug} product={product} />)}</div>;
-}
-
-function HeroCarousel({ products }: { products: Product[] }): ReactNode {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const activeProduct = products[activeIndex];
-  const image = activeProduct?.imageUrls?.[0];
-
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [products]);
-
-  useEffect(() => {
-    if (products.length < 2 || paused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
-    const timer = window.setInterval(() => {
-      setActiveIndex((index) => (index + 1) % products.length);
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [paused, products.length]);
-
-  const showProduct = (index: number) => setActiveIndex((index + products.length) % products.length);
-
-  return (
-    <div
-      className="hero-carousel"
-      aria-label="Customer favourite products"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPaused(false);
-      }}
-    >
-      <Link
-        to={activeProduct ? `/products/${encodeURIComponent(activeProduct.slug)}` : '/shop'}
-        className="hero-photo"
-        aria-label={activeProduct ? `View ${activeProduct.name}` : 'Browse handmade products'}
-      >
-        {image
-          ? <ProductImageWithFallback src={resolveProductImageUrl(image)} alt={activeProduct.name} category={activeProduct.categoryName} name={activeProduct.name} />
-          : <img src="/images/esakhi-logo-transparent.png" alt="eSakhi emblem representing women creating together" />}
-      </Link>
-      {products.length > 1 && (
-        <div className="hero-carousel-controls" aria-label="Featured product slides">
-          <button className="hero-carousel-arrow" onClick={() => showProduct(activeIndex - 1)} aria-label="Previous product">‹</button>
-          <div className="hero-carousel-dots">
-            {products.map((product, index) => (
-              <button
-                key={getId(product) || product.slug}
-                className={`hero-carousel-dot${index === activeIndex ? ' active' : ''}`}
-                onClick={() => showProduct(index)}
-                aria-label={`Show ${product.name}`}
-                aria-current={index === activeIndex ? 'true' : undefined}
-              />
-            ))}
-          </div>
-          <button className="hero-carousel-arrow" onClick={() => showProduct(activeIndex + 1)} aria-label="Next product">›</button>
-        </div>
-      )}
-      <div className="hero-stamp"><img src="/images/esakhi-logo-transparent.png" alt="" /><span>Made<br />together</span></div>
-      <div className="hero-note">
-        <span className="note-flower" aria-hidden="true">✿</span>
-        <span>
-          {activeProduct
-            ? <><span className="hero-product-category">Customer favourite · {activeProduct.categoryName}</span><strong>{activeProduct.name}</strong><span>{formatMoney(activeProduct.pricePaise)}</span></>
-            : <>Thoughtful craft.<br />A community of makers.</>}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function HomePage(): ReactNode {
-  const products = useLoad(() => api.bestSellingProducts(8));
-  const service = useLoad(() => api.serviceArea());
-  return (
-    <>
-      <section className="hero">
-        <div className="hero-copy">
-          <span className="eyebrow"><span className="eyebrow-dot" /> 📍 Damoh Local Marketplace</span>
-          <h1>Bazaar to Home<br />Local shops <em>delivered.</em></h1>
-          <p>Order from your favorite neighborhood shops across Damoh. Discover nearby dukaans, compare prices, and get doorstep delivery within minutes.</p>
-          <div className="hero-actions"><Link to="/shop" className="button">Browse local shops <span aria-hidden="true">↗</span></Link><Link to="/shop" className="quiet-link">Explore by mohalla <span aria-hidden="true">→</span></Link></div>
-          <div className="hero-caption"><span className="caption-rule" /> Bringing Damoh's local market directly to your mobile</div>
-          <div className="hero-join-links"><span>Local Shopkeeper?</span><Link to="/seller/apply">Sell on Bazaar to Home</Link><Link to="/delivery-partner/apply">Join as Delivery Partner</Link></div>
-        </div>
-        <div className="hero-art">
-          <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
-          <HeroCarousel products={products.data ?? []} />
-        </div>
-      </section>
-      <section className="marquee-3d-wrapper" aria-label="Bazaar to Home highlights">
-        <div className="marquee-3d-track">
-          <div className="marquee-3d-group">
-            <span>🏪 Local Shops of Damoh Directly on Your Mobile</span>
-            <span className="marquee-dot">•</span>
-            <span>📍 Dual Search: "My Area" & "Entire Damoh"</span>
-            <span className="marquee-dot">•</span>
-            <span>⚡ Same-City Doorstep Delivery</span>
-            <span className="marquee-dot">•</span>
-            <span>🛡️ Doorstep Inspection on Returns & Instant Refunds</span>
-            <span className="marquee-dot">•</span>
-            <span>🛍️ Pathani Mohalla • Ghanta Ghar • Nuri Nagar • Civil Lines</span>
-            <span className="marquee-dot">•</span>
-            <span>🛵 Supporting Local Dukaandaars & Artisans</span>
-            <span className="marquee-dot">•</span>
-          </div>
-          <div className="marquee-3d-group" aria-hidden="true">
-            <span>🏪 Local Shops of Damoh Directly on Your Mobile</span>
-            <span className="marquee-dot">•</span>
-            <span>📍 Dual Search: "My Area" & "Entire Damoh"</span>
-            <span className="marquee-dot">•</span>
-            <span>⚡ Same-City Doorstep Delivery</span>
-            <span className="marquee-dot">•</span>
-            <span>🛡️ Doorstep Inspection on Returns & Instant Refunds</span>
-            <span className="marquee-dot">•</span>
-            <span>🛍️ Pathani Mohalla • Ghanta Ghar • Nuri Nagar • Civil Lines</span>
-            <span className="marquee-dot">•</span>
-            <span>🛵 Supporting Local Dukaandaars & Artisans</span>
-            <span className="marquee-dot">•</span>
-          </div>
-        </div>
-      </section>
-      <section className="section section-products">
-        <div className="section-heading"><div><span className="eyebrow">📍 Nearby Shops in Damoh</span><h2>Local Products <em>Delivered.</em></h2></div><Link to="/shop" className="quiet-link">Explore all shops →</Link></div>
-        <ProductGrid products={(products.data ?? []).slice(0, 8)} loading={products.loading} error={products.error} reload={products.reload} />
-      </section>
-      <section className="story-band">
-        <div className="story-band-mark"><img src="/images/esakhi-logo-transparent.png" alt="" /></div>
-        <div><span className="eyebrow">More than a purchase</span><h2>Every order helps<br />a story <em>continue.</em></h2><p>When you choose eSakhi, you celebrate skill, support a community, and help handmade traditions find a place in modern homes.</p><Link to="/our-story" className="button button-light">Read our story <span>→</span></Link></div>
-        <div className="story-band-side"><span>01</span><span>Skill</span><span>02</span><span>Community</span><span>03</span><span>Independence</span></div>
-      </section>
-      <section className="service-strip">
-        <span className="service-icon" aria-hidden="true">⌖</span>
-        <div><strong>{service.data?.configured ? `Serving ${service.data.city ?? 'your community'}` : 'Local, thoughtful fulfilment'}</strong><span>{service.data?.configured ? 'See service and payment options at checkout.' : 'Service area and ordering options are being configured.'}</span></div>
-        {service.error && <span className="service-error" title={service.error}>Service details unavailable</span>}
-      </section>
-    </>
-  );
-}
-
-function ShopPage(): ReactNode {
-  const [params, setParams] = useSearchParams();
-  const page = Number(params.get('page') || '1');
-  const [search, setSearch] = useState(params.get('q') || '');
-  const categoryId = params.get('categoryId') || '';
-  const subcategoryId = params.get('subcategoryId') || '';
-  const sort = params.get('sort') || 'newest';
-  const categories = useLoad(() => api.categories());
-  const { searchScope, setSearchScope, selectedLocality } = useBazaar();
-  const query = new URLSearchParams({ page: String(page), limit: '20' });
-  if (categoryId) query.set('categoryId', categoryId);
-  if (subcategoryId) query.set('subcategoryId', subcategoryId);
-  if (search.trim()) query.set('q', search.trim());
-  if (sort) query.set('sort', sort);
-  const result = useLoad(() => api.products(query), [page, categoryId, subcategoryId, search, sort]);
-  const selectedCategory = categories.data?.find((category) => category.categoryId === categoryId);
-  const selectedSubcategory = selectedCategory?.subcategories.find((subcategory) => subcategory.subcategoryId === subcategoryId);
-  const updateFilters = (updates: { categoryId?: string; subcategoryId?: string; sort?: string; q?: string }) => {
-    setParams((previous) => {
-      const next = new URLSearchParams(previous);
-      if (updates.categoryId !== undefined) {
-        if (updates.categoryId) next.set('categoryId', updates.categoryId); else next.delete('categoryId');
-        next.delete('subcategoryId');
-      }
-      if (updates.subcategoryId !== undefined) {
-        if (updates.subcategoryId) next.set('subcategoryId', updates.subcategoryId); else next.delete('subcategoryId');
-      }
-      if (updates.sort !== undefined) {
-        if (updates.sort) next.set('sort', updates.sort); else next.delete('sort');
-      }
-      if (updates.q !== undefined) {
-        if (updates.q.trim()) next.set('q', updates.q.trim()); else next.delete('q');
-      }
-      next.delete('page');
-      return next;
-    });
-  };
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const urlQ = params.get('q') || '';
-      if (search.trim() !== urlQ.trim()) {
-        updateFilters({ q: search });
-      }
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [search]);
-  return (
-    <div className="page-container">
-      <PageIntro eyebrow="Damoh Local Marketplace" title="Nearby Shops & Products" description="Discover products from local shops in your mohalla or across Entire Damoh. Closer shops appear higher." />
-      
-      {/* Scope Status & Proximity Banner */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderRadius: '12px', background: searchScope === 'my_area' ? '#F1F5F9' : '#F8FAFC', border: '1.5px solid #C084FC', color: '#1E1B4B', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700 }}>
-          <span>{searchScope === 'my_area' ? '🏠 My Area:' : '🌐 Entire City:'}</span>
-          <span style={{ color: '#1E1B4B' }}>
-            {searchScope === 'my_area'
-              ? `Showing shops in ${selectedLocality.name} (Nearest First)`
-              : 'Showing all shops across Entire Damoh (Sorted by distance)'}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={() => setSearchScope(searchScope === 'my_area' ? 'entire_damoh' : 'my_area')}
-          style={{ background: '#A3E635', color: '#1E1B4B', border: '1px solid #84CC16', borderRadius: '8px', padding: '6px 14px', fontWeight: 800, fontSize: '12px', cursor: 'pointer', boxShadow: '0 2px 6px rgba(163, 230, 53, 0.25)' }}
-        >
-          {searchScope === 'my_area' ? 'Search Entire Damoh ↗' : `Switch to My Area (${selectedLocality.name})`}
-        </button>
-      </div>
-
-      {categories.error && <div className="section-state"><Notice tone="error">{categories.error}</Notice><button className="button button-outline" onClick={() => void categories.reload()}>Retry categories</button></div>}
-
-      <nav className="breadcrumbs shop-breadcrumbs" aria-label="Breadcrumb">
-        <Link to="/shop">Shop</Link>
-        {selectedCategory && <><span>/</span><Link to={`/shop?categoryId=${encodeURIComponent(selectedCategory.categoryId)}`}>{selectedCategory.categoryName}</Link></>}
-        {selectedSubcategory && <><span>/</span><span>{selectedSubcategory.subcategoryName}</span></>}
-      </nav>
-      <div className="shop-toolbar">
-        <label className="field shop-filter"><span>Main category</span><select value={categoryId} onChange={(event) => updateFilters({ categoryId: event.target.value })}><option value="">All categories</option>{(categories.data ?? []).map((category) => <option key={category.categoryId} value={category.categoryId}>{category.categoryName}</option>)}</select></label>
-        <label className="field shop-filter"><span>Subcategory</span><select value={subcategoryId} disabled={!selectedCategory} onChange={(event) => updateFilters({ subcategoryId: event.target.value })}><option value="">All subcategories</option>{(selectedCategory?.subcategories ?? []).map((subcategory) => <option key={subcategory.subcategoryId} value={subcategory.subcategoryId}>{subcategory.subcategoryName}</option>)}</select></label>
-        <label className="field shop-filter"><span>Sort by</span><select value={sort} onChange={(event) => updateFilters({ sort: event.target.value })}><option value="newest">Newest listings</option><option value="price_asc">Price: low to high</option><option value="price_desc">Price: high to low</option></select></label>
-        <label className="search-field shop-search"><span className="sr-only">Search products by name</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search products in Damoh" /><span aria-hidden="true">⌕</span></label>
-      </div>
-      <ProductGrid products={result.data?.data ?? []} loading={result.loading} error={result.error} reload={result.reload} emptyTitle={selectedSubcategory ? `No approved products in ${selectedSubcategory.subcategoryName}` : selectedCategory ? `No approved products in ${selectedCategory.categoryName}` : 'No approved products yet'} />
-      {result.data?.pagination && result.data.pagination.totalPages > 1 && <Pagination page={result.data.pagination.page} pages={result.data.pagination.totalPages} onChange={(next) => setParams((previous) => { const params = new URLSearchParams(previous); params.set('page', String(next)); return params; })} />}
-    </div>
-  );
-}
-
 function Pagination({ page, pages, onChange }: { page: number; pages: number; onChange: (page: number) => void }): ReactNode {
   return <div className="pagination"><button type="button" className="button button-outline" disabled={page <= 1} onClick={() => onChange(page - 1)}>Previous</button><span>Page {page} of {pages}</span><button type="button" className="button button-outline" disabled={page >= pages} onClick={() => onChange(page + 1)}>Next</button></div>;
-}
-
-function ProductPage(): ReactNode {
-  const { slug = '' } = useParams();
-  const product = useLoad(() => api.product(slug), [slug]);
-  const { add } = useCart();
-  const navigate = useNavigate();
-  const { isShopOpen, getShopDistance, setClosedShopModalProduct, getShopHours } = useBazaar();
-  const [quantity, setQuantity] = useState(1);
-  const [variantId, setVariantId] = useState('');
-  const [activeImageIdx, setActiveImageIdx] = useState(0);
-  const item = product.data;
-
-  // Auto-select first available variant when product loads
-  useEffect(() => {
-    if (item?.variants && item.variants.length > 0 && !variantId) {
-      const firstAvailable = item.variants.find((v) => v.stock > 0) || item.variants[0];
-      if (firstAvailable?._id) {
-        setVariantId(firstAvailable._id);
-      }
-    }
-    setActiveImageIdx(0);
-  }, [item?._id]);
-
-  const variant = item?.variants?.find((option) => option._id === variantId);
-  const stock = variant?.stock ?? (item?.variants?.length
-    ? item.variants.reduce((total, option) => total + option.stock, 0)
-    : item?.stock ?? 0);
-
-  const isBangleItem = /bangle|chudi|kada|kangan/i.test(`${item?.name || ''} ${item?.productType || ''}`);
-
-  // Extract clean display label for a variant (excluding internal SellingPrice / MRP keys)
-  const getVariantCleanLabel = (opt: { attributes?: Record<string, string>; sku?: string }, idx?: number) => {
-    const entries = Object.entries(opt.attributes ?? {}).filter(
-      ([k]) => k !== 'SellingPrice' && k !== 'MRP' && k !== 'price' && k !== 'mrp'
-    );
-    if (entries.length > 0) {
-      const rawLabel = entries.map(([, v]) => v).join(' · ');
-      // Upgrade legacy Pack labels on Bangle items into proper Indian Bangle sizes
-      if (isBangleItem && rawLabel === 'Free Size' && idx === 0) return 'Size 2.4 / 2.6 (Medium-Large Pair)';
-      if (isBangleItem && rawLabel === 'Single (1 Pc)' && idx === 1) return 'Size 2.8 (XL Pair)';
-      return rawLabel;
-    }
-    return opt.sku || 'Standard';
-  };
-
-  // Determine active dimension title (e.g. "Bangle Size", "Size", "Weight", "Pack")
-  const variantDimensionTitle = useMemo(() => {
-    if (isBangleItem) return 'Select Bangle Size & Set';
-    const firstVar = item?.variants?.[0];
-    if (!firstVar?.attributes) return 'Select Size / Option';
-    const key = Object.keys(firstVar.attributes).find(
-      (k) => k !== 'SellingPrice' && k !== 'MRP' && k !== 'price' && k !== 'mrp'
-    );
-    return key ? `Select ${key.replace(/_/g, ' ')}` : 'Select Size / Option';
-  }, [item?.variants, isBangleItem]);
-
-  // Dynamic price & MRP based on selected variant
-  const activePricePaise = useMemo(() => {
-    const varPrice = variant?.attributes?.SellingPrice ? Number(variant.attributes.SellingPrice) : 0;
-    if (varPrice > 0) return Math.round(varPrice * 100);
-    return item?.pricePaise ?? 0;
-  }, [variant, item?.pricePaise]);
-
-  const activeMrpPaise = useMemo(() => {
-    const varMrp = variant?.attributes?.MRP ? Number(variant.attributes.MRP) : 0;
-    if (varMrp > 0) return Math.round(varMrp * 100);
-    return (item as any)?.printedUnitMrpPaise ?? 0;
-  }, [variant, item]);
-
-  const discountPct = useMemo(() => {
-    if (activeMrpPaise > activePricePaise && activePricePaise > 0) {
-      return Math.round(((activeMrpPaise - activePricePaise) / activeMrpPaise) * 100);
-    }
-    return 0;
-  }, [activePricePaise, activeMrpPaise]);
-
-  // Parse description into clean story text + deduplicated Meesho-style Specification Table
-  const parsedDetails = useMemo(() => {
-    const raw = item?.description || '';
-    const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
-    const storyLines: string[] = [];
-    const specsMap = new Map<string, string>();
-    const isJewel = isBangleItem || item?.subcategoryId === 'jewellery-accessories' || /jewel|necklace|earring|jhumka|ring/i.test(item?.name || '');
-
-    for (const line of lines) {
-      if (line.toLowerCase() === 'product specifications:' || line.toLowerCase() === 'key highlights:') {
-        continue;
-      }
-      if (line.startsWith('•') || line.startsWith('-')) {
-        const clean = line.replace(/^[•\-]\s*/, '').trim();
-        const colonIdx = clean.indexOf(':');
-        if (colonIdx > 0) {
-          const rawKey = clean.slice(0, colonIdx).trim();
-          let rawVal = clean.slice(colonIdx + 1).trim();
-          // Skip empty or meaningless "no" values
-          if (!rawVal || rawVal.toLowerCase() === 'no' || rawVal.toLowerCase() === 'no (net qty: 1)') {
-            continue;
-          }
-          // Normalize duplicate keys so auto-write + submit specs never duplicate
-          let normKey = rawKey;
-          if (/available .* options|available bangle/i.test(rawKey)) {
-            normKey = isBangleItem ? 'Available Bangle Sizes' : 'Available Options';
-            if (isBangleItem && /free size.*single/i.test(rawVal)) {
-              rawVal = 'Size 2.4, 2.6, 2.8 (₹200 / Pair)';
-            }
-          } else if (/material\s*\/\s*(main\s*)?ingredient|base metal/i.test(rawKey)) {
-            normKey = isJewel ? 'Base Metal & Material' : 'Material';
-            if (/^steal jewel$/i.test(rawVal)) {
-              rawVal = 'Silver-Plated Stainless Steel & Brass Alloy';
-            }
-          } else if (/pattern\s*\/\s*speciality|speciality\s*\/\s*type|stone\s*\/\s*pearl/i.test(rawKey)) {
-            normKey = isJewel ? 'Stone & Craft Work' : 'Pattern & Craft Type';
-            if (/^pearl bangle$/i.test(rawVal)) {
-              rawVal = 'Pearl & Multicolor AD Crystal Stone Studded';
-            }
-          } else if (/usage\s*\/\s*shelf life|shelf life\s*\/\s*occasion|plating/i.test(rawKey)) {
-            normKey = item?.categoryId === 'food-items' ? 'Shelf Life' : isJewel ? 'Plating & Occasion' : 'Occasion & Styling';
-          } else if (/pack info|pack details|pack contains/i.test(rawKey)) {
-            normKey = 'Pack Contains (In the Box)';
-          } else if (/net quantity/i.test(rawKey) && isBangleItem) {
-            normKey = 'Net Quantity & Weight';
-            rawVal = 'Pair of 2 Bangles (1 Pair) · 150g';
-          }
-          specsMap.set(normKey, rawVal);
-        } else if (clean && !storyLines.includes(clean)) {
-          storyLines.push(clean);
-        }
-      } else if (!storyLines.includes(line)) {
-        storyLines.push(line);
-      }
-    }
-
-    if (isBangleItem && !specsMap.has('Pack Contains (In the Box)')) {
-      specsMap.set('Pack Contains (In the Box)', 'Pair of 2 Bangles (1 Pair)');
-    }
-
-    return {
-      story: storyLines.join(' '),
-      specs: Array.from(specsMap.entries()),
-    };
-  }, [item?.description, item?.subcategoryId, item?.categoryId, item?.name, isBangleItem]);
-
-  const locality = item ? resolveShopLocality(item.sellerName) : null;
-  const distance = locality ? getShopDistance(locality.name) : 1.2;
-  const open = item ? isShopOpen(item.sellerName) : true;
-  const hours = item ? getShopHours(item.sellerName) : { openTime: '09:30', closeTime: '20:30', openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] };
-
-  if (product.loading) return <div className="page-container"><Loading /></div>;
-  if (product.error || !item) return <div className="page-container"><Notice tone="error">{product.error || 'Product not found.'}</Notice><Link to="/shop" className="button button-outline">Back to shop</Link></div>;
-
-  const images = item.imageUrls?.length ? item.imageUrls : [];
-  const mainImage = images[activeImageIdx] || images[0];
-
-  return (
-    <div className="page-container product-detail">
-      <div className="breadcrumbs"><Link to="/shop">Shop</Link><span>/</span><Link to={`/shop?categoryId=${encodeURIComponent(item.categoryId)}`}>{item.categoryName}</Link><span>/</span><Link to={`/shop?categoryId=${encodeURIComponent(item.categoryId)}&subcategoryId=${encodeURIComponent(item.subcategoryId)}`}>{item.subcategoryName}</Link></div>
-      <div className="detail-grid" style={{ alignItems: 'start' }}>
-        {/* LEFT: MEESHO-STYLE MAIN IMAGE + CLICKABLE THUMBNAILS */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ borderRadius: '18px', overflow: 'hidden', border: '1.5px solid #e2e8f0', background: '#ffffff', aspectRatio: '1 / 1', maxHeight: '460px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            {mainImage ? (
-              <ProductImageWithFallback
-                key={mainImage}
-                src={resolveProductImageUrl(mainImage)}
-                alt={item.name}
-                name={item.name}
-                category={item.categoryName}
-              />
-            ) : (
-              <div className="detail-placeholder"><img src="/images/esakhi-logo-transparent.png" alt="" /><span>Product image coming soon</span></div>
-            )}
-          </div>
-          {images.length > 1 && (
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              {images.map((img, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setActiveImageIdx(idx)}
-                  style={{
-                    width: '72px',
-                    height: '72px',
-                    borderRadius: '12px',
-                    overflow: 'hidden',
-                    border: activeImageIdx === idx ? '2.5px solid #3C1E70' : '1.5px solid #cbd5e1',
-                    padding: 0,
-                    background: '#fff',
-                    cursor: 'pointer',
-                    boxShadow: activeImageIdx === idx ? '0 0 0 2px rgba(60,30,112,0.15)' : 'none',
-                  }}
-                >
-                  <img
-                    src={resolveProductImageUrl(img)}
-                    alt={`${item.name} view ${idx + 1}`}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* RIGHT: PRODUCT TITLE, PRICE, INTERACTIVE SIZE PILLS & SPECS */}
-        <div className="detail-copy">
-          <span className="eyebrow">{item.categoryName} · {item.subcategoryName}</span>
-          <h1 style={{ textTransform: 'capitalize', marginBottom: '6px' }}>
-            {item.name}
-            {item.minOrderQuantity && item.minOrderQuantity > 1 ? ` (Pack of ${item.minOrderQuantity})` : ''}
-          </h1>
-
-          {/* Price + MRP + Discount Badge */}
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap', margin: '8px 0 14px' }}>
-            <span className="detail-price" style={{ margin: 0 }}>
-              {formatMoney(activePricePaise)}
-            </span>
-            {activeMrpPaise > activePricePaise && (
-              <>
-                <span style={{ fontSize: '1.05rem', color: '#94a3b8', textDecoration: 'line-through', fontWeight: 600 }}>
-                  {formatMoney(activeMrpPaise)}
-                </span>
-                <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#15803d', background: '#dcfce7', padding: '3px 8px', borderRadius: '999px' }}>
-                  {discountPct}% OFF
-                </span>
-              </>
-            )}
-            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#475569', background: '#f1f5f9', padding: '3px 9px', borderRadius: '999px' }}>
-              🚚 ₹15 Flat Local Delivery
-            </span>
-          </div>
-
-          {/* Interactive Meesho-Style Size / Weight / Pack Pill Selector */}
-          {(item.variants?.length ?? 0) > 0 && (
-            <div style={{ margin: '14px 0', padding: '14px 16px', borderRadius: '14px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#1e293b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '10px' }}>
-                {variantDimensionTitle}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                {item.variants?.map((option, idx) => {
-                  const label = getVariantCleanLabel(option, idx);
-                  const isSelected = variantId === option._id;
-                  const outOfStock = option.stock <= 0;
-                  return (
-                    <button
-                      key={option._id}
-                      type="button"
-                      disabled={outOfStock}
-                      onClick={() => setVariantId(option._id)}
-                      style={{
-                        padding: '8px 16px',
-                        borderRadius: '999px',
-                        border: isSelected ? '2px solid #3C1E70' : '1.5px solid #cbd5e1',
-                        background: isSelected ? '#f3e8ff' : outOfStock ? '#f1f5f9' : '#ffffff',
-                        color: isSelected ? '#3C1E70' : outOfStock ? '#94a3b8' : '#1e293b',
-                        fontWeight: 800,
-                        fontSize: '0.88rem',
-                        cursor: outOfStock ? 'not-allowed' : 'pointer',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      {label}
-                      {outOfStock ? ' (Out of Stock)' : ''}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <p className={stock > 0 ? 'stock-note' : 'stock-note unavailable'} style={{ margin: '8px 0' }}>
-            {stock > 0 ? `✓ In Stock (${stock} units ready for Damoh dispatch)` : 'Out of stock'}
-          </p>
-
-          {stock > 0 && (
-            <div className="detail-buy" style={{ margin: '12px 0 18px' }}>
-              <label className="quantity-control">
-                <span className="sr-only">Quantity</span>
-                <button onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="Decrease quantity">−</button>
-                <input value={quantity} type="number" min="1" max={Math.min(stock, 99)} onChange={(event) => setQuantity(Math.max(1, Math.min(stock, Number(event.target.value) || 1)))} />
-                <button onClick={() => setQuantity(Math.min(stock, 99, quantity + 1))} aria-label="Increase quantity">+</button>
-              </label>
-              <button
-                className="button"
-                disabled={(item.variants?.length ?? 0) > 0 && !variantId}
-                onClick={() => {
-                  if (!open) {
-                    setClosedShopModalProduct({
-                      ...item,
-                      shopLocality: locality?.name || 'Damoh',
-                      distanceKm: distance,
-                      isStoreOpen: false,
-                      operatingHours: hours,
-                    });
-                    return;
-                  }
-                  add(item, quantity, variantId || undefined);
-                  navigate('/cart');
-                }}
-              >
-                {!open ? `Shop Closed (${hours.openTime})` : 'Add to cart'}
-              </button>
-              <button
-                className="button button-outline"
-                disabled={(item.variants?.length ?? 0) > 0 && !variantId}
-                onClick={() => {
-                  if (!open) {
-                    setClosedShopModalProduct({
-                      ...item,
-                      shopLocality: locality?.name || 'Damoh',
-                      distanceKm: distance,
-                      isStoreOpen: false,
-                      operatingHours: hours,
-                    });
-                    return;
-                  }
-                  navigate('/checkout', { state: { buyNow: { product: item, quantity, ...(variantId ? { variantId } : {}) } } });
-                }}
-              >
-                {!open ? 'Notice / Hours' : 'Buy now'}
-              </button>
-            </div>
-          )}
-
-          {/* Seller Badge */}
-          <p className="detail-seller" style={{ padding: '10px 14px', borderRadius: '12px', background: '#f8fafc', border: '1px solid #e2e8f0', margin: '0 0 14px' }}>
-            Sold by: <strong>{item.sellerName || 'Local Shop'}</strong> ({locality?.name}, ~{distance} km away)
-          </p>
-
-          {/* Closed Shop Warning Banner */}
-          {!open && (
-            <div style={{ padding: '12px 14px', borderRadius: '12px', background: '#fff1f2', border: '1.5px solid #fecdd3', color: '#9f1239', margin: '12px 0', fontSize: '13px' }}>
-              <div style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span>🔴 Shop is Currently Closed</span>
-              </div>
-              <div style={{ marginTop: '4px', fontSize: '12px', color: '#881337', lineHeight: 1.4 }}>
-                <strong>{item.sellerName || 'This shop'}</strong> is not accepting immediate orders right now.
-                Operating Hours: <strong>{hours.openTime} – {hours.closeTime}</strong> ({hours.openDays.join(', ')}).
-                <br />You can review products now and place your order when the shopkeeper opens!
-              </div>
-            </div>
-          )}
-
-          {/* Structured Meesho-Style Product Details & Specifications Card */}
-          <div style={{ padding: '16px', borderRadius: '14px', background: '#ffffff', border: '1px solid #e2e8f0', marginTop: '12px' }}>
-            <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '10px' }}>
-              Product Details & Specifications
-            </div>
-            {parsedDetails.story && (
-              <p style={{ fontSize: '0.92rem', color: '#334155', lineHeight: 1.6, margin: '0 0 12px' }}>
-                {parsedDetails.story}
-              </p>
-            )}
-            {parsedDetails.specs.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', borderTop: '1px solid #f1f5f9', paddingTop: '12px' }}>
-                {parsedDetails.specs.map(([key, val]) => (
-                  <div key={key} style={{ fontSize: '0.84rem' }}>
-                    <span style={{ color: '#64748b', fontWeight: 600, display: 'block', fontSize: '0.75rem' }}>{key}</span>
-                    <span style={{ color: '#0f172a', fontWeight: 700 }}>{val}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="detail-promise" style={{ marginTop: '14px' }}><span>Fast Damoh delivery</span><span>Doorstep inspection on delivery & returns</span></div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function StoryPage(): ReactNode {
-  return (
-    <div className="story-page">
-      <section className="story-hero"><div className="story-hero-logo"><img src="/images/esakhi-logo-transparent.png" alt="eSakhi — Handmade by women, made for you" /></div><div><span className="eyebrow">The people behind every piece</span><h1>From her hands<br />to your <em>heart.</em></h1><p>Every handmade product carries a story of courage, creativity, and independence.</p></div></section>
-      <article className="story-article">
-        <div className="story-article-aside"><span className="story-aside-mark">✿</span><span>Made together,<br />with care.</span></div>
-        <div className="story-article-copy"><p className="story-lead">Meet Sita, a woman from a small town in Madhya Pradesh. Like many women in her community, she had creative skills but limited opportunities to earn an income of her own.</p><p>Her journey changed when she joined a Self-Help Group with other women in her community. Together, they began making beautiful bangles, jewellery, and traditional dupattas using their skills, patience, and creativity.</p><p>Initially, reaching customers beyond their local neighbourhood was difficult. Their products were made with care, but finding the right market was a challenge.</p><p>With the support of her group, Sita continued improving her craft and learning how to present and sell her products. Every order became a reason to feel proud, and every sale brought her one step closer to financial independence.</p><p>Today, her work represents more than handmade products. It represents the strength of women working together, supporting their families, preserving traditional skills, and building a brighter future.</p></div>
-      </article>
-      <section className="story-quote"><span className="eyebrow">The story behind every purchase</span><blockquote>“When you buy from eSakhi, you are not simply buying a product. You are appreciating a woman's skill, supporting a community, and helping handmade traditions find a place in modern homes.”</blockquote><Link to="/shop" className="button">Explore the collection <span>→</span></Link></section>
-    </div>
-  );
 }
 
 function ServiceAreaPage(): ReactNode {
@@ -1353,939 +511,6 @@ function ServiceAreaPage(): ReactNode {
   );
 }
 
-function HelpPage(): ReactNode {
-  const service = useLoad(() => api.serviceArea());
-  const data = service.data;
-  const policies = Object.entries(data?.policies ?? {}).filter(([, content]) => content.trim());
-
-  return (
-    <div className="page-container">
-      <PageIntro eyebrow="We're here to help" title="Help & policies" description="Contact details and store policies are shown only when configured by an administrator." />
-      {service.loading ? <Loading label="Loading help information…" /> : service.error ? (
-        <><Notice tone="error">{service.error}</Notice><button className="button button-outline" onClick={() => void service.reload()}>Retry</button></>
-      ) : data ? (
-        <div className="help-content">
-          <section className="panel">
-            <h2>Contact</h2>
-            {data.phone && <p><strong>Phone:</strong> {data.phone}</p>}
-            {data.whatsapp && <p><strong>WhatsApp:</strong> {data.whatsapp}</p>}
-            {data.address && <p><strong>Address:</strong> {data.address}</p>}
-            {!data.phone && !data.whatsapp && !data.address && <p>Contact information has not been configured yet.</p>}
-          </section>
-          <section className="panel">
-            <h2>Store policies</h2>
-            {policies.length ? (
-              <div className="policy-list">
-                {policies.map(([name, content]) => (
-                  <article key={name}>
-                    <h3>{name.replace(/[_-]/g, ' ')}</h3>
-                    <p>{content}</p>
-                  </article>
-                ))}
-              </div>
-            ) : <p>Store policies have not been published yet.</p>}
-          </section>
-        </div>
-      ) : null}
-      <p className="service-area-footnote"><Link className="quiet-link" to="/service-area">View current service-area settings</Link></p>
-    </div>
-  );
-}
-
-function formatE164(phone: string): string {
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length === 10) return `+91${digits}`;
-  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
-  if (phone.trim().startsWith('+')) return `+${digits}`;
-  return `+91${digits}`;
-}
-
-function SignInPage(): ReactNode {
-  const { setSession, user, reloadUser } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [phone, setPhone] = useState('');
-  const [code, setCode] = useState('');
-  const [requested, setRequested] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    void api.discovery().catch(() => {});
-  }, []);
-
-  const signInState = location.state as { from?: string; checkoutState?: unknown } | null;
-  if (user) return <div className="page-container narrow"><Notice tone="success">You are signed in as {user.name || user.phone}.</Notice><Link to={workspacePathForRole(user.role)} className="button">Continue to your workspace</Link></div>;
-
-  const submitPhone = (event: FormEvent) => {
-    event.preventDefault();
-    setError('');
-    try {
-      const formattedNumber = formatE164(phone);
-      if (!/^\+91[6-9]\d{9}$/.test(formattedNumber)) {
-        throw new Error('Please enter a valid 10-digit Indian mobile number.');
-      }
-      setRequested(true);
-      void api.sendOtp(formattedNumber).catch(() => {});
-    } catch (cause) {
-      setError(displayError(cause));
-    }
-  };
-
-  const submitCode = async (event: FormEvent) => {
-    event.preventDefault();
-    setLoading(true);
-    setError('');
-    try {
-      const formattedNumber = formatE164(phone);
-      const session = await api.verifyOtp(formattedNumber, code);
-      const token = session.token || session.accessToken;
-      if (token) {
-        localStorage.setItem('token', token);
-      }
-      setSession(session.user, token);
-      void reloadUser().catch(() => {});
-      navigate(signInState?.from || '/', { replace: true, state: signInState?.checkoutState });
-    } catch (cause) {
-      setError(displayError(cause));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="auth-layout">
-      <div className="auth-art">
-        <img src="/images/esakhi-logo-transparent.png" alt="" />
-        <span>Handmade by women,<br />made for you.</span>
-      </div>
-      <section className="auth-card">
-        <span className="eyebrow">Welcome to eSakhi</span>
-        <h1>{requested ? 'Enter your code.' : 'A little care goes a long way.'}</h1>
-        <p>{requested ? 'Enter the six-digit verification code (Dev OTP: 246810).' : 'Sign in with your Indian mobile number to see your orders and check out.'}</p>
-        {error && <Notice tone="error">{error}</Notice>}
-        {!requested ? (
-          <form onSubmit={(event) => void submitPhone(event)} className="stack-form">
-            <label className="field">
-              <span>Mobile number</span>
-              <input autoComplete="tel" inputMode="tel" required value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+91 98765 43210" />
-            </label>
-            <button className="button" disabled={loading}>{loading ? 'Requesting…' : 'Send verification code'}</button>
-          </form>
-        ) : (
-          <form onSubmit={(event) => void submitCode(event)} className="stack-form">
-            <label className="field">
-              <span>Six-digit code</span>
-              <input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} placeholder="246810" />
-            </label>
-            <button className="button" disabled={loading}>{loading ? 'Verifying…' : 'Verify and continue'}</button>
-            <button className="text-button" type="button" onClick={() => { setRequested(false); setCode(''); }}>Use another number</button>
-          </form>
-        )}
-        <small>New here? Your customer account is created securely after successful phone verification.</small>
-        <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #e2e8f0', display: 'grid', gap: '0.5rem' }}>
-          <small style={{ fontWeight: 700, color: '#64748b' }}>Dev Quick Access:</small>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="button button-small button-outline"
-              onClick={() => {
-                setPhone('9876543210');
-                setCode('246810');
-                setRequested(true);
-              }}
-            >
-              Demo Seller (9876543210)
-            </button>
-            <button
-              type="button"
-              className="button button-small button-outline"
-              onClick={() => {
-                setPhone('9111176530');
-                setCode('246810');
-                setRequested(true);
-              }}
-            >
-              Maitri SHG (9111176530)
-            </button>
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function CartPage(): ReactNode {
-  const { lines, setQuantity, remove, syncProduct } = useCart();
-  const { isShopOpen, getShopHours } = useBazaar();
-  const signature = lines.map((line) => line.product.slug).join('|');
-  const currentProducts = useLoad(async () => Promise.all(lines.map(async (line) => {
-    try { return { key: productKey(line), product: await api.product(line.product.slug), error: '' }; }
-    catch (cause) { return { key: productKey(line), product: null, cause, error: displayError(cause) }; }
-  })), [signature]);
-  useEffect(() => {
-    if (!currentProducts.data) return;
-    for (const entry of currentProducts.data) syncProduct(entry.key, entry.product, entry.cause instanceof ApiError && entry.cause.status === 404);
-  }, [currentProducts.data, syncProduct]);
-  const subtotal = lines.reduce((sum, line) => {
-    const fresh = currentProducts.data?.find((entry) => entry.key === productKey(line))?.product;
-    return sum + (fresh?.pricePaise ?? line.product.pricePaise) * line.quantity;
-  }, 0);
-  const hasClosedShopItems = lines.some((l) => !isShopOpen(l.product.sellerName));
-
-  return (
-    <div className="page-container">
-      <PageIntro eyebrow="Your selection" title="Your bag" description="Your total is confirmed by Bazaar to Home when you place your order." />
-      {!lines.length ? (
-        <EmptyState title="Your bag is waiting for something from the bazaar">
-          <Link to="/shop" className="button">Explore local shops</Link>
-        </EmptyState>
-      ) : (
-        <div className="cart-layout">
-          <div className="cart-list">
-            {currentProducts.loading && <Loading label="Checking current product details…" />}
-            {lines.map((line) => {
-              const refreshed = currentProducts.data?.find((entry) => entry.key === productKey(line));
-              const displayProduct = refreshed?.product ?? line.product;
-              const failed = Boolean(refreshed && !refreshed.product);
-              const unavailable = line.unavailable;
-              const open = isShopOpen(displayProduct.sellerName);
-              const hours = getShopHours(displayProduct.sellerName);
-
-              return (
-                <article key={productKey(line)} className="cart-item">
-                  <Link to={`/products/${displayProduct.slug}`} className="cart-thumb">
-                    {displayProduct.imageUrls[0] ? <img src={resolveProductImageUrl(displayProduct.imageUrls[0])} alt="" /> : <img src="/images/esakhi-logo-transparent.png" alt="" />}
-                  </Link>
-                  <div className="cart-item-info">
-                    <span className="product-category">{displayProduct.category}</span>
-                    <Link to={`/products/${displayProduct.slug}`} className="product-name">
-                      {displayProduct.name}{displayProduct.minOrderQuantity && displayProduct.minOrderQuantity > 1 ? ` (Pack of ${displayProduct.minOrderQuantity})` : ''}
-                    </Link>
-                    <span style={{ fontSize: '12px', color: '#1E1B4B', fontWeight: 700 }}>🏪 {displayProduct.sellerName || 'Local Shop'}</span>
-                    <span>{formatMoney(displayProduct.pricePaise)}</span>
-                    {!open && (
-                      <span className="stock-note" style={{ color: '#dc2626', fontWeight: 700, background: '#fee2e2', padding: '2px 8px', borderRadius: '6px', display: 'inline-block', width: 'fit-content' }}>
-                        🔴 Shop Closed • Opens {hours.openTime}
-                      </span>
-                    )}
-                    {unavailable && <span className="stock-note unavailable">No longer available — remove to continue.</span>}
-                    {failed && !unavailable && <span className="stock-note unavailable">{refreshed?.error || 'Could not refresh product details.'}</span>}
-                  </div>
-                  <div className="cart-quantity">
-                    <button onClick={() => line.quantity > 1 ? setQuantity(productKey(line), line.quantity - 1) : remove(productKey(line))} aria-label="Decrease quantity">−</button>
-                    <span>{line.quantity}</span>
-                    <button onClick={() => setQuantity(productKey(line), Math.min(99, line.quantity + 1))} aria-label="Increase quantity">+</button>
-                  </div>
-                  <strong>{formatMoney(displayProduct.pricePaise * line.quantity)}</strong>
-                  <button className="remove-button" onClick={() => remove(productKey(line))} aria-label={`Remove ${displayProduct.name}`}>×</button>
-                </article>
-              );
-            })}
-          </div>
-          <aside className="summary-card">
-            <span className="eyebrow">Order summary</span>
-            <div><span>Estimated subtotal</span><strong>{formatMoney(subtotal)}</strong></div>
-            <small>Final price, delivery fee, stock and payment options are checked by the server at checkout.</small>
-            
-            {hasClosedShopItems && (
-              <div style={{ padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecdd3', borderRadius: '10px', color: '#991b1b', fontSize: '12px', margin: '10px 0', lineHeight: 1.4 }}>
-                <strong>⚠️ Closed Shop Alert:</strong> One or more shops in your cart are currently closed. You can order once they open.
-              </div>
-            )}
-
-            {currentProducts.data?.some((entry) => !entry.product) && <Notice tone="error">Refresh current product details or remove unavailable items before continuing.</Notice>}
-            {currentProducts.data?.some((entry) => !entry.product) && <button className="button button-outline" onClick={() => void currentProducts.reload()}>Retry product check</button>}
-            <Link
-              aria-disabled={currentProducts.loading || currentProducts.data?.some((entry) => !entry.product) || hasClosedShopItems}
-              onClick={(event) => {
-                if (currentProducts.loading || currentProducts.data?.some((entry) => !entry.product) || hasClosedShopItems) {
-                  event.preventDefault();
-                }
-              }}
-              to="/checkout"
-              className={`button button-full ${currentProducts.loading || currentProducts.data?.some((entry) => !entry.product) || hasClosedShopItems ? 'button-disabled' : ''}`}
-            >
-              {hasClosedShopItems ? 'Shop Closed (Wait for opening)' : 'Continue to checkout'}
-            </Link>
-            <Link to="/shop" className="quiet-link">Continue shopping</Link>
-          </aside>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CheckoutPage(): ReactNode {
-  const { user, reloadUser } = useAuth();
-  const { lines, clear } = useCart();
-  const { isShopOpen, getShopHours } = useBazaar();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const buyNowLine = getBuyNowLine(location.state);
-  const checkoutLines = buyNowLine ? [buyNowLine] : lines;
-  const closedShopLines = checkoutLines.filter((line) => !isShopOpen(line.product.sellerName));
-  const hasClosedShopItems = closedShopLines.length > 0;
-  const service = useLoad(() => api.serviceArea());
-  type PaymentOption = 'razorpay' | 'cash' | 'doorstep_upi';
-  const [payment, setPayment] = useState<PaymentOption>('razorpay');
-  const [values, setValues] = useState({ name: user?.name ?? '' });
-  const [selectedAddressId, setSelectedAddressId] = useState(() => user?.savedAddresses?.find((address) => address.isDefault)?.id ?? user?.savedAddresses?.[0]?.id ?? '');
-  const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
-
-  const selectedAddress = user?.savedAddresses?.find((address) => (address.id ?? address._id) === selectedAddressId);
-  const addressIsServiceable = Boolean(
-    selectedAddress && (
-      !service.data?.serviceableLocalities?.length ||
-      service.data.serviceableLocalities.some((locality) =>
-        locality.postalCodes.includes(selectedAddress.postalCode) ||
-        locality.name.toLocaleLowerCase() === (selectedAddress.locality || '').toLocaleLowerCase() ||
-        locality.name.toLocaleLowerCase() === (selectedAddress.city || '').toLocaleLowerCase() ||
-        (selectedAddress.postalCode && selectedAddress.postalCode.startsWith('470'))
-      )
-    )
-  );
-
-  const subtotalPaise = checkoutLines.reduce((acc, line) => acc + line.product.pricePaise * line.quantity, 0);
-  const deliveryFeePaise = 1500; // Flat ₹15 Delivery Fee
-  const totalPaise = subtotalPaise + deliveryFeePaise;
-
-  useEffect(() => {
-    if (!user || (selectedAddressId && user.savedAddresses?.some((address) => (address.id ?? address._id) === selectedAddressId))) return;
-    const defaultAddress = user.savedAddresses?.find((address) => address.isDefault) ?? user.savedAddresses?.[0];
-    setSelectedAddressId(defaultAddress?.id ?? defaultAddress?._id ?? '');
-  }, [selectedAddressId, user]);
-
-  if (!user) {
-    return (
-      <div className="page-container narrow">
-        <PageIntro title="Sign in to continue" description="Orders are linked to your verified phone number." />
-        <Link to="/sign-in" state={{ from: '/checkout', checkoutState: location.state }} className="button">
-          Sign in
-        </Link>
-      </div>
-    );
-  }
-
-  if (!checkoutLines.length) {
-    return (
-      <div className="page-container">
-        <EmptyState title="Your bag is empty">
-          <Link to="/shop" className="button">Find something handmade</Link>
-        </EmptyState>
-      </div>
-    );
-  }
-
-  const set = (key: keyof typeof values, value: string) => setValues((current) => ({ ...current, [key]: value }));
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setError('');
-    setSubmitting(true);
-
-    if (hasClosedShopItems) {
-      const closedShop = closedShopLines[0];
-      const hours = getShopHours(closedShop.product.sellerName);
-      setError(`Cannot place order: ${closedShop.product.sellerName || 'The shop'} is currently closed. Opening time: ${hours.openTime}. Please remove items from closed shops or order during open hours.`);
-      setSubmitting(false);
-      return;
-    }
-
-    if (!selectedAddress) {
-      setError('Please choose or add a delivery address in Damoh to continue.');
-      setSubmitting(false);
-      document.querySelector('.checkout-card:nth-of-type(2)')?.scrollIntoView({ behavior: 'smooth' });
-      return;
-    }
-
-    if (!addressIsServiceable) {
-      setError('The selected delivery address is outside the Damoh delivery zone. Please choose a serviceable address.');
-      setSubmitting(false);
-      return;
-    }
-
-    const payload: Record<string, unknown> = {
-      idempotencyKey,
-      customerName: values.name.trim() || user.name || 'Customer',
-      customerPhone: normalizeIndianPhone(user.phone ?? ''),
-      fulfilmentMethod: 'delivery',
-      items: checkoutLines.map((line) => ({
-        productId: getId(line.product),
-        ...(line.variantId ? { variantId: line.variantId } : {}),
-        quantity: line.quantity,
-      })),
-      paymentMethod: payment,
-      address: {
-        name: selectedAddress.name,
-        phone: normalizeIndianPhone(selectedAddress.phone),
-        addressLine1: selectedAddress.addressLine1,
-        ...(selectedAddress.addressLine2 ? { addressLine2: selectedAddress.addressLine2 } : {}),
-        locality: selectedAddress.locality,
-        postalCode: selectedAddress.postalCode,
-        ...(selectedAddress.houseNumber ? { houseNumber: selectedAddress.houseNumber } : {}),
-        ...(selectedAddress.street ? { street: selectedAddress.street } : {}),
-        ...(selectedAddress.area ? { area: selectedAddress.area } : {}),
-        ...(selectedAddress.landmark ? { landmark: selectedAddress.landmark } : {}),
-        ...(selectedAddress.villageOrCity ? { villageOrCity: selectedAddress.villageOrCity } : {}),
-        ...(selectedAddress.district ? { district: selectedAddress.district } : {}),
-        ...(selectedAddress.city ? { city: selectedAddress.city } : {}),
-        ...(selectedAddress.state ? { state: selectedAddress.state } : {}),
-        ...(selectedAddress.latitude !== undefined && selectedAddress.latitude !== null && selectedAddress.longitude !== undefined && selectedAddress.longitude !== null
-          ? {
-            latitude: selectedAddress.latitude,
-            longitude: selectedAddress.longitude,
-            ...(selectedAddress.locationAccuracyMeters !== undefined && selectedAddress.locationAccuracyMeters !== null
-              ? { locationAccuracyMeters: selectedAddress.locationAccuracyMeters }
-              : {}),
-          }
-          : {}),
-        ...(selectedAddress.deliveryInstructions ? { deliveryInstructions: selectedAddress.deliveryInstructions } : {}),
-      },
-      ...(selectedAddress.deliveryInstructions ? { deliveryInstructions: selectedAddress.deliveryInstructions } : {}),
-    };
-
-    try {
-      const result = await api.createOrder(payload as never);
-      if (!buyNowLine) clear();
-      setIdempotencyKey(crypto.randomUUID());
-
-      if (payment === 'razorpay') {
-        await launchRazorpayPayment({
-          orderId: result.order._id,
-          orderReference: result.order.orderReference,
-          amountPaise: totalPaise,
-          customerName: values.name.trim() || user.name || 'Customer',
-          customerPhone: user.phone || '',
-          onSuccess: () => {
-            navigate(`/orders/${encodeURIComponent(result.order._id)}`, {
-              state: { paymentInstructions: result.paymentInstructions },
-            });
-          },
-          onError: (errMsg) => {
-            setError(errMsg);
-            navigate(`/orders/${encodeURIComponent(result.order._id)}`, {
-              state: { paymentInstructions: result.paymentInstructions },
-            });
-          },
-          onDismiss: () => {
-            navigate(`/orders/${encodeURIComponent(result.order._id)}`, {
-              state: { paymentInstructions: result.paymentInstructions },
-            });
-          },
-        });
-        return;
-      }
-
-      navigate(`/orders/${encodeURIComponent(result.order._id)}`, {
-        state: { paymentInstructions: result.paymentInstructions },
-      });
-    } catch (cause) {
-      setError(displayError(cause));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="page-container checkout-page-v2">
-      <div className="checkout-header-strip">
-        <div>
-          <span className="eyebrow">Bazaar to Home Secure Checkout</span>
-          <h1>Bringing the local market to your door</h1>
-          <p className="checkout-subheading">
-            Directly connecting local shops with customers across Damoh, MP.
-          </p>
-        </div>
-        <div className="checkout-trust-badges">
-          <span className="trust-badge">🔒 256-Bit SSL Encrypted</span>
-          <span className="trust-badge">🏪 Verified Local Shops</span>
-          <span className="trust-badge">🛵 Doorstep Delivery & Inspection</span>
-        </div>
-      </div>
-
-      {hasClosedShopItems && (
-        <div style={{ background: '#fef2f2', border: '1.5px solid #fecdd3', borderRadius: '14px', padding: '16px 20px', marginBottom: '20px', color: '#991b1b' }}>
-          <div style={{ fontWeight: 800, fontSize: '15px', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span>⚠️ One or More Shops Are Closed</span>
-          </div>
-          <p style={{ fontSize: '13px', margin: 0, lineHeight: 1.5 }}>
-            The following product(s) cannot be checked out for immediate delivery because the shopkeeper has toggled their store closed:
-          </p>
-          <ul style={{ margin: '8px 0 8px 20px', padding: 0, fontSize: '13px' }}>
-            {closedShopLines.map((line) => {
-              const hours = getShopHours(line.product.sellerName);
-              return (
-                <li key={getId(line.product)}>
-                  <strong>{line.product.name}</strong> from <em>{line.product.sellerName || 'Local Shop'}</em> (Opens today at {hours.openTime})
-                </li>
-              );
-            })}
-          </ul>
-          <p style={{ fontSize: '12px', margin: 0, color: '#b91c1c', fontWeight: 600 }}>
-            Please return to your bag to remove closed shop items or wait until opening hours to complete checkout.
-          </p>
-        </div>
-      )}
-
-      {service.error && <Notice tone="error">{service.error}</Notice>}
-      {service.data && !service.data.configured && (
-        <Notice tone="error">Checkout service is being configured. Please check back shortly.</Notice>
-      )}
-
-      <form className="checkout-layout-v2" onSubmit={(event) => void submit(event)}>
-        <div className="checkout-main-col">
-          {/* DOORSTEP DELIVERY ASSURANCE BANNER */}
-          <div className="checkout-fulfilment-banner">
-            <span className="fulfilment-icon" aria-hidden="true">🚚</span>
-            <div>
-              <strong>Hyperlocal Doorstep Delivery</strong>
-              <span>Fast, safe doorstep delivery directly from verified local sellers to your home within 24–48 hours.</span>
-            </div>
-            <span className="free-delivery-badge">{formatMoney(deliveryFeePaise)}</span>
-          </div>
-
-          {/* STEP 1: CONTACT PERSON */}
-          <section className="checkout-card">
-            <div className="checkout-card-header">
-              <span className="checkout-step-number">1</span>
-              <div>
-                <h2>Contact Information</h2>
-                <small>SMS dispatch updates and OTP handover will be sent to this verified number.</small>
-              </div>
-            </div>
-
-            <div className="form-grid" style={{ marginTop: '14px' }}>
-              <label className="field">
-                <span>Your Name *</span>
-                <input
-                  required
-                  maxLength={120}
-                  placeholder="e.g. Priya Sharma"
-                  value={values.name}
-                  onChange={(event) => set('name', event.target.value)}
-                />
-              </label>
-
-              <label className="field">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Verified Mobile Number</span>
-                  <span className="verified-otp-tag">OTP Authenticated ✓</span>
-                </div>
-                <input value={user.phone ?? ''} readOnly style={{ background: 'var(--surface-soft)', fontWeight: 600 }} />
-              </label>
-            </div>
-          </section>
-
-          {/* STEP 2: DELIVERY ADDRESS */}
-          <section className="checkout-card">
-            <div className="checkout-card-header">
-              <span className="checkout-step-number">2</span>
-              <div>
-                <h2>Where should we deliver?</h2>
-                <small>Choose your saved address in Damoh or add a new one.</small>
-              </div>
-            </div>
-
-            <div style={{ marginTop: '16px' }}>
-              <AddressBook
-                addresses={user.savedAddresses ?? []}
-                serviceLocalities={service.data?.serviceableLocalities ?? []}
-                customerName={user.name ?? ''}
-                customerPhone={user.phone ?? ''}
-                onChanged={reloadUser}
-                selectedAddressId={selectedAddressId}
-                onSelect={(address) => {
-                  setSelectedAddressId(address.id ?? address._id ?? '');
-                }}
-              />
-            </div>
-
-            {selectedAddress && (
-              <div className="checkout-address-confirm-strip">
-                <div className="confirm-strip-copy">
-                  <div className="confirm-strip-top">
-                    <span className="confirm-pin-icon">📍</span>
-                    <strong>{selectedAddress.label || 'Delivery Address'}</strong>
-                    {addressIsServiceable ? (
-                      <span className="serviceable-pill">✓ Serviceable in Damoh</span>
-                    ) : (
-                      <span className="unserviceable-pill">Outside Service Area</span>
-                    )}
-                  </div>
-                  <p className="confirm-address-line">
-                    {selectedAddress.formattedAddress || [
-                      selectedAddress.houseNumber,
-                      selectedAddress.street,
-                      selectedAddress.area,
-                      selectedAddress.city,
-                      selectedAddress.state,
-                      selectedAddress.postalCode,
-                    ].filter(Boolean).join(', ')}
-                  </p>
-                  <small>Recipient: {selectedAddress.name} · {selectedAddress.phone}</small>
-                </div>
-
-                {!addressIsServiceable ? (
-                  <Notice tone="error">This address is outside configured delivery zones in Damoh.</Notice>
-                ) : (
-                  <span className="address-confirmed-badge">✓ Confirmed for this order</span>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* STEP 3: PAYMENT METHOD */}
-          <section className="checkout-card">
-            <div className="checkout-card-header">
-              <span className="checkout-step-number">3</span>
-              <div>
-                <h2>Select Payment Method</h2>
-                <small>Choose your preferred payment method. All transactions are 100% secure.</small>
-              </div>
-            </div>
-
-            <div className="payment-options-grid">
-              {/* OPTION 1: ONLINE PAYMENT (OFFICIAL RAZORPAY FRONTEND) */}
-              <label className={`payment-option-card ${payment === 'razorpay' ? 'selected' : ''}`}>
-                <div className="payment-option-top">
-                  <input
-                    type="radio"
-                    name="payment"
-                    checked={payment === 'razorpay'}
-                    onChange={() => setPayment('razorpay')}
-                  />
-                  <div className="payment-option-title">
-                    <strong>⚡ Pay Online (UPI, Cards, NetBanking, Wallets)</strong>
-                    <span className="payment-sub">Official Razorpay Checkout · Instant & 100% Secure</span>
-                  </div>
-                  <span className="recom-badge">Recommended</span>
-                </div>
-                {payment === 'razorpay' && (
-                  <div className="payment-expanded-body">
-                    <div className="upi-app-badges" style={{ marginBottom: '0.65rem' }}>
-                      <span className="upi-pill">Google Pay</span>
-                      <span className="upi-pill">PhonePe</span>
-                      <span className="upi-pill">Paytm</span>
-                      <span className="upi-pill">Credit / Debit Cards</span>
-                      <span className="upi-pill">Net Banking</span>
-                      <span className="upi-pill">Wallets</span>
-                    </div>
-                    <p className="payment-hint-text">
-                      Clicking <strong>Place Order</strong> opens the official Razorpay payment screen. You can pay via any UPI app, scan a dynamic QR code, enter your card details, or select your bank.
-                    </p>
-                  </div>
-                )}
-              </label>
-
-              {/* OPTION 2: CASH ON DELIVERY */}
-              <label className={`payment-option-card ${payment === 'cash' ? 'selected' : ''}`}>
-                <div className="payment-option-top">
-                  <input
-                    type="radio"
-                    name="payment"
-                    checked={payment === 'cash'}
-                    onChange={() => setPayment('cash')}
-                  />
-                  <div className="payment-option-title">
-                    <strong>💵 Cash on Delivery (COD)</strong>
-                    <span className="payment-sub">Pay in cash to our delivery partner upon package inspection</span>
-                  </div>
-                  <span className="free-tag">No Extra Charge</span>
-                </div>
-                {payment === 'cash' && (
-                  <div className="payment-expanded-body">
-                    <p className="payment-hint-text">
-                      Handover exact cash to our verified local delivery partner after checking your package at the doorstep.
-                    </p>
-                  </div>
-                )}
-              </label>
-
-              {/* OPTION 3: DOORSTEP UPI */}
-              <label className={`payment-option-card ${payment === 'doorstep_upi' ? 'selected' : ''}`}>
-                <div className="payment-option-top">
-                  <input
-                    type="radio"
-                    name="payment"
-                    checked={payment === 'doorstep_upi'}
-                    onChange={() => setPayment('doorstep_upi')}
-                  />
-                  <div className="payment-option-title">
-                    <strong>📲 Doorstep UPI (Pay upon Arrival)</strong>
-                    <span className="payment-sub">Scan delivery partner's dynamic QR code on arrival</span>
-                  </div>
-                  <span className="convenient-tag">Popular</span>
-                </div>
-                {payment === 'doorstep_upi' && (
-                  <div className="payment-expanded-body">
-                    <p className="payment-hint-text">
-                      No need to keep cash. Our delivery partner will present a dynamic digital UPI QR code on their device when your items arrive.
-                    </p>
-                  </div>
-                )}
-              </label>
-            </div>
-          </section>
-
-          {error && <Notice tone="error">{error}</Notice>}
-
-          <div className="checkout-main-actions" style={{ marginTop: '0.75rem' }}>
-            <button
-              className="button button-full place-order-btn"
-              type="submit"
-              disabled={submitting || hasClosedShopItems}
-              style={{
-                fontSize: '1.08rem',
-                fontWeight: 900,
-                padding: '0.95rem 1.25rem',
-                borderRadius: '12px',
-                background: hasClosedShopItems
-                  ? '#9ca3af'
-                  : '#A3E635',
-                color: hasClosedShopItems ? '#ffffff' : '#1E1B4B',
-                border: hasClosedShopItems ? 'none' : '1px solid #84CC16',
-                boxShadow: hasClosedShopItems ? 'none' : '0 4px 18px rgba(163, 230, 53, 0.4)',
-                cursor: hasClosedShopItems ? 'not-allowed' : 'pointer',
-              }}
-            >
-              {hasClosedShopItems
-                ? `⚠️ Shop Closed (Opens ${closedShopLines[0] ? getShopHours(closedShopLines[0].product.sellerName).openTime : 'soon'})`
-                : submitting
-                ? 'Placing Order…'
-                : payment === 'razorpay'
-                ? `⚡ Pay ${formatMoney(totalPaise)} via Razorpay`
-                : payment === 'cash'
-                ? `💵 Place Order (Cash on Delivery) · ${formatMoney(totalPaise)}`
-                : `📲 Place Order (Doorstep UPI) · ${formatMoney(totalPaise)}`}
-            </button>
-            {hasClosedShopItems && (
-              <p className="checkout-action-hint" style={{ color: '#dc2626', marginTop: '0.5rem', textAlign: 'center', fontWeight: 700 }}>
-                Orders cannot be placed right now because a seller's shop is closed. Please remove closed items to proceed.
-              </p>
-            )}
-            {!selectedAddress && !hasClosedShopItems && (
-              <p className="checkout-action-hint" style={{ color: '#dc2626', marginTop: '0.5rem', textAlign: 'center', fontWeight: 600 }}>
-                Please select or add your delivery address in Step 2 above to proceed.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN: STICKY ORDER SUMMARY */}
-        <aside className="checkout-summary-col">
-          <div className="summary-sticky-card">
-            <div className="summary-header">
-              <h3>Order Summary</h3>
-              <span className="summary-count">{checkoutLines.length} item{checkoutLines.length > 1 ? 's' : ''}</span>
-            </div>
-
-            <div className="summary-item-list">
-              {checkoutLines.map((line) => (
-                <div key={productKey(line)} className="summary-item-row">
-                  <div className="summary-item-info">
-                    <strong>
-                      {line.product.name}
-                      {line.product.minOrderQuantity && line.product.minOrderQuantity > 1 ? ` (Pack of ${line.product.minOrderQuantity})` : ''}
-                    </strong>
-                    <small>Qty: {line.quantity}{line.product.category ? ` · ${line.product.category}` : ''}</small>
-                  </div>
-                  <span className="summary-item-price">{formatMoney(line.product.pricePaise * line.quantity)}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="summary-pricing-table">
-              <div className="pricing-row">
-                <span>Item Total</span>
-                <span>{formatMoney(subtotalPaise)}</span>
-              </div>
-              <div className="pricing-row">
-                <span>Flat ₹15 Delivery Fee</span>
-                <span>{formatMoney(1500)}</span>
-              </div>
-              <div className="pricing-total-row">
-                <div>
-                  <strong>Total Payable</strong>
-                  <small>Inclusive of all local taxes</small>
-                </div>
-                <strong className="grand-total">{formatMoney(subtotalPaise + 1500)}</strong>
-              </div>
-            </div>
-
-            <button
-              className="button button-full place-order-btn"
-              type="submit"
-              disabled={submitting}
-            >
-              {submitting ? 'Placing Order…' : payment === 'razorpay' ? `⚡ Pay ${formatMoney(totalPaise)} via Razorpay` : payment === 'cash' ? `💵 Place Order (Cash on Delivery) · ${formatMoney(totalPaise)}` : `📲 Place Order (Doorstep UPI) · ${formatMoney(totalPaise)}`}
-            </button>
-
-            {!selectedAddress && (
-              <p className="checkout-action-hint" style={{ color: '#dc2626', fontWeight: 600 }}>
-                Select a delivery address above to place your order.
-              </p>
-            )}
-
-            <div className="summary-guarantee-box">
-              <span className="guarantee-icon">🛡️</span>
-              <div>
-                <strong>eSakhi Buyer Guarantee</strong>
-                <small>Authentic handcrafted products from verified rural women's SHGs. Safe local handling.</small>
-              </div>
-            </div>
-          </div>
-        </aside>
-      </form>
-    </div>
-  );
-}
-
-function AccountPage(): ReactNode {
-  const { user } = useAuth();
-  if (!user) return <SignInPrompt />;
-  if (user.role === 'customer') return <CustomerDashboardPage />;
-  return <AccountProfilePage />;
-}
-
-function CustomerDashboardPage(): ReactNode {
-  const { user } = useAuth();
-  const { lines } = useCart();
-  const orders = useLoad(() => api.myOrders(1, 3), [user?.id]);
-  useRefreshOnFocus(orders.reload);
-  if (!user) return <SignInPrompt />;
-  const recentOrders = orders.data?.data ?? [];
-  const itemCount = lines.reduce((total, line) => total + line.quantity, 0);
-
-  return (
-    <div className="page-container customer-dashboard">
-      <section className="customer-dashboard-welcome">
-        <div>
-          <span className="customer-dashboard-kicker">Your eSakhi account</span>
-          <h1>Welcome back{user.name ? `, ${user.name}` : ''}</h1>
-          <p>Your orders, saved details, and handmade finds, all in one place.</p>
-        </div>
-        <Link to="/shop" className="customer-dashboard-shop-link">Explore handmade <span aria-hidden="true">→</span></Link>
-        <span className="customer-dashboard-flower" aria-hidden="true">✿</span>
-      </section>
-
-      <div className="customer-dashboard-shortcuts" aria-label="Account overview">
-        <Link to="/orders" className="customer-dashboard-stat">
-          <span className="customer-dashboard-stat-icon" aria-hidden="true">↗</span>
-          <span><small>Your orders</small><strong>{orders.loading ? '…' : (orders.data?.pagination.total ?? 0).toLocaleString('en-IN')}</strong><small>View order history</small></span>
-        </Link>
-        <Link to="/account/profile#saved-address" className="customer-dashboard-stat">
-          <span className="customer-dashboard-stat-icon" aria-hidden="true">⌖</span>
-          <span><small>Saved addresses</small><strong>{(user.savedAddresses?.length ?? 0).toLocaleString('en-IN')}</strong><small>Manage delivery details</small></span>
-        </Link>
-        <Link to="/cart" className="customer-dashboard-stat">
-          <span className="customer-dashboard-stat-icon" aria-hidden="true">♡</span>
-          <span><small>Your bag</small><strong>{itemCount.toLocaleString('en-IN')}</strong><small>{itemCount === 1 ? 'piece' : 'pieces'} ready to view</small></span>
-        </Link>
-      </div>
-
-      <div className="customer-dashboard-content">
-        <section className="customer-dashboard-panel customer-dashboard-recent">
-          <div className="customer-dashboard-panel-heading">
-            <div><span className="customer-dashboard-kicker">Your purchases</span><h2>Recent orders</h2></div>
-            <Link to="/orders">All orders <span aria-hidden="true">→</span></Link>
-          </div>
-          {orders.loading ? <Loading label="Loading your orders…" /> : orders.error ? <div className="customer-dashboard-panel-state"><Notice tone="error">{orders.error}</Notice><button className="button button-outline" onClick={() => void orders.reload()}>Try again</button></div> : recentOrders.length ? (
-            <div className="customer-dashboard-order-list">
-              {recentOrders.map((order) => <OrderCard key={order._id} order={order} to={`/orders/${encodeURIComponent(order._id)}`} />)}
-            </div>
-          ) : <div className="customer-dashboard-empty"><span aria-hidden="true">✿</span><h3>Your next favorite is waiting</h3><p>Your orders will appear here after you find something made with care.</p><Link to="/shop" className="button">Discover handmade</Link></div>}
-        </section>
-
-        <aside className="customer-dashboard-side">
-          <section className="customer-dashboard-panel customer-dashboard-profile">
-            <div className="customer-dashboard-panel-heading"><div><span className="customer-dashboard-kicker">A little about you</span><h2>Account details</h2></div><Link to="/account/profile">Edit</Link></div>
-            <div className="customer-dashboard-profile-detail"><span className="customer-dashboard-profile-avatar" aria-hidden="true">{(user.name?.trim().charAt(0) || 'S').toLocaleUpperCase('en-IN')}</span><span><strong>{user.name || 'Add your name'}</strong><small>{user.phone || 'Verified phone account'}</small></span></div>
-            <div className="customer-dashboard-address">
-              <span className="customer-dashboard-kicker">Delivery address</span>
-              {user.savedAddresses?.[0] ? <p>{user.savedAddresses[0].addressLine1}, {user.savedAddresses[0].locality}, {user.savedAddresses[0].city}</p> : <p>No saved address yet. Add one to make checkout easier.</p>}
-              <Link to="/account/profile#saved-address">{user.savedAddresses?.length ? 'Manage saved address' : 'Add an address'} <span aria-hidden="true">→</span></Link>
-            </div>
-          </section>
-          <section className="customer-dashboard-community">
-            <span className="customer-dashboard-community-mark" aria-hidden="true">✿</span>
-            <div><span className="customer-dashboard-kicker">Made together</span><h2>Every order supports a maker.</h2><p>Discover thoughtful pieces from women-led local businesses.</p><Link to="/shop">Meet your next handmade find <span aria-hidden="true">→</span></Link></div>
-          </section>
-        </aside>
-      </div>
-    </div>
-  );
-}
-
-function AccountProfilePage(): ReactNode {
-  const { user, reloadUser } = useAuth();
-  const service = useLoad(() => api.serviceArea(), [user?.id]);
-  const [name, setName] = useState(user?.name ?? '');
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
-  const [pushEnabled, setPushEnabled] = useState(() => localStorage.getItem('esakhi-push-enabled') === 'true');
-  useEffect(() => { setName(user?.name ?? ''); }, [user?.name]);
-  if (!user) return <SignInPrompt />;
-
-  if (user.role === 'seller') {
-    return (
-      <div className="page-container" style={{ maxWidth: '1100px', margin: '0 auto', padding: '1.5rem 1rem' }}>
-        <SellerProfileManagementView user={user} onProfileUpdated={reloadUser} />
-      </div>
-    );
-  }
-  const submit = async (event: FormEvent) => {
-    event.preventDefault(); setError(''); setMessage('');
-    try { await api.updateMe(name); await reloadUser(); setMessage('Your profile has been updated.'); }
-    catch (cause) { setError(displayError(cause)); }
-  };
-  const togglePush = async () => {
-    setError('');
-    setMessage('');
-    try {
-      if (pushEnabled) {
-        await disableOrderPushNotifications(api.removePushToken);
-        localStorage.removeItem('esakhi-push-enabled');
-        setPushEnabled(false);
-        setMessage('Order notifications are disabled on this device.');
-      } else {
-        await enableOrderPushNotifications(api.registerPushToken);
-        localStorage.setItem('esakhi-push-enabled', 'true');
-        setPushEnabled(true);
-        setMessage('Order notifications are enabled on this device.');
-      }
-    } catch (cause) {
-      setError(displayError(cause));
-    }
-  };
-  return <div className="page-container narrow"><PageIntro eyebrow="Your account" title={`Hello${user.name ? `, ${user.name}` : ''}`} description="Manage your profile and find your past orders." />{user.role === 'customer' && <p><Link className="quiet-link" to="/account">← Back to your dashboard</Link></p>}<div className="account-role"><span className="status-dot" /> Signed in as {user.role}</div>{error && <Notice tone="error">{error}</Notice>}{message && <Notice tone="success">{message}</Notice>}<form className="stack-form panel" onSubmit={(event) => void submit(event)}><label className="field"><span>Your name</span><input maxLength={120} value={name} onChange={(event) => setName(event.target.value)} /></label><label className="field"><span>Verified phone</span><input value={user.phone ?? ''} disabled /></label><button className="button">Save profile</button></form>{user.role === 'customer' && <section className="panel push-notification-settings"><h2>Order notifications</h2><p>Get a browser notification when your order status changes. Notifications are optional and require browser permission.</p>{pushNotificationsConfigured ? <button className="button button-outline" onClick={() => void togglePush()}>{pushEnabled ? 'Disable on this device' : 'Enable order notifications'}</button> : <Notice>Push notifications are not configured for this app yet.</Notice>}</section>}{user.role === 'customer' && <section id="saved-address" className="panel saved-addresses-panel"><h2>Saved delivery addresses</h2>{service.error && <Notice tone="error">{service.error}</Notice>}{service.loading ? <Loading label="Loading delivery options…" /> : <AddressBook addresses={user.savedAddresses ?? []} serviceLocalities={service.data?.serviceableLocalities ?? []} customerName={user.name ?? ''} customerPhone={user.phone ?? ''} onChanged={reloadUser} />}</section>}<div className="account-links"><Link to="/orders" className="button button-outline">View order history</Link>{user.role === 'delivery_partner' && <Link to="/delivery-partner" className="button button-outline">Open delivery portal</Link>}{user.role === 'city_admin' && <Link to="/city-admin" className="button button-outline">Open City Admin dashboard</Link>}{(user.role === 'admin' || user.role === 'staff') && <Link to="/admin" className="button button-outline">Open workspace</Link>}</div></div>;
-}
-
-function SignInPrompt(): ReactNode {
-  return <div className="page-container narrow"><PageIntro title="Sign in to see your account" description="Your details and orders are available after phone verification." /><Link to="/sign-in" className="button">Sign in</Link></div>;
-}
-
-function OrdersPage(): ReactNode {
-  const { user } = useAuth();
-  const [page, setPage] = useState(1);
-  const result = useLoad(() => api.myOrders(page), [page, user?.id]);
-  useEffect(() => {
-    if (!user) return;
-    const refresh = () => void result.reload(false);
-    const timer = window.setInterval(refresh, 30_000);
-    window.addEventListener('focus', refresh);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
-    };
-  }, [result.reload, user]);
-  if (!user) return <SignInPrompt />;
-  if (user.role === 'seller') return <Navigate to="/seller" replace />;
-  return <div className="page-container"><PageIntro eyebrow="Your purchases" title="Order history" description="Follow your orders from confirmation through fulfilment." />{result.loading ? <Loading /> : result.error ? <Notice tone="error">{result.error}</Notice> : result.data?.data.length ? <><div className="order-list">{result.data.data.map((order) => <OrderCard key={order._id} order={order} to={`/orders/${order._id}`} />)}</div>{result.data.pagination.totalPages > 1 && <Pagination page={page} pages={result.data.pagination.totalPages} onChange={setPage} />}</> : <EmptyState title="No orders yet"><Link to="/shop" className="button">Find your first piece</Link></EmptyState>}</div>;
-}
-
 function OrderCard({ order, to }: { order: Order; to: string }): ReactNode {
   return <Link className="order-card" to={to}><div><span className="eyebrow">{order.orderReference}</span><strong>{order.items.map((item) => item.productName).join(', ')}</strong>{order.deliveryPartner && <small>Delivery partner: {order.deliveryPartner.name}</small>}<small>{order.createdAt ? new Date(order.createdAt).toLocaleDateString('en-IN') : ''}</small></div><div className="order-card-meta"><StatusBadge value={order.fulfilmentStatus} fulfilmentMethod={order.fulfilmentMethod} /><strong>{formatMoney(order.totalPaise)}</strong><span>View order →</span></div></Link>;
 }
@@ -2319,1346 +544,6 @@ function orderStatusLabel(value: string, fulfilmentMethod?: Order['fulfilmentMet
 
 function StatusBadge({ value, fulfilmentMethod }: { value: string; fulfilmentMethod?: Order['fulfilmentMethod'] }): ReactNode {
   return <span className={`status-badge status-${value}`}>{orderStatusLabel(value, fulfilmentMethod)}</span>;
-}
-
-const DELIVERY_LIFECYCLE_STEPS: Array<{ key: string; label: string; aliases: string[]; description: string }> = [
-  { key: 'order_confirmed', label: 'Confirmed', aliases: ['placed', 'order_confirmed', 'accepted'], description: 'Order placed & confirmed with Seller' },
-  { key: 'preparing', label: 'Preparing', aliases: ['preparing'], description: 'Seller is preparing & packing your items' },
-  { key: 'ready_for_pickup', label: 'Ready for Pickup', aliases: ['ready_for_pickup'], description: 'Packed & awaiting Delivery Partner assignment' },
-  { key: 'delivery_partner_assigned', label: 'Partner Assigned', aliases: ['delivery_partner_assigned'], description: 'City Admin assigned a nearby Delivery Partner' },
-  { key: 'out_for_pickup', label: 'Out for Pickup', aliases: ['out_for_pickup'], description: 'Delivery Partner accepted & moving toward Seller' },
-  { key: 'picked_up', label: 'Picked Up', aliases: ['picked_up'], description: 'Package picked up from Seller shop' },
-  { key: 'out_for_delivery', label: 'Out for Delivery', aliases: ['out_for_delivery'], description: 'Delivery Partner is on the way to Customer' },
-  { key: 'delivered', label: 'Delivered', aliases: ['delivered', 'completed'], description: 'Package handed over & payment settled' },
-];
-
-function CustomerOrderPage(): ReactNode {
-  const { id = '' } = useParams();
-  const { user } = useAuth();
-  const location = useLocation();
-  const order = useLoad(() => api.myOrder(id), [id, user?.id]);
-  const [error, setError] = useState('');
-  const [copiedId, setCopiedId] = useState(false);
-  const [detailedStepsOpen, setDetailedStepsOpen] = useState(false);
-  const [showDirectCancel, setShowDirectCancel] = useState(false);
-  const [directCancelReason, setDirectCancelReason] = useState('Changed mind / No longer needed');
-  const [directCancelNote, setDirectCancelNote] = useState('');
-  const [cancellingDirect, setCancellingDirect] = useState(false);
-  const [cancelSuccessMsg, setCancelSuccessMsg] = useState('');
-  const [showInvoiceModal, setShowInvoiceModal] = useState(false);
-
-  useEffect(() => {
-    if (!user || !id) return;
-    const refresh = () => void order.reload(false);
-    const timer = window.setInterval(refresh, 5_000);
-    window.addEventListener('focus', refresh);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
-    };
-  }, [id, order.reload, user]);
-
-  if (!user) return <SignInPrompt />;
-  if (order.loading) return <div className="page-container"><Loading /></div>;
-  if (order.error || !order.data) return <div className="page-container"><Notice tone="error">{order.error || 'Order not found.'}</Notice></div>;
-
-  const item = order.data;
-  const paymentInstructions = (location.state as { paymentInstructions?: { method?: string; upiId?: string; qrImageUrl?: string; instructions?: string } } | null)?.paymentInstructions;
-  const history = item.statusHistory?.length
-    ? item.statusHistory
-    : [{ status: 'placed', changedAt: item.createdAt ?? '' }];
-  const currentStepIndex = DELIVERY_LIFECYCLE_STEPS.findIndex((step) => step.aliases.includes(item.fulfilmentStatus));
-
-  const partnerMovementLabel = item.fulfilmentStatus === 'delivery_partner_assigned'
-    ? `Partner ${item.deliveryPartner?.name ?? ''} assigned — awaiting partner acceptance`
-    : item.fulfilmentStatus === 'out_for_pickup'
-      ? 'Delivery partner moving toward Artisan Hub for package pickup'
-      : item.fulfilmentStatus === 'picked_up'
-        ? 'Package picked up from Artisan Hub — en route to your locality'
-        : item.fulfilmentStatus === 'out_for_delivery'
-          ? 'Delivery partner is out for delivery to your doorstep'
-          : item.fulfilmentStatus === 'delivery_failed'
-            ? '⚠️ Delivery delayed / attempt could not be completed — return pickup initiated'
-            : item.fulfilmentStatus === 'return_partner_assigned'
-              ? `🔄 Return Pickup Partner ${item.deliveryPartner?.name ?? ''} assigned to return parcel to Seller`
-              : item.fulfilmentStatus === 'return_picked_up'
-                ? `🔄 Partner ${item.deliveryPartner?.name ?? ''} is returning the parcel to Artisan SHG Hub`
-                : item.fulfilmentStatus === 'return_delivered_to_seller'
-                  ? '🏢 Parcel handed back to Artisan SHG Seller Hub'
-                  : ['delivered', 'completed'].includes(item.fulfilmentStatus)
-                    ? 'Handed over safely to you & delivery completed'
-                    : 'Artisans are crafting and inspecting your items with care';
-
-  const cancel = async () => {
-    if (!window.confirm('Send an administrative cancellation review request for this order?')) return;
-    setError('');
-    try { order.setData(await api.requestCancellation(item._id)); }
-    catch (cause) { setError(displayError(cause)); }
-  };
-
-  const isCancellationWindowOpen =
-    ['placed', 'order_confirmed', 'accepted', 'preparing'].includes(item.fulfilmentStatus) &&
-    !item.deliveryPartner?.userId &&
-    item.fulfilmentStatus !== 'cancelled';
-
-  const handleDirectCancel = async () => {
-    setCancellingDirect(true);
-    setError('');
-    try {
-      const fullReason = directCancelNote.trim()
-        ? `${directCancelReason}: ${directCancelNote.trim()}`
-        : directCancelReason;
-      const updated = await api.cancelOrderDirect(item._id, fullReason);
-      order.setData(updated);
-      setCancelSuccessMsg('Order cancelled successfully. Any payments will be refunded to your source account.');
-      setShowDirectCancel(false);
-    } catch (cause) {
-      setError(displayError(cause));
-    } finally {
-      setCancellingDirect(false);
-    }
-  };
-
-  const handleCopyId = () => {
-    if (navigator.clipboard) {
-      void navigator.clipboard.writeText(item.orderReference);
-      setCopiedId(true);
-      setTimeout(() => setCopiedId(false), 2000);
-    }
-  };
-
-  // Safe fallback for seller origin to prevent 'null, null, null'
-  const sellerName = (item.sellerPickup?.sellerName && item.sellerPickup.sellerName !== 'null')
-    ? item.sellerPickup.sellerName
-    : "Maitri Women's SHG Cluster";
-  const sellerAddress = (item.sellerPickup?.address && item.sellerPickup.address !== 'null')
-    ? item.sellerPickup.address
-    : "Civil Lines SHG Artisan Center";
-  const sellerCity = (item.sellerPickup?.city && item.sellerPickup.city !== 'null')
-    ? item.sellerPickup.city
-    : "Damoh, Madhya Pradesh";
-
-  // Customer drop-off address formatting
-  const customerName = item.address?.name || item.customerName || 'Customer';
-  const customerAddressParts = [
-    item.address?.addressLine1,
-    item.address?.locality,
-    item.address?.city,
-    item.address?.state,
-    item.address?.postalCode,
-  ].filter((v): v is string => Boolean(v) && v !== 'null');
-  const formattedCustomerAddress = customerAddressParts
-    .filter((v, i, arr) => arr.indexOf(v) === i)
-    .join(', ') || 'Damoh, Madhya Pradesh';
-
-  // 4 Milestone customer journey
-  const customerMilestones = [
-    {
-      key: 'confirmed',
-      icon: '📦',
-      label: 'Order Confirmed',
-      desc: 'Order accepted by SHG',
-      reached: !['cancelled'].includes(item.fulfilmentStatus),
-      active: ['placed', 'order_confirmed', 'accepted'].includes(item.fulfilmentStatus),
-    },
-    {
-      key: 'preparing',
-      icon: '👩‍🌾',
-      label: 'Artisan Preparing',
-      desc: 'Handcrafted & quality-checked',
-      reached: ['preparing', 'ready_for_pickup', 'delivery_partner_assigned', 'out_for_pickup', 'picked_up', 'out_for_delivery', 'delivered', 'completed'].includes(item.fulfilmentStatus),
-      active: ['preparing', 'ready_for_pickup'].includes(item.fulfilmentStatus),
-    },
-    {
-      key: 'transit',
-      icon: '🛵',
-      label: 'Out for Delivery',
-      desc: 'En route with partner',
-      reached: ['delivery_partner_assigned', 'out_for_pickup', 'picked_up', 'out_for_delivery', 'delivered', 'completed'].includes(item.fulfilmentStatus),
-      active: ['delivery_partner_assigned', 'out_for_pickup', 'picked_up', 'out_for_delivery'].includes(item.fulfilmentStatus),
-    },
-    {
-      key: 'delivered',
-      icon: '🏡',
-      label: 'Delivered',
-      desc: 'Handed over at doorstep',
-      reached: ['delivered', 'completed'].includes(item.fulfilmentStatus),
-      active: ['delivered', 'completed'].includes(item.fulfilmentStatus),
-    },
-  ];
-
-  const getProgressPercentage = () => {
-    if (['delivered', 'completed'].includes(item.fulfilmentStatus)) return 100;
-    if (item.fulfilmentStatus === 'out_for_delivery') return 80;
-    if (item.fulfilmentStatus === 'picked_up') return 70;
-    if (item.fulfilmentStatus === 'out_for_pickup') return 60;
-    if (item.fulfilmentStatus === 'delivery_partner_assigned') return 50;
-    if (item.fulfilmentStatus === 'ready_for_pickup') return 40;
-    if (item.fulfilmentStatus === 'preparing') return 30;
-    if (['placed', 'order_confirmed', 'accepted'].includes(item.fulfilmentStatus)) return 15;
-    return 10;
-  };
-
-  const isDelivered = ['delivered', 'completed'].includes(item.fulfilmentStatus);
-  const isCancelled = item.fulfilmentStatus === 'cancelled';
-  const isPrepaid = Boolean(item.isPrepaid) || item.paymentStatus === 'confirmed' || (['razorpay', 'upi', 'card', 'netbanking'].includes(item.paymentMethod) && item.paymentStatus !== 'rejected');
-  // Delivery Handover PIN appears strictly for PREPAID orders (so rider verifies OTP before handing over paid goods)
-  const showDeliveryPin = Boolean(item.deliveryOtp) && item.fulfilmentMethod === 'delivery' && isPrepaid && !isDelivered && !isCancelled;
-
-  const paymentMethodInfo = (() => {
-    switch (item.paymentMethod) {
-      case 'razorpay':
-        return { name: 'Razorpay Online Gateway', badge: '100% Secured with RBI 2FA', icon: '💳' };
-      case 'doorstep_upi':
-        return { name: 'Doorstep UPI (Scan & Pay on Arrival)', badge: 'Dynamic QR', icon: '📱' };
-      case 'cash':
-        return { name: 'Cash on Delivery (COD)', badge: 'Pay at Doorstep', icon: '💵' };
-      case 'upi':
-        return { name: 'Direct UPI / QR Transfer', badge: 'Zero Extra Fee', icon: '⚡' };
-      default:
-        return { name: item.paymentMethod.replaceAll('_', ' '), badge: 'Standard Payment', icon: '💳' };
-    }
-  })();
-
-  return (
-    <div className="page-container" style={{ maxWidth: 1040, margin: '0 auto', padding: '1.5rem 1rem 3.5rem' }}>
-      {/* Top Breadcrumb & Quick Actions */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: '1.25rem' }}>
-        <div className="breadcrumbs" style={{ margin: 0 }}>
-          <Link to="/orders">← My Orders</Link>
-          <span>/</span>
-          <span style={{ color: '#4B5563', fontWeight: 600 }}>{item.orderReference}</span>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button
-            type="button"
-            onClick={() => setShowInvoiceModal(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              background: '#FDF4FF',
-              color: '#4A0E4E',
-              border: '1px solid #E879F9',
-              borderRadius: 8,
-              padding: '5px 12px',
-              fontSize: 12,
-              fontWeight: 700,
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            🏷️ Tax Invoice & Slip
-          </button>
-          <button
-            type="button"
-            onClick={handleCopyId}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              background: copiedId ? '#DCFCE7' : '#FFFFFF',
-              color: copiedId ? '#15803D' : '#4B5563',
-              border: `1px solid ${copiedId ? '#86EFAC' : '#E5E7EB'}`,
-              borderRadius: 8,
-              padding: '5px 12px',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            {copiedId ? '✓ Copied ID' : '📋 Copy Order ID'}
-          </button>
-        </div>
-      </div>
-
-      {error && <Notice tone="error">{error}</Notice>}
-
-      {/* Celebratory / Status Hero Card */}
-      <div
-        style={{
-          background: isCancelled
-            ? '#FEF2F2'
-            : isDelivered
-              ? 'linear-gradient(135deg, #F0FDF4 0%, #ECFDF5 50%, #FAF5FF 100%)'
-              : item.fulfilmentStatus === 'delivery_failed' || item.fulfilmentStatus?.startsWith('return_')
-                ? 'linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 60%, #FEF2F2 100%)'
-                : 'linear-gradient(135deg, #FFF7ED 0%, #FDF2F8 50%, #FAF5FF 100%)',
-          borderRadius: 20,
-          border: `1px solid ${isCancelled ? '#FCA5A5' : isDelivered ? '#A7F3D0' : item.fulfilmentStatus === 'delivery_failed' || item.fulfilmentStatus?.startsWith('return_') ? '#FDBA74' : 'rgba(164, 61, 131, 0.2)'}`,
-          padding: '24px 28px',
-          boxShadow: '0 8px 30px rgba(109, 40, 120, 0.05)',
-          marginBottom: '1.5rem',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
-          <div>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 10px', borderRadius: 999, background: 'rgba(255,255,255,0.85)', border: '1px solid rgba(0,0,0,0.06)', fontSize: 12, fontWeight: 700, color: '#4A0E4E', marginBottom: 8 }}>
-              <span style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: '#10B981', boxShadow: '0 0 0 3px rgba(16, 185, 129, 0.25)' }} />
-              LIVE ORDER STATUS · DAMOH ARTISAN CLUSTER
-            </div>
-            <h1 style={{ margin: '4px 0 6px', fontSize: '1.75rem', fontWeight: 800, color: isCancelled ? '#991B1B' : '#1F2937', letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span>
-                {isCancelled
-                  ? '✕'
-                  : isDelivered
-                    ? '🌸'
-                    : item.fulfilmentStatus === 'delivery_failed'
-                      ? '⚠️'
-                      : item.fulfilmentStatus?.startsWith('return_')
-                        ? '🔄'
-                        : item.fulfilmentStatus === 'out_for_delivery'
-                          ? '🛵'
-                          : '🎉'}
-              </span>
-              <span>
-                {isCancelled
-                  ? 'Order Cancelled'
-                  : isDelivered
-                    ? 'Delivered with Love!'
-                    : item.fulfilmentStatus === 'delivery_failed'
-                      ? 'Delivery Delayed · Return Initiated'
-                      : item.fulfilmentStatus === 'return_partner_assigned'
-                        ? 'Return Pickup Partner Assigned'
-                        : item.fulfilmentStatus === 'return_picked_up'
-                          ? 'Returning Parcel to Seller Hub'
-                          : item.fulfilmentStatus === 'return_delivered_to_seller'
-                            ? 'Parcel Returned to Seller Hub'
-                            : item.fulfilmentStatus === 'out_for_delivery'
-                              ? 'Out for Delivery!'
-                              : 'Order Placed & Confirmed!'}
-              </span>
-            </h1>
-            <p style={{ margin: 0, fontSize: 14, color: '#4B5563', lineHeight: 1.5 }}>
-              Order Reference: <strong style={{ color: '#111827', fontFamily: 'monospace' }}>#{item.orderReference}</strong>
-              {item.createdAt && (
-                <> · Placed on {new Date(item.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} at {new Date(item.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</>
-              )}
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '8px 16px',
-                borderRadius: 999,
-                fontSize: 13,
-                fontWeight: 700,
-                background: isCancelled ? '#FEE2E2' : isDelivered ? '#DCFCE7' : '#FDF2F8',
-                color: isCancelled ? '#991B1B' : isDelivered ? '#15803D' : '#4A0E4E',
-                border: `1.5px solid ${isCancelled ? '#FCA5A5' : isDelivered ? '#86EFAC' : 'rgba(164, 61, 131, 0.3)'}`,
-              }}
-            >
-              <span style={{ fontSize: 14 }}>{isCancelled ? '✕' : isDelivered ? '✓' : '●'}</span>
-              {orderStatusLabel(item.fulfilmentStatus, item.fulfilmentMethod)}
-            </span>
-            <button
-              type="button"
-              className="button button-outline"
-              onClick={() => void order.reload()}
-              style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12, background: '#FFFFFF', fontWeight: 600 }}
-            >
-              ↻ Refresh Live
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Live Delivery Delay / Return Pickup Status Banner for Customer */}
-      {(item.fulfilmentStatus === 'delivery_failed' ||
-        item.fulfilmentStatus?.startsWith('return_') ||
-        Boolean(item.deliveryExceptions && item.deliveryExceptions.length > 0)) && (
-        <div
-          style={{
-            background: '#FFF7ED',
-            border: '1.5px solid #FB923C',
-            borderRadius: 16,
-            padding: '18px 22px',
-            marginBottom: '1.5rem',
-            boxShadow: '0 4px 14px rgba(234, 88, 12, 0.08)',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 20 }}>🔄</span>
-              <strong style={{ fontSize: 15, color: '#9A3412', fontWeight: 800 }}>
-                Live Delivery &amp; Return Update
-              </strong>
-            </div>
-            <span
-              style={{
-                background: '#FFEDD5',
-                color: '#C2410C',
-                border: '1px solid #FDBA74',
-                padding: '3px 10px',
-                borderRadius: 999,
-                fontSize: 11,
-                fontWeight: 800,
-              }}
-            >
-              {orderStatusLabel(item.fulfilmentStatus, item.fulfilmentMethod)}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13.5, color: '#431407' }}>
-            {item.deliveryExceptions && item.deliveryExceptions.length > 0 && (() => {
-              const latestEx = item.deliveryExceptions[item.deliveryExceptions.length - 1];
-              return (
-                <div style={{ background: '#FFFFFF', padding: '10px 14px', borderRadius: 10, border: '1px solid #FED7AA' }}>
-                  <div style={{ fontWeight: 700, color: '#DC2626' }}>
-                    ⚠️ Delivery Delayed / Attempt Failed: {latestEx.reasonCode.replaceAll('_', ' ')}
-                  </div>
-                  {latestEx.reasonNotes && (
-                    <div style={{ marginTop: 3, color: '#475569' }}>
-                      <strong>Partner Note:</strong> &ldquo;{latestEx.reasonNotes}&rdquo;
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            {item.deliveryPartner && (
-              <div style={{ background: '#F0FDF4', padding: '10px 14px', borderRadius: 10, border: '1px solid #BBF7D0', color: '#14532D', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div>
-                  <strong>🛵 Assigned Return / Delivery Partner:</strong> {item.deliveryPartner.name}{' '}
-                  {item.deliveryPartner.phoneE164 ? `(${item.deliveryPartner.phoneE164})` : ''}
-                  <div style={{ fontSize: 12, color: '#15803D', marginTop: 2 }}>
-                    {item.fulfilmentStatus === 'return_picked_up'
-                      ? `Partner is currently returning the parcel back to ${sellerName}.`
-                      : item.fulfilmentStatus === 'return_partner_assigned'
-                        ? `Partner has been automatically assigned for return pickup to ${sellerName}.`
-                        : item.fulfilmentStatus === 'return_delivered_to_seller'
-                          ? `Partner has handed the return parcel back over to ${sellerName}.`
-                          : 'Partner is assigned to handle your order.'}
-                  </div>
-                </div>
-                {item.deliveryPartner.phoneE164 && (
-                  <a
-                    href={`tel:${item.deliveryPartner.phoneE164}`}
-                    style={{
-                      background: '#16A34A',
-                      color: '#FFFFFF',
-                      padding: '6px 12px',
-                      borderRadius: 8,
-                      fontSize: 12,
-                      fontWeight: 700,
-                      textDecoration: 'none',
-                    }}
-                  >
-                    📞 Call Partner
-                  </a>
-                )}
-              </div>
-            )}
-
-            {/* Show latest 2 status history messages so customer sees every update immediately */}
-            {history.slice(-2).map((h, i) =>
-              h.note ? (
-                <div key={i} style={{ fontSize: 12.5, color: '#7C2D12', paddingLeft: 4 }}>
-                  • <strong>{orderStatusLabel(h.status, item.fulfilmentMethod)}:</strong> {h.note}
-                </div>
-              ) : null,
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* VIP Security Handover PIN */}
-      {showDeliveryPin && (
-        <div
-          style={{
-            background: 'linear-gradient(135deg, #FAF5FF 0%, #F5F3FF 100%)',
-            border: '1.5px dashed #A855F7',
-            borderRadius: 16,
-            padding: '18px 24px',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 16,
-            marginBottom: '1.5rem',
-            boxShadow: '0 4px 14px rgba(168, 85, 247, 0.08)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <div
-              style={{
-                width: 46,
-                height: 46,
-                borderRadius: 12,
-                background: '#9333EA',
-                color: '#FFFFFF',
-                display: 'grid',
-                placeItems: 'center',
-                fontSize: 22,
-                boxShadow: '0 2px 10px rgba(147, 51, 234, 0.35)',
-              }}
-            >
-              🛡️
-            </div>
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 800, color: '#7E22CE', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-                Secure Delivery Handover Code
-              </div>
-              <div style={{ fontSize: 13, color: '#4B5563', marginTop: 2 }}>
-                Share this 4-digit verification code with your delivery partner at your doorstep to receive your package.
-              </div>
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            {item.deliveryOtp?.split('').map((digit, i) => (
-              <span
-                key={i}
-                style={{
-                  width: 38,
-                  height: 48,
-                  borderRadius: 10,
-                  background: '#FFFFFF',
-                  border: '2px solid #A855F7',
-                  color: '#581C87',
-                  display: 'grid',
-                  placeItems: 'center',
-                  fontSize: 22,
-                  fontWeight: 900,
-                  fontFamily: 'monospace',
-                  boxShadow: '0 2px 5px rgba(0,0,0,0.06)',
-                }}
-              >
-                {digit}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Customer-Centric 4-Milestone Order Journey */}
-      {item.fulfilmentMethod === 'delivery' && !isCancelled && (
-        <section
-          style={{
-            background: '#FFFFFF',
-            borderRadius: 18,
-            border: '1px solid #E5E7EB',
-            padding: '24px 28px',
-            boxShadow: '0 4px 18px rgba(0,0,0,0.03)',
-            marginBottom: '1.5rem',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: '1.5rem' }}>
-            <div>
-              <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#4A0E4E', textTransform: 'uppercase' }}>
-                Order Progress Tracker
-              </div>
-              <h2 style={{ margin: '2px 0 0', fontSize: '1.25rem', fontWeight: 800, color: '#111827' }}>
-                Delivery Journey
-              </h2>
-            </div>
-            <span
-              style={{
-                fontSize: 12,
-                fontWeight: 600,
-                color: '#047857',
-                background: '#ECFDF5',
-                padding: '4px 12px',
-                borderRadius: 999,
-                border: '1px solid #A7F3D0',
-              }}
-            >
-              ● {partnerMovementLabel}
-            </span>
-          </div>
-
-          {/* Progress Line & Milestones */}
-          <div style={{ position: 'relative', padding: '10px 0 20px' }}>
-            {/* Background Track */}
-            <div
-              style={{
-                position: 'absolute',
-                top: 32,
-                left: '5%',
-                right: '5%',
-                height: 4,
-                background: '#E5E7EB',
-                borderRadius: 999,
-                zIndex: 1,
-              }}
-            >
-              {/* Active Fill Track */}
-              <div
-                style={{
-                  height: '100%',
-                  width: `${getProgressPercentage()}%`,
-                  background: 'linear-gradient(90deg, #4A0E4E 0%, #10B981 100%)',
-                  borderRadius: 999,
-                  transition: 'width 0.4s ease',
-                }}
-              />
-            </div>
-
-            {/* Step Icons */}
-            <div style={{ position: 'relative', zIndex: 2, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', textAlign: 'center' }}>
-              {customerMilestones.map((m) => {
-                return (
-                  <div key={m.key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <div
-                      style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: '50%',
-                        background: m.reached ? '#4A0E4E' : '#FFFFFF',
-                        border: `3px solid ${m.reached ? '#4A0E4E' : '#D1D5DB'}`,
-                        color: m.reached ? '#FFFFFF' : '#9CA3AF',
-                        display: 'grid',
-                        placeItems: 'center',
-                        fontSize: 18,
-                        boxShadow: m.active ? '0 0 0 6px rgba(109, 40, 120, 0.2)' : '0 2px 6px rgba(0,0,0,0.06)',
-                        transition: 'all 0.2s ease',
-                      }}
-                    >
-                      {m.reached && !m.active ? '✓' : m.icon}
-                    </div>
-                    <div style={{ marginTop: 10, fontSize: 13, fontWeight: 700, color: m.reached ? '#111827' : '#9CA3AF' }}>
-                      {m.label}
-                    </div>
-                    <div style={{ fontSize: 11, color: '#6B7280', marginTop: 2, maxWidth: 140 }}>
-                      {m.desc}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Toggle for granular 8 lifecycle steps */}
-          <div style={{ marginTop: 12, textAlign: 'center', borderTop: '1px solid #F3F4F6', paddingTop: 14 }}>
-            <button
-              type="button"
-              onClick={() => setDetailedStepsOpen(!detailedStepsOpen)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#4A0E4E',
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '4px 10px',
-                borderRadius: 6,
-              }}
-            >
-              <span>{detailedStepsOpen ? 'Hide' : 'View'} Complete 8-Stage Audit Trail</span>
-              <span style={{ transform: detailedStepsOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }}>▾</span>
-            </button>
-          </div>
-
-          {detailedStepsOpen && (
-            <div
-              style={{
-                marginTop: 14,
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                gap: 8,
-                padding: '14px',
-                borderRadius: 12,
-                background: '#F9FAFB',
-              }}
-            >
-              {DELIVERY_LIFECYCLE_STEPS.map((step, index) => {
-                const reached = currentStepIndex >= index;
-                const isCurrent = currentStepIndex === index;
-                const historyMatch = [...history].reverse().find((h) => step.aliases.includes(h.status));
-                return (
-                  <div
-                    key={step.key}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      border: isCurrent ? '1.5px solid #4A0E4E' : reached ? '1px solid #A7F3D0' : '1px solid #E5E7EB',
-                      background: isCurrent ? '#FDF2F8' : reached ? '#ECFDF5' : '#FFFFFF',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: reached ? (isCurrent ? '#4A0E4E' : '#047857') : '#9CA3AF' }}>
-                        {reached ? '✓ ' : `${index + 1}. `}{step.label}
-                      </span>
-                      {isCurrent && (
-                        <span style={{ fontSize: 9, fontWeight: 800, background: '#4A0E4E', color: '#FFF', padding: '1px 5px', borderRadius: 999 }}>
-                          NOW
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 10, color: '#6B7280', marginTop: 2 }}>{step.description}</div>
-                    {historyMatch?.changedAt && (
-                      <div style={{ fontSize: 9, color: '#9CA3AF', marginTop: 3 }}>
-                        {new Date(historyMatch.changedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Transit Route & Live Delivery Partner Spotlight */}
-      {item.fulfilmentMethod === 'delivery' && !isCancelled && (
-        <section
-          style={{
-            background: '#FFFFFF',
-            borderRadius: 18,
-            border: '1px solid #E5E7EB',
-            padding: '22px 24px',
-            boxShadow: '0 4px 18px rgba(0,0,0,0.03)',
-            marginBottom: '1.5rem',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span>🗺️</span> Transit Route & Dispatch Details
-            </h3>
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#047857', background: '#ECFDF5', padding: '3px 10px', borderRadius: 999, border: '1px solid #A7F3D0' }}>
-              ⚡ Damoh Local Express
-            </span>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
-            {/* Origin */}
-            <div
-              style={{
-                display: 'flex',
-                gap: 12,
-                padding: '14px 16px',
-                borderRadius: 14,
-                background: '#FFFDF5',
-                border: '1px solid #FEF3C7',
-              }}
-            >
-              <div
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: '50%',
-                  background: '#FEF3C7',
-                  color: '#B45309',
-                  display: 'grid',
-                  placeItems: 'center',
-                  fontSize: 18,
-                  flexShrink: 0,
-                }}
-              >
-                🏪
-              </div>
-              <div style={{ fontSize: 13 }}>
-                <div style={{ fontSize: 11, fontWeight: 800, color: '#B45309', textTransform: 'uppercase' }}>
-                  Pickup Origin (Artisan SHG)
-                </div>
-                <div style={{ fontWeight: 700, color: '#111827', marginTop: 2 }}>{sellerName}</div>
-                <div style={{ color: '#4B5563', marginTop: 1, fontSize: 12 }}>{sellerAddress}, {sellerCity}</div>
-              </div>
-            </div>
-
-            {/* Destination */}
-            <div
-              style={{
-                display: 'flex',
-                gap: 12,
-                padding: '14px 16px',
-                borderRadius: 14,
-                background: '#F0FDF4',
-                border: '1px solid #DCFCE7',
-              }}
-            >
-              <div
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: '50%',
-                  background: '#DCFCE7',
-                  color: '#15803D',
-                  display: 'grid',
-                  placeItems: 'center',
-                  fontSize: 18,
-                  flexShrink: 0,
-                }}
-              >
-                📍
-              </div>
-              <div style={{ fontSize: 13 }}>
-                <div style={{ fontSize: 11, fontWeight: 800, color: '#15803D', textTransform: 'uppercase' }}>
-                  Delivery Destination (You)
-                </div>
-                <div style={{ fontWeight: 700, color: '#111827', marginTop: 2 }}>{customerName}</div>
-                <div style={{ color: '#4B5563', marginTop: 1, fontSize: 12 }}>{formattedCustomerAddress}</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Delivery Partner Spotlight */}
-          {item.deliveryPartner && (
-            (() => {
-              const isActiveForward = ['delivery_partner_assigned', 'out_for_pickup', 'picked_up', 'out_for_delivery'].includes(item.fulfilmentStatus);
-              const isDelivered = ['delivered', 'completed'].includes(item.fulfilmentStatus);
-              const isReturnInProgress = ['return_partner_assigned', 'return_picked_up'].includes(item.fulfilmentStatus);
-              const isReturnAccepted = ['return_accepted', 'return_requested'].includes(item.fulfilmentStatus);
-
-              let badgeTitle = 'Assigned Delivery Partner';
-              let badgeColor = '#047857';
-              let badgeBg = 'linear-gradient(135deg, #F0FDF4 0%, #ECFDF5 100%)';
-              let badgeBorder = '#A7F3D0';
-              let iconBg = '#10B981';
-              let iconEmoji = '🛵';
-
-              if (isActiveForward) {
-                badgeTitle = item.fulfilmentStatus === 'out_for_delivery'
-                  ? '🛵 Partner Out For Delivery (En Route To You)'
-                  : item.fulfilmentStatus === 'picked_up'
-                    ? '📦 Package Picked Up from Seller'
-                    : '🛵 Assigned Delivery Partner';
-              } else if (isDelivered) {
-                badgeTitle = '✓ Order Delivered By Partner';
-                badgeBg = '#F8FAFC';
-                badgeBorder = '#E2E8F0';
-                iconBg = '#64748B';
-                iconEmoji = '✓';
-              } else if (isReturnInProgress) {
-                badgeTitle = '🔄 Return Pickup Agent Dispatched';
-                badgeBg = '#FFF7ED';
-                badgeBorder = '#FFEDD5';
-                iconBg = '#EA580C';
-                iconEmoji = '🔄';
-              } else if (isReturnAccepted) {
-                badgeTitle = '⏳ Return Authorized · Reverse Pickup Agent Being Scheduled';
-                badgeBg = '#FFFBEB';
-                badgeBorder = '#FEF3C7';
-                iconBg = '#D97706';
-                iconEmoji = '⏳';
-              }
-
-              return (
-                <div
-                  style={{
-                    marginTop: 14,
-                    padding: '14px 18px',
-                    borderRadius: 14,
-                    background: badgeBg,
-                    border: `1px solid ${badgeBorder}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: 12,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div
-                      style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: '50%',
-                        background: iconBg,
-                        color: '#FFFFFF',
-                        display: 'grid',
-                        placeItems: 'center',
-                        fontSize: 18,
-                      }}
-                    >
-                      {iconEmoji}
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 11, fontWeight: 800, color: badgeColor, textTransform: 'uppercase' }}>
-                        {badgeTitle}
-                      </div>
-                      <div style={{ fontSize: 14, fontWeight: 800, color: '#064E3B' }}>
-                        {item.deliveryPartner.name}
-                        {isActiveForward && item.deliveryPartner.distanceKm !== undefined && item.deliveryPartner.distanceKm !== null && (
-                          <span style={{ fontSize: 12, fontWeight: 600, color: '#059669', marginLeft: 6 }}>
-                            · {item.deliveryPartner.distanceKm} km from seller
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  {isActiveForward && item.deliveryPartner.phoneE164 && (
-                    <a
-                      href={`tel:${item.deliveryPartner.phoneE164}`}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '8px 16px',
-                        borderRadius: 8,
-                        background: '#059669',
-                        color: '#FFFFFF',
-                        fontSize: 13,
-                        fontWeight: 700,
-                        textDecoration: 'none',
-                        boxShadow: '0 2px 6px rgba(5, 150, 105, 0.25)',
-                      }}
-                    >
-                      📞 Call Partner ({item.deliveryPartner.phoneE164})
-                    </a>
-                  )}
-                </div>
-              );
-            })()
-          )}
-        </section>
-      )}
-
-      {/* Two-Column Grid: Order Items & Breakdown (Left) vs Delivery & Payment Info (Right) */}
-      <div className="order-detail-grid" style={{ alignItems: 'start', gap: 24 }}>
-        {/* LEFT COLUMN: Items & Activity Timeline */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {/* Items Card */}
-          <div
-            style={{
-              background: '#FFFFFF',
-              borderRadius: 18,
-              border: '1px solid #E5E7EB',
-              padding: '24px',
-              boxShadow: '0 4px 18px rgba(0,0,0,0.03)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
-              <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>🛍️</span> Handcrafted Pieces ({item.items.reduce((acc, curr) => acc + curr.quantity, 0)})
-              </h2>
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#4A0E4E', background: '#FDF2F8', padding: '3px 10px', borderRadius: 999 }}>
-                Direct from SHG
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              {item.items.map((line, index) => (
-                <div
-                  key={`${line.productId}-${index}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '14px 0',
-                    borderBottom: '1px solid #F3F4F6',
-                    gap: 12,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div
-                      style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: 10,
-                        background: '#FDF2F8',
-                        color: '#4A0E4E',
-                        display: 'grid',
-                        placeItems: 'center',
-                        fontSize: 22,
-                        flexShrink: 0,
-                      }}
-                    >
-                      ✨
-                    </div>
-                    <div>
-                      <div style={{ fontWeight: 700, color: '#1F2937', fontSize: 14 }}>
-                        {line.productName}
-                      </div>
-                      <div style={{ fontSize: 12, color: '#6B7280', marginTop: 2 }}>
-                        Qty: <strong style={{ color: '#111827' }}>{line.quantity}</strong>
-                        {line.unitPricePaise ? ` · ${formatMoney(line.unitPricePaise)} each` : ''}
-                      </div>
-                    </div>
-                  </div>
-                  <strong style={{ fontSize: 15, color: '#111827' }}>
-                    {formatMoney(line.lineTotalPaise)}
-                  </strong>
-                </div>
-              ))}
-            </div>
-
-            {/* Bill Breakdown */}
-            <div style={{ marginTop: 18, paddingTop: 16, borderTop: '2px dashed #E5E7EB', display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#4B5563' }}>
-                <span>Items Subtotal</span>
-                <span style={{ fontWeight: 600, color: '#111827' }}>{formatMoney(item.subtotalPaise)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#047857' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span>💚</span> Direct Women Artisan Share
-                </span>
-                <span style={{ fontWeight: 700 }}>100% Direct (Zero Commission)</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#4B5563' }}>
-                <span>Damoh Local Express Delivery</span>
-                <span style={{ fontWeight: 600, color: '#111827' }}>
-                  {formatMoney(item.deliveryFeePaise || 2900)}
-                </span>
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginTop: 6,
-                  paddingTop: 12,
-                  borderTop: '1px solid #E5E7EB',
-                  fontSize: 16,
-                  fontWeight: 800,
-                  color: '#111827',
-                }}
-              >
-                <span>Total Amount</span>
-                <span style={{ fontSize: 18, color: '#4A0E4E' }}>{formatMoney(item.totalPaise)}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Chronological Activity Log */}
-          <div
-            style={{
-              background: '#FFFFFF',
-              borderRadius: 18,
-              border: '1px solid #E5E7EB',
-              padding: '24px',
-              boxShadow: '0 4px 18px rgba(0,0,0,0.03)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>📜</span> Order Activity & Verification Log
-              </h2>
-              <button
-                type="button"
-                className="button button-outline"
-                style={{ padding: '4px 12px', fontSize: 12, borderRadius: 6 }}
-                onClick={() => void order.reload()}
-              >
-                ↻ Refresh Log
-              </button>
-            </div>
-            <ol className="order-timeline">
-              {history.map((entry, index) => (
-                <li className="order-timeline-entry" key={`${entry.status}-${entry.changedAt}-${index}`}>
-                  <span className="order-timeline-marker" aria-hidden="true" />
-                  <div>
-                    <strong style={{ fontSize: 14, color: '#1F2937' }}>{orderStatusLabel(entry.status, item.fulfilmentMethod)}</strong>
-                    {entry.changedAt && (
-                      <time dateTime={entry.changedAt} style={{ fontSize: 12, color: '#6B7280', marginTop: 2 }}>
-                        {new Date(entry.changedAt).toLocaleString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </time>
-                    )}
-                    {entry.note && <p style={{ fontSize: 13, color: '#4B5563', margin: '4px 0 0' }}>{entry.note}</p>}
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN: Delivery & Payment Details */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {/* Delivery Details Card */}
-          <div
-            style={{
-              background: '#FFFFFF',
-              borderRadius: 18,
-              border: '1px solid #E5E7EB',
-              padding: '24px',
-              boxShadow: '0 4px 18px rgba(0,0,0,0.03)',
-            }}
-          >
-            <h2 style={{ margin: '0 0 14px', fontSize: '1.15rem', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span>🏡</span> Delivery Address
-            </h2>
-            <div style={{ fontSize: 13, color: '#374151', lineHeight: 1.6 }}>
-              <div style={{ fontWeight: 700, fontSize: 14, color: '#111827' }}>{customerName}</div>
-              <div style={{ color: '#4B5563', marginTop: 3 }}>{formattedCustomerAddress}</div>
-              {(item.customerPhoneE164 || item.customerPhone) && (
-                <div style={{ marginTop: 6, color: '#4B5563', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span>📞</span> {item.customerPhoneE164 || item.customerPhone}
-                </div>
-              )}
-            </div>
-            <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #F3F4F6', fontSize: 12, color: '#047857', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>⚡</span> Standard 2-4 Hours Local Handover
-            </div>
-          </div>
-
-          {/* Payment Card */}
-          <div
-            style={{
-              background: '#FFFFFF',
-              borderRadius: 18,
-              border: '1px solid #E5E7EB',
-              padding: '24px',
-              boxShadow: '0 4px 18px rgba(0,0,0,0.03)',
-            }}
-          >
-            <h2 style={{ margin: '0 0 14px', fontSize: '1.15rem', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span>💳</span> Payment Information
-            </h2>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 13, color: '#4B5563' }}>Method:</span>
-                <span style={{ fontSize: 13, fontWeight: 700, color: '#111827', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span>{paymentMethodInfo.icon}</span> {paymentMethodInfo.name}
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 13, color: '#4B5563' }}>Payment Status:</span>
-                <span
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 700,
-                    padding: '3px 10px',
-                    borderRadius: 999,
-                    background: isPrepaid ? '#DCFCE7' : '#FEF3C7',
-                    color: isPrepaid ? '#15803D' : '#92400E',
-                    border: `1px solid ${isPrepaid ? '#86EFAC' : '#FCD34D'}`,
-                  }}
-                >
-                  {isPrepaid ? '✓ Paid & Verified' : item.paymentMethod === 'cash' ? '💵 Pay on Delivery' : item.paymentMethod === 'doorstep_upi' ? '📱 Scan on Delivery' : 'Pending Verification'}
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 13, color: '#4B5563' }}>Amount:</span>
-                <span style={{ fontSize: 15, fontWeight: 800, color: '#111827' }}>
-                  {formatMoney(item.totalPaise)}
-                </span>
-              </div>
-            </div>
-
-            {/* Contextual notes */}
-            {item.paymentMethod === 'cash' && (
-              <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 10, background: '#F9FAFB', border: '1px solid #E5E7EB', fontSize: 12, color: '#4B5563', lineHeight: 1.4 }}>
-                <strong>Cash on Delivery:</strong> Please keep exact cash of {formatMoney(item.totalPaise)} or your UPI app ready when the partner arrives.
-              </div>
-            )}
-
-            {item.paymentMethod === 'doorstep_upi' && (
-              <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 10, background: '#F5F3FF', border: '1px solid #DDD6FE', fontSize: 12, color: '#5B21B6', lineHeight: 1.4 }}>
-                <strong>Doorstep UPI:</strong> Scan the delivery partner&apos;s dynamic QR code upon arrival using Google Pay, PhonePe, or Paytm.
-              </div>
-            )}
-
-            {paymentInstructions?.instructions && (
-              <div style={{ marginTop: 10, padding: '6px 10px', borderRadius: 8, background: '#F3F4F6', fontSize: 11, color: '#6B7280' }}>
-                ℹ️ {paymentInstructions.instructions}
-              </div>
-            )}
-
-            {paymentInstructions?.qrImageUrl && (
-              <div style={{ marginTop: 14, textAlign: 'center', padding: 12, background: '#F9FAFB', borderRadius: 12, border: '1px solid #E5E7EB' }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 8 }}>UPI Payment QR Code</div>
-                <img src={paymentInstructions.qrImageUrl} alt="UPI Payment QR" style={{ width: 140, height: 140, objectFit: 'contain', margin: '0 auto', display: 'block', borderRadius: 8, border: '1px solid #D1D5DB' }} />
-                {paymentInstructions.upiId && (
-                  <div style={{ marginTop: 6, fontSize: 12, color: '#6B7280' }}>
-                    UPI ID: <strong>{paymentInstructions.upiId}</strong>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowInvoiceModal(true)}
-              style={{
-                marginTop: 14,
-                width: '100%',
-                background: '#4A0E4E',
-                color: '#FFFFFF',
-                border: 'none',
-                borderRadius: 10,
-                padding: '10px 14px',
-                fontSize: 13,
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                boxShadow: '0 4px 12px rgba(107, 33, 92, 0.2)',
-              }}
-            >
-              <span>🧾</span>
-              <span>View / Print Tax Invoice & Package Slip</span>
-            </button>
-          </div>
-
-          {/* Dedicated Order Cancellation Window */}
-          {cancelSuccessMsg && <Notice tone="success">{cancelSuccessMsg}</Notice>}
-
-          {isCancellationWindowOpen ? (
-            <div
-              style={{
-                background: '#FFFDF5',
-                borderRadius: 18,
-                border: '1.5px solid #FDE68A',
-                padding: '20px 22px',
-                boxShadow: '0 4px 14px rgba(180, 83, 9, 0.06)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 11,
-                    fontWeight: 800,
-                    color: '#92400E',
-                    textTransform: 'uppercase',
-                    background: '#FEF3C7',
-                    padding: '3px 10px',
-                    borderRadius: 999,
-                    border: '1px solid #FCD34D',
-                  }}
-                >
-                  <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#16A34A' }} />
-                  Cancellation Window Open
-                </span>
-                <span style={{ fontSize: 11, color: '#B45309', fontWeight: 600 }}>Zero cancellation fee</span>
-              </div>
-
-              <h3 style={{ margin: '0 0 6px', fontSize: '1rem', fontWeight: 800, color: '#78350F' }}>
-                Cancel this order?
-              </h3>
-              <p style={{ margin: 0, fontSize: 12, color: '#92400E', lineHeight: 1.5 }}>
-                The seller is currently preparing your handcrafted pieces. You can cancel instantly until the package is marked <strong>Ready for Pickup</strong>.
-              </p>
-
-              {!showDirectCancel ? (
-                <button
-                  type="button"
-                  onClick={() => setShowDirectCancel(true)}
-                  style={{
-                    marginTop: 14,
-                    width: '100%',
-                    background: '#FFFFFF',
-                    border: '1.5px solid #DC2626',
-                    color: '#DC2626',
-                    borderRadius: 10,
-                    padding: '10px 16px',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    boxShadow: '0 2px 4px rgba(220, 38, 38, 0.08)',
-                  }}
-                >
-                  ✕ Cancel Order Instantly
-                </button>
-              ) : (
-                <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #FDE68A', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <label style={{ fontSize: 12, fontWeight: 700, color: '#78350F' }}>
-                    Select reason:
-                    <select
-                      value={directCancelReason}
-                      onChange={(e) => setDirectCancelReason(e.target.value)}
-                      style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 8, border: '1px solid #D1D5DB', fontSize: 13 }}
-                    >
-                      <option value="Changed mind / No longer needed">Changed mind / No longer needed</option>
-                      <option value="Ordered by mistake">Ordered by mistake</option>
-                      <option value="Incorrect delivery address or contact number">Incorrect delivery address or contact number</option>
-                      <option value="Found alternative handcrafted product">Found alternative handcrafted product</option>
-                      <option value="Other">Other</option>
-                    </select>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Optional note for artisan..."
-                    value={directCancelNote}
-                    onChange={(e) => setDirectCancelNote(e.target.value)}
-                    style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #D1D5DB', fontSize: 13 }}
-                  />
-                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                    <button
-                      type="button"
-                      disabled={cancellingDirect}
-                      onClick={() => void handleDirectCancel()}
-                      style={{
-                        flex: 1,
-                        background: '#DC2626',
-                        color: '#FFFFFF',
-                        border: 'none',
-                        borderRadius: 8,
-                        padding: '9px 16px',
-                        fontSize: 13,
-                        fontWeight: 700,
-                        cursor: cancellingDirect ? 'not-allowed' : 'pointer',
-                      }}
-                    >
-                      {cancellingDirect ? 'Cancelling…' : 'Confirm Cancellation'}
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-outline"
-                      style={{ padding: '8px 14px', fontSize: 13 }}
-                      onClick={() => setShowDirectCancel(false)}
-                    >
-                      Keep
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : isCancelled ? (
-            <div style={{ padding: '16px 20px', borderRadius: 16, background: '#FEF2F2', border: '1px solid #FCA5A5', color: '#991B1B' }}>
-              <strong style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14 }}>
-                <span>✕</span> Order Cancelled
-              </strong>
-              <p style={{ margin: '4px 0 0', fontSize: 12, color: '#B91C1C' }}>
-                This order has been cancelled {item.cancellationReason ? `(${item.cancellationReason})` : ''}. Any applicable refund has been queued back to your source account.
-              </p>
-            </div>
-          ) : !isDelivered ? (
-            <div style={{ padding: '16px 20px', borderRadius: 16, background: '#F9FAFB', border: '1px solid #E5E7EB', color: '#4B5563' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#374151' }}>
-                <span>🔒</span> Cancellation Window Closed
-              </div>
-              <p style={{ margin: '4px 0 0', fontSize: 12, color: '#6B7280', lineHeight: 1.4 }}>
-                This order has been sealed and marked <strong>Ready for Pickup</strong> (or assigned to a delivery partner). Instant cancellation is closed.
-              </p>
-              {item.cancellationRequest?.requestedAt ? (
-                <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 8, background: '#EFF6FF', fontSize: 12, color: '#1E40AF' }}>
-                  Cancellation review request: <strong>{item.cancellationRequest.decision || 'Under team review'}</strong>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="button button-outline"
-                  style={{ marginTop: 10, width: '100%', fontSize: 12, padding: '7px 12px' }}
-                  onClick={() => void cancel()}
-                >
-                  Request City Admin Cancellation Review
-                </button>
-              )}
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      {/* Return & Dispute Panel */}
-      <CustomerReturnAndCancelPanel order={item} onOrderUpdated={(updated) => order.setData(updated)} />
-
-      {/* Meesho 2-in-1 Shipping Label & Tax Invoice Slip Modal */}
-      {showInvoiceModal && (
-        <MeeshoSlipModal order={item} onClose={() => setShowInvoiceModal(false)} />
-      )}
-    </div>
-  );
 }
 
 const superAdminNavGroups = [
@@ -4634,9 +1519,44 @@ function SuperAdminCityAdminDetailPage(): ReactNode {
 
 function SuperAdminSellersPage(): ReactNode {
   const [page, setPage] = useState(1);
+  const [showAddSeller, setShowAddSeller] = useState(false);
+  const [addSellerForm, setAddSellerForm] = useState({ name: '', phone: '', city: 'Damoh', shgName: '', category: '', address: '' });
+  const [savingSeller, setSavingSeller] = useState(false);
+  const [sellerError, setSellerError] = useState('');
+  const [sellerMessage, setSellerMessage] = useState('');
+
   const result = useLoad(() => api.superAdminSellers(page, 20), [page]);
   const sellers = result.data?.data ?? [];
   const above5LCount = sellers.filter((s) => Boolean(s.statutoryTax?.exceeds5LakhThreshold || (s.statutoryTax?.fyGrossSalesPaise ?? 0) > 50_000_000)).length;
+
+  const handleAddSuperAdminSeller = async (e: FormEvent) => {
+    e.preventDefault();
+    setSellerError('');
+    setSellerMessage('');
+    if (!addSellerForm.name.trim() || !addSellerForm.phone.trim()) {
+      setSellerError('Name and phone number are required.');
+      return;
+    }
+    setSavingSeller(true);
+    try {
+      await api.createSuperAdminSeller({
+        name: addSellerForm.name.trim(),
+        phone: addSellerForm.phone.trim(),
+        city: addSellerForm.city.trim() || 'Damoh',
+        shgName: addSellerForm.shgName.trim() || undefined,
+        category: addSellerForm.category.trim() || undefined,
+        address: addSellerForm.address.trim() || undefined,
+      });
+      setSellerMessage(`Seller "${addSellerForm.name}" registered successfully.`);
+      setAddSellerForm({ name: '', phone: '', city: 'Damoh', shgName: '', category: '', address: '' });
+      setShowAddSeller(false);
+      await result.reload();
+    } catch (err) {
+      setSellerError(displayError(err));
+    } finally {
+      setSavingSeller(false);
+    }
+  };
 
   return (
     <div className="super-admin-page">
@@ -4646,10 +1566,42 @@ function SuperAdminSellersPage(): ReactNode {
           <h1>Sellers, SHGs & Statutory Tax (TCS / TDS / Enrolment IDs)</h1>
           <p>View all seller records, Enrolment IDs / GSTINs, FY ₹5,00,000 threshold status (Sec 194-O TDS), and GSTR-8 TCS deductions.</p>
         </div>
-        <Link className="super-admin-primary-button" to="/super-admin/settlements" style={{ textDecoration: 'none' }}>
-          ⚖️ Open Govt. Tax & Payout Register →
-        </Link>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            className="super-admin-primary-button"
+            style={{ border: 'none', cursor: 'pointer' }}
+            onClick={() => { setShowAddSeller(!showAddSeller); setSellerError(''); setSellerMessage(''); }}
+          >
+            {showAddSeller ? '✕ Close Form' : '＋ Add Seller / SHG'}
+          </button>
+          <Link className="super-admin-primary-button" to="/super-admin/settlements" style={{ textDecoration: 'none' }}>
+            ⚖️ Open Govt. Tax & Payout Register →
+          </Link>
+        </div>
       </div>
+      {sellerError && <Notice tone="error">{sellerError}</Notice>}
+      {sellerMessage && <Notice tone="success">{sellerMessage}</Notice>}
+      {showAddSeller && (
+        <form className="stack-form" onSubmit={(e) => void handleAddSuperAdminSeller(e)} style={{ background: '#f8fafc', padding: '16px', borderRadius: '8px', border: '1px solid #e2e8f0', margin: '16px 0' }}>
+          <h3 style={{ margin: '0 0 12px 0', fontSize: '16px' }}>Add Seller or Artisan SHG</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+            <label className="field"><span>Full Name *</span><input required value={addSellerForm.name} onChange={(e) => setAddSellerForm({ ...addSellerForm, name: e.target.value })} placeholder="e.g. Ramesh Patel" /></label>
+            <label className="field"><span>Phone Number (10 digits) *</span><input required value={addSellerForm.phone} onChange={(e) => setAddSellerForm({ ...addSellerForm, phone: e.target.value })} placeholder="e.g. 9425123001" /></label>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+            <label className="field"><span>Assigned City *</span><input required value={addSellerForm.city} onChange={(e) => setAddSellerForm({ ...addSellerForm, city: e.target.value })} placeholder="e.g. Damoh" /></label>
+            <label className="field"><span>SHG / Business Name</span><input value={addSellerForm.shgName} onChange={(e) => setAddSellerForm({ ...addSellerForm, shgName: e.target.value })} placeholder="e.g. Damoh Fresh Dairy" /></label>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+            <label className="field"><span>Category</span><input value={addSellerForm.category} onChange={(e) => setAddSellerForm({ ...addSellerForm, category: e.target.value })} placeholder="e.g. Dairy / Handicrafts" /></label>
+            <label className="field"><span>Pickup / Store Address</span><input value={addSellerForm.address} onChange={(e) => setAddSellerForm({ ...addSellerForm, address: e.target.value })} placeholder="e.g. Main Market Hub" /></label>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+            <button className="button button-primary" type="submit" disabled={savingSeller}>{savingSeller ? 'Adding…' : 'Save & Onboard Seller'}</button>
+            <button className="button button-outline" type="button" onClick={() => setShowAddSeller(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
       <div className="super-admin-metrics">
         <SuperAdminMetric label="Sellers" value={result.data?.pagination.total ?? 0} icon="sellers" detail="Registered seller users" />
         <SuperAdminMetric label="Active" value={sellers.filter((seller) => seller.status !== 'disabled').length} icon="overview" detail="Approved and active sellers" />
@@ -6030,8 +2982,10 @@ function CityAdminDashboardPage(): ReactNode {
   const [raiseTicketModalOpen, setRaiseTicketModalOpen] = useState(false);
   const result = useLoad(() => api.cityAdminDashboard());
   const partners = useLoad(() => api.cityAdminDeliveryPartners(1, 100), []);
+  const tickets = useLoad(() => api.cityAdminSupportTickets(), []);
   useRefreshOnFocus(result.reload);
   useRefreshOnFocus(partners.reload);
+  useRefreshOnFocus(tickets.reload);
   const dashboard = result.data;
   useEffect(() => {
     const refresh = () => {
@@ -6129,6 +3083,58 @@ function CityAdminDashboardPage(): ReactNode {
               </div>
             </section>
           </div>
+
+          {/* Operational Support Tickets & Super Admin Escalations */}
+          <section className="city-admin-panel" style={{ marginTop: '20px' }}>
+            <div className="city-admin-panel-heading">
+              <div>
+                <h2>City Support Tickets &amp; Super Admin Escalations</h2>
+                <p>Track disputes, claims, and policy escalations raised with Super Admin.</p>
+              </div>
+              <button
+                type="button"
+                className="city-admin-secondary-button"
+                style={{ fontSize: '12px' }}
+                onClick={() => setRaiseTicketModalOpen(true)}
+              >
+                + New Ticket
+              </button>
+            </div>
+            {tickets.loading ? (
+              <Loading label="Loading support tickets…" />
+            ) : tickets.data?.length ? (
+              <div className="city-admin-table-wrap">
+                <table className="city-admin-table">
+                  <thead>
+                    <tr>
+                      <th>Ticket Ref</th>
+                      <th>Category</th>
+                      <th>Priority</th>
+                      <th>Subject</th>
+                      <th>Status</th>
+                      <th>Created</th>
+                      <th>Resolution Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tickets.data.map((t) => (
+                      <tr key={t._id}>
+                        <td><strong>{t.ticketReference}</strong></td>
+                        <td>{t.category.replaceAll('_', ' ')}</td>
+                        <td><span className={`status-pill status-${t.priority}`}>{t.priority.toUpperCase()}</span></td>
+                        <td>{t.subject}</td>
+                        <td><span className={`status-pill status-${t.status.replaceAll('_', '-')}`}>{t.status.replaceAll('_', ' ')}</span></td>
+                        <td>{new Date(t.createdAt).toLocaleDateString('en-IN')}</td>
+                        <td>{t.superAdminResolution?.decisionNote || (t.status === 'open' ? 'Awaiting Super Admin review' : '—')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="city-admin-empty">No active support tickets. Click &quot;Escalate to Super Admin&quot; above to report an issue.</div>
+            )}
+          </section>
           <p className="city-admin-data-note">
             Counts use the assigned city recorded for your account and the city on each delivery address.
           </p>
@@ -6533,10 +3539,18 @@ function CityAdminOrderTable({ orders }: { orders: CityAdminOrder[] }): ReactNod
             </div>
           ) : order.fulfilmentMethod === 'pickup' ? (
             'Pickup'
-          ) : ['placed', 'order_confirmed', 'accepted', 'preparing'].includes(order.fulfilmentStatus) ? (
-            <span style={{ fontSize: '0.78rem', color: '#b45309', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <span>⏳</span> Awaiting Seller Packing
-            </span>
+          ) : order.fulfilmentStatus === 'placed' ? (
+            <div>
+              <span style={{ fontSize: '0.78rem', color: (Date.now() - new Date(order.createdAt).getTime()) > 600000 ? '#dc2626' : '#b45309', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span>{(Date.now() - new Date(order.createdAt).getTime()) > 600000 ? '⚠️' : '⏳'}</span> {(Date.now() - new Date(order.createdAt).getTime()) > 600000 ? `Confirm SLA Breached (${Math.floor((Date.now() - new Date(order.createdAt).getTime()) / 60000)}m)` : 'Awaiting Seller Confirmation (10m SLA)'}
+              </span>
+            </div>
+          ) : ['order_confirmed', 'accepted', 'preparing'].includes(order.fulfilmentStatus) ? (
+            <div>
+              <span style={{ fontSize: '0.78rem', color: (Date.now() - new Date(order.createdAt).getTime()) > 1200000 ? '#dc2626' : '#b45309', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span>{(Date.now() - new Date(order.createdAt).getTime()) > 1200000 ? '⚠️' : '⏳'}</span> {(Date.now() - new Date(order.createdAt).getTime()) > 1200000 ? `Prep SLA Breached (${Math.floor((Date.now() - new Date(order.createdAt).getTime()) / 60000)}m)` : 'Awaiting Seller Packing (10m SLA)'}
+              </span>
+            </div>
           ) : (
             <Link to={`/city-admin/orders/${order._id}`} className="text-button" style={{ color: '#15803d', fontWeight: 700 }}>
               <strong>{order.fulfilmentStatus === 'ready_for_pickup' ? '🚨 Ready (Assign Partner) →' : 'View / Assign →'}</strong>
@@ -7281,14 +4295,48 @@ function CityAdminSellerDirectory(): ReactNode {
   const { user } = useAuth();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [addForm, setAddForm] = useState({ name: '', phone: '', shgName: '', category: '', address: '' });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
   const query = new URLSearchParams({ page: String(page), limit: '20' });
   if (search.trim()) query.set('q', search.trim());
   const result = useLoad(() => api.cityAdminSellers(query), [page, search]);
   useRefreshOnFocus(result.reload);
 
+  const handleAddSeller = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setMessage('');
+    if (!addForm.name.trim() || !addForm.phone.trim()) {
+      setError('Name and phone number are required.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.createCityAdminSeller({
+        name: addForm.name.trim(),
+        phone: addForm.phone.trim(),
+        shgName: addForm.shgName.trim() || undefined,
+        category: addForm.category.trim() || undefined,
+        address: addForm.address.trim() || undefined,
+      });
+      setMessage(`Seller "${addForm.name}" added successfully.`);
+      setAddForm({ name: '', phone: '', shgName: '', category: '', address: '' });
+      setShowAddForm(false);
+      await result.reload();
+    } catch (err) {
+      setError(displayError(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <section className="city-admin-panel city-admin-order-directory">
-      <div className="city-admin-order-tools">
+      <div className="city-admin-order-tools" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <label className="city-admin-search-field">
           <span aria-hidden="true">⌕</span>
           <input
@@ -7298,7 +4346,34 @@ function CityAdminSellerDirectory(): ReactNode {
             onChange={(event) => { setPage(1); setSearch(event.target.value); }}
           />
         </label>
+        <button
+          className="button button-primary"
+          style={{ padding: '8px 16px', fontSize: '14px', borderRadius: '6px' }}
+          onClick={() => { setShowAddForm(!showAddForm); setError(''); setMessage(''); }}
+        >
+          {showAddForm ? '✕ Close Form' : '＋ Add Seller / SHG'}
+        </button>
       </div>
+      {showAddForm && (
+        <form className="stack-form" onSubmit={(e) => void handleAddSeller(e)} style={{ background: '#f8fafc', padding: '16px', borderRadius: '8px', border: '1px solid #e2e8f0', margin: '12px 0' }}>
+          <h3 style={{ margin: '0 0 12px 0', fontSize: '16px' }}>Add Seller or Artisan SHG to {user?.assignedCity || 'Damoh'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+            <label className="field"><span>Full Name *</span><input required value={addForm.name} onChange={(e) => setAddForm({ ...addForm, name: e.target.value })} placeholder="e.g. Ramesh Patel" /></label>
+            <label className="field"><span>Phone Number (10 digits) *</span><input required value={addForm.phone} onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })} placeholder="e.g. 9425123001" /></label>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+            <label className="field"><span>SHG / Business Name</span><input value={addForm.shgName} onChange={(e) => setAddForm({ ...addForm, shgName: e.target.value })} placeholder="e.g. Damoh Fresh Dairy" /></label>
+            <label className="field"><span>Category</span><input value={addForm.category} onChange={(e) => setAddForm({ ...addForm, category: e.target.value })} placeholder="e.g. Dairy / Handicrafts" /></label>
+          </div>
+          <label className="field"><span>Pickup / Store Address</span><input value={addForm.address} onChange={(e) => setAddForm({ ...addForm, address: e.target.value })} placeholder="e.g. Main Market Hub, Damoh" /></label>
+          <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Adding…' : 'Save & Onboard Seller'}</button>
+            <button className="button button-outline" type="button" onClick={() => setShowAddForm(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      {message && <Notice tone="success">{message}</Notice>}
       {result.error && <div className="city-admin-error" role="alert">{result.error}<button onClick={() => void result.reload()}>Retry</button></div>}
       {result.loading ? (
         <Loading label="Loading city sellers…" />
@@ -7921,6 +4996,47 @@ function AdminCustomerPage(): ReactNode {
   return <div className="admin-page"><div className="breadcrumbs"><Link to="/admin/customers">Customers</Link><span>/</span>Customer profile</div><PageIntro eyebrow="Customer profile" title={record.name || 'Customer'} description={`${record.phone ?? record.phoneE164} · ${record.orderCount} orders`} /><div className="panel user-actions"><div><span>Account status</span><StatusBadge value={record.status ?? 'active'} /></div><div className="button-row"><button className="button button-outline" onClick={() => void change(() => api.updateUserStatus(id, record.status === 'disabled' ? 'active' : 'disabled'), `${record.status === 'disabled' ? 'Enable' : 'Disable'} account`)}>{record.status === 'disabled' ? 'Enable account' : 'Disable account'}</button><button className="button button-outline" onClick={() => void change(() => api.updateRole(id, 'staff'), 'Grant staff access')}>Grant staff access</button><button className="button button-outline" onClick={() => void promoteToSeller()}>Approve and grant seller access</button><button className="button button-outline" onClick={() => void promoteToPartner()}>Grant delivery partner access</button><button className="button button-outline" onClick={() => void change(() => api.updateRole(id, 'customer'), 'Set role to customer')}>Set as customer</button></div></div>{error && <Notice tone="error">{error}</Notice>}{message && <Notice tone="success">{message}</Notice>}<section className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">Customer history</span><h2>Orders</h2></div></div>{orders.error && <Notice tone="error">{orders.error}</Notice>}{orders.loading ? <Loading /> : orders.data?.data.length ? <><div className="order-list">{orders.data.data.map((order) => <OrderCard key={order._id} order={order} to={`/admin/orders/${order._id}`} />)}</div>{orders.data.pagination.totalPages > 1 && <Pagination page={page} pages={orders.data.pagination.totalPages} onChange={setPage} />}</> : <EmptyState title="No orders recorded for this customer" />}</section></div>;
 }
 
+const blankDeliveryPricing: DeliveryPricingConfig = {
+  baseDistanceKm: 3,
+  baseCustomerFeePaise: 2000,
+  basePartnerPayoutPaise: 1500,
+  perAdditionalKmCustomerFeePaise: 500,
+  perAdditionalKmPartnerPayoutPaise: 500,
+  additionalSlabs: [],
+  isActive: true,
+  effectiveFrom: '2026-01-01T00:00:00.000Z',
+  version: 1,
+};
+
+function toDateTimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function rupeesInputToPaise(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num * 100);
+}
+
+function paiseToRupeesInput(paise: number | null | undefined): string {
+  if (paise === null || paise === undefined) return '';
+  return String(paise / 100);
+}
+
+type SlabDraft = {
+  label: string;
+  minDistanceKm: string;
+  maxDistanceKm: string;
+  customerFeeRupees: string;
+  partnerPayoutRupees: string;
+};
+
 const blankSettings: Settings = {
   businessName: '', city: '', state: '', serviceableLocalities: [],
   pickupEnabled: false, deliveryEnabled: false, staffEnabled: false,
@@ -7930,6 +5046,7 @@ const blankSettings: Settings = {
 
 function AdminSettingsPage(): ReactNode {
   const result = useLoad(() => api.settings());
+  const pricingResult = useLoad(() => api.deliveryPricing());
   const [form, setForm] = useState<Settings>(blankSettings);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -7938,6 +5055,21 @@ function AdminSettingsPage(): ReactNode {
   const [localitiesError, setLocalitiesError] = useState('');
   const [policiesError, setPoliciesError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Delivery pricing draft state (initialized from backend Settings)
+  const [baseDistanceKm, setBaseDistanceKm] = useState('3');
+  const [baseCustomerFeeRupees, setBaseCustomerFeeRupees] = useState('20');
+  const [basePartnerPayoutRupees, setBasePartnerPayoutRupees] = useState('15');
+  const [perKmCustomerFeeRupees, setPerKmCustomerFeeRupees] = useState('5');
+  const [perKmPartnerPayoutRupees, setPerKmPartnerPayoutRupees] = useState('5');
+  const [slabDrafts, setSlabDrafts] = useState<SlabDraft[]>([]);
+  const [pricingActive, setPricingActive] = useState(true);
+  const [pricingEffectiveLocal, setPricingEffectiveLocal] = useState('');
+  const [pricingVersion, setPricingVersion] = useState<number>(1);
+  const [pricingSaving, setPricingSaving] = useState(false);
+  const [pricingError, setPricingError] = useState('');
+  const [pricingMessage, setPricingMessage] = useState('');
+
   useEffect(() => {
     if (result.data) {
       setForm(result.data);
@@ -7945,7 +5077,104 @@ function AdminSettingsPage(): ReactNode {
       setPoliciesJson(JSON.stringify(result.data.policies, null, 2));
     }
   }, [result.data]);
+
+  useEffect(() => {
+    const cfg = pricingResult.data ?? result.data?.deliveryPricing ?? blankDeliveryPricing;
+    setBaseDistanceKm(String(cfg.baseDistanceKm ?? 3));
+    setBaseCustomerFeeRupees(paiseToRupeesInput(cfg.baseCustomerFeePaise));
+    setBasePartnerPayoutRupees(paiseToRupeesInput(cfg.basePartnerPayoutPaise));
+    setPerKmCustomerFeeRupees(paiseToRupeesInput(cfg.perAdditionalKmCustomerFeePaise));
+    setPerKmPartnerPayoutRupees(paiseToRupeesInput(cfg.perAdditionalKmPartnerPayoutPaise));
+    setSlabDrafts(
+      (cfg.additionalSlabs ?? []).map((s) => ({
+        label: s.label ?? '',
+        minDistanceKm: String(s.minDistanceKm),
+        maxDistanceKm: s.maxDistanceKm === null || s.maxDistanceKm === undefined ? '' : String(s.maxDistanceKm),
+        customerFeeRupees: paiseToRupeesInput(s.customerFeePaise),
+        partnerPayoutRupees: paiseToRupeesInput(s.partnerPayoutPaise),
+      })),
+    );
+    setPricingActive(Boolean(cfg.isActive));
+    setPricingEffectiveLocal(toDateTimeLocalValue(cfg.effectiveFrom));
+    setPricingVersion(cfg.version ?? 1);
+  }, [pricingResult.data, result.data?.deliveryPricing]);
+
   const update = <K extends keyof Settings>(key: K, value: Settings[K]) => setForm((previous) => ({ ...previous, [key]: value }));
+
+  const addSlabRow = () => {
+    const prevMax = slabDrafts.length > 0 ? slabDrafts[slabDrafts.length - 1]!.maxDistanceKm : baseDistanceKm;
+    setSlabDrafts((prev) => [
+      ...prev,
+      { label: '', minDistanceKm: prevMax || baseDistanceKm, maxDistanceKm: '', customerFeeRupees: '', partnerPayoutRupees: '' },
+    ]);
+  };
+
+  const updateSlabRow = (index: number, patch: Partial<SlabDraft>) => {
+    setSlabDrafts((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  };
+
+  const removeSlabRow = (index: number) => {
+    setSlabDrafts((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const saveDeliveryPricingConfig = async () => {
+    setPricingSaving(true);
+    setPricingError('');
+    setPricingMessage('');
+    try {
+      const parsedBaseKm = Number(baseDistanceKm);
+      if (!Number.isFinite(parsedBaseKm) || parsedBaseKm <= 0) {
+        throw new Error('Base delivery distance must be a positive number (e.g. 3 km).');
+      }
+      const parsedSlabs = slabDrafts.map((row, idx) => {
+        const minKm = Number(row.minDistanceKm);
+        const maxKm = row.maxDistanceKm.trim() === '' ? null : Number(row.maxDistanceKm);
+        const custPaise = rupeesInputToPaise(row.customerFeeRupees);
+        const partnerPaise = rupeesInputToPaise(row.partnerPayoutRupees);
+        if (!Number.isFinite(minKm) || minKm < parsedBaseKm) {
+          throw new Error(`Slab #${idx + 1}: "From km" must be at least ${parsedBaseKm} km.`);
+        }
+        if (maxKm !== null && (!Number.isFinite(maxKm) || maxKm <= minKm)) {
+          throw new Error(`Slab #${idx + 1}: "To km" must be greater than "From km" (or leave blank for open-ended).`);
+        }
+        if (custPaise === null) {
+          throw new Error(`Slab #${idx + 1}: Enter a valid customer delivery fee in ₹.`);
+        }
+        if (partnerPaise === null) {
+          throw new Error(`Slab #${idx + 1}: Enter a valid delivery partner payout in ₹.`);
+        }
+        return {
+          ...(row.label.trim() ? { label: row.label.trim() } : {}),
+          minDistanceKm: minKm,
+          maxDistanceKm: maxKm,
+          customerFeePaise: custPaise,
+          partnerPayoutPaise: partnerPaise,
+        };
+      });
+
+      const effectiveIso = pricingEffectiveLocal.trim()
+        ? new Date(pricingEffectiveLocal).toISOString()
+        : null;
+
+      const saved = await api.saveDeliveryPricing({
+        baseDistanceKm: parsedBaseKm,
+        baseCustomerFeePaise: rupeesInputToPaise(baseCustomerFeeRupees),
+        basePartnerPayoutPaise: rupeesInputToPaise(basePartnerPayoutRupees),
+        perAdditionalKmCustomerFeePaise: rupeesInputToPaise(perKmCustomerFeeRupees),
+        perAdditionalKmPartnerPayoutPaise: rupeesInputToPaise(perKmPartnerPayoutRupees),
+        additionalSlabs: parsedSlabs,
+        isActive: pricingActive,
+        effectiveFrom: effectiveIso,
+      });
+      setPricingVersion(saved.version ?? pricingVersion + 1);
+      setPricingMessage(`Delivery pricing saved (v${saved.version ?? pricingVersion + 1}) and recorded in audit log.`);
+    } catch (cause) {
+      setPricingError(cause instanceof Error ? cause.message : displayError(cause));
+    } finally {
+      setPricingSaving(false);
+    }
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setSaving(true); setError(''); setMessage('');
     if (localitiesError || policiesError) {
@@ -7957,7 +5186,95 @@ function AdminSettingsPage(): ReactNode {
     catch (cause) { setError(displayError(cause)); }
     finally { setSaving(false); }
   };
-  return <div className="admin-page"><PageIntro eyebrow="Store configuration" title="Settings" description="Service area, fulfilment and payment details shown to customers are controlled here." />{result.loading ? <Loading /> : <form className="settings-form" onSubmit={(event) => void submit(event)}>{!result.data && <Notice>Settings are not configured yet. Complete all required values before enabling checkout.</Notice>}{error && <Notice tone="error">{error}</Notice>}{localitiesError && <Notice tone="error">{localitiesError}</Notice>}{policiesError && <Notice tone="error">{policiesError}</Notice>}{message && <Notice tone="success">{message}</Notice>}<section className="panel form-section"><h2>Business details</h2><div className="form-grid"><TextInput label="Business name" value={form.businessName} onChange={(value) => update('businessName', value)} required /><TextInput label="Phone" value={form.phone ?? ''} onChange={(value) => update('phone', value)} /><TextInput label="WhatsApp" value={form.whatsapp ?? ''} onChange={(value) => update('whatsapp', value)} /><TextInput label="Address" value={form.address ?? ''} onChange={(value) => update('address', value)} /><TextInput label="City" value={form.city} onChange={(value) => update('city', value)} required /><TextInput label="State" value={form.state} onChange={(value) => update('state', value)} required /></div></section><section className="panel form-section"><h2>Service area & fulfilment</h2><p>Edit locality records as JSON. Each item uses a name, six-digit postalCodes list, and optional deliveryFeePaise integer.</p><label className="field"><span>Serviceable localities</span><textarea rows={6} value={localitiesJson} onChange={(event) => { setLocalitiesJson(event.target.value); try { const value: unknown = JSON.parse(event.target.value); if (!Array.isArray(value)) throw new Error('Localities must be a JSON array.'); update('serviceableLocalities', value as Settings['serviceableLocalities']); setLocalitiesError(''); } catch (cause) { setLocalitiesError(cause instanceof Error ? `Localities: ${cause.message}` : 'Localities must be valid JSON.'); } }} /></label><div className="toggle-grid"><Toggle label="Enable local delivery" checked={form.deliveryEnabled} onChange={(checked) => update('deliveryEnabled', checked)} /><Toggle label="Enable pickup" checked={form.pickupEnabled} onChange={(checked) => update('pickupEnabled', checked)} /><Toggle label="Enable staff accounts" checked={form.staffEnabled} onChange={(checked) => update('staffEnabled', checked)} /></div><TextInput label="Pickup instructions" value={form.pickupInstructions ?? ''} onChange={(value) => update('pickupInstructions', value)} /></section><section className="panel form-section"><h2>Payment options</h2><div className="toggle-grid"><Toggle label="Enable UPI" checked={form.upiEnabled} onChange={(checked) => update('upiEnabled', checked)} /><Toggle label="Enable cash" checked={form.cashEnabled} onChange={(checked) => update('cashEnabled', checked)} /></div><div className="form-grid"><TextInput label="UPI ID" value={form.upiId ?? ''} onChange={(value) => update('upiId', value)} /><TextInput label="UPI QR image HTTPS URL" value={form.upiQrUrl ?? ''} onChange={(value) => update('upiQrUrl', value)} /><TextInput label="UPI instructions" value={form.upiInstructions ?? ''} onChange={(value) => update('upiInstructions', value)} /><TextInput label="Cash instructions" value={form.cashInstructions ?? ''} onChange={(value) => update('cashInstructions', value)} /></div></section><section className="panel form-section"><h2>Stock & policies</h2><div className="form-grid"><label className="field"><span>Low-stock threshold</span><input type="number" min="0" value={form.lowStockThreshold} onChange={(event) => update('lowStockThreshold', Number(event.target.value))} /></label><label className="field"><span>Reservation expiry (hours; blank = manual)</span><input type="number" min="1" max="720" value={form.stockReservationHours ?? ''} onChange={(event) => update('stockReservationHours', event.target.value ? Number(event.target.value) : null)} /></label><label className="field span-two"><span>Customer-facing policies (JSON key/value)</span><textarea rows={5} value={policiesJson} onChange={(event) => { setPoliciesJson(event.target.value); try { const parsed: unknown = JSON.parse(event.target.value); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.values(parsed).some((value) => typeof value !== 'string')) throw new Error('Policies must be a JSON object containing string values.'); update('policies', parsed as Record<string, string>); setPoliciesError(''); } catch (cause) { setPoliciesError(cause instanceof Error ? `Policies: ${cause.message}` : 'Policies must be valid JSON.'); } }} /></label></div></section><button className="button" disabled={saving}>{saving ? 'Saving…' : 'Save store settings'}</button></form>}</div>;
+  return <div className="admin-page"><PageIntro eyebrow="Store configuration" title="Settings" description="Service area, delivery pricing slabs, fulfilment and payment details shown to customers are controlled here." />{result.loading ? <Loading /> : <>
+    <section className="panel form-section" style={{ marginBottom: '1.25rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+        <div>
+          <h2 style={{ margin: 0 }}>Delivery Charge &amp; Partner Payout Rules</h2>
+          <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem', opacity: 0.8 }}>
+            Calculated from the farthest selected shop to the customer&apos;s delivery address (one combined charge per checkout). Amounts remain unset until entered by an authorized administrator.
+          </p>
+        </div>
+        <span className="status-pill">{pricingActive ? `Active · v${pricingVersion}` : `Inactive · v${pricingVersion}`}</span>
+      </div>
+      {pricingError && <Notice tone="error">{pricingError}</Notice>}
+      {pricingMessage && <Notice tone="success">{pricingMessage}</Notice>}
+      <div className="form-grid" style={{ marginTop: '0.75rem' }}>
+        <label className="field">
+          <span>Base delivery distance (km)</span>
+          <input type="number" step="0.1" min="0.1" max="100" value={baseDistanceKm} onChange={(e) => setBaseDistanceKm(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Base customer delivery fee (₹, up to {baseDistanceKm || '3'} km)</span>
+          <input type="number" step="0.01" min="0" placeholder="Unset — enter ₹ amount" value={baseCustomerFeeRupees} onChange={(e) => setBaseCustomerFeeRupees(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Base delivery partner payout (₹, up to {baseDistanceKm || '3'} km)</span>
+          <input type="number" step="0.01" min="0" placeholder="Enter ₹ amount" value={basePartnerPayoutRupees} onChange={(e) => setBasePartnerPayoutRupees(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Customer fee per started km beyond {baseDistanceKm || '3'} km (₹)</span>
+          <input type="number" step="0.01" min="0" placeholder="e.g. 5" value={perKmCustomerFeeRupees} onChange={(e) => setPerKmCustomerFeeRupees(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Partner payout per started km beyond {baseDistanceKm || '3'} km (₹)</span>
+          <input type="number" step="0.01" min="0" placeholder="e.g. 5" value={perKmPartnerPayoutRupees} onChange={(e) => setPerKmPartnerPayoutRupees(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Effective date &amp; time</span>
+          <input type="datetime-local" value={pricingEffectiveLocal} onChange={(e) => setPricingEffectiveLocal(e.target.value)} />
+        </label>
+      </div>
+      <div className="toggle-grid" style={{ marginTop: '0.75rem' }}>
+        <Toggle label="Activate delivery pricing rules" checked={pricingActive} onChange={setPricingActive} />
+      </div>
+      <div style={{ marginTop: '1rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.5rem' }}>
+          <strong>Additional distance slabs beyond {baseDistanceKm || '3'} km</strong>
+          <button type="button" className="button button-outline" onClick={addSlabRow}>+ Add distance slab</button>
+        </div>
+        {slabDrafts.length === 0 ? (
+          <p style={{ fontSize: '0.84rem', opacity: 0.75 }}>No additional slabs configured yet. Add slabs for distances beyond {baseDistanceKm || '3'} km.</p>
+        ) : (
+          <div style={{ display: 'grid', gap: '0.65rem' }}>
+            {slabDrafts.map((row, idx) => (
+              <div key={idx} className="form-grid" style={{ padding: '0.75rem', borderRadius: 8, border: '1px solid rgba(148,163,184,0.35)' }}>
+                <label className="field">
+                  <span>Slab label (optional)</span>
+                  <input placeholder="e.g. 3–5 km" value={row.label} onChange={(e) => updateSlabRow(idx, { label: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>From km (&gt;)</span>
+                  <input type="number" step="0.1" min={baseDistanceKm || '3'} value={row.minDistanceKm} onChange={(e) => updateSlabRow(idx, { minDistanceKm: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>To km (≤, blank = no upper limit)</span>
+                  <input type="number" step="0.1" min="0" placeholder="No upper limit" value={row.maxDistanceKm} onChange={(e) => updateSlabRow(idx, { maxDistanceKm: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>Customer delivery fee (₹)</span>
+                  <input type="number" step="0.01" min="0" placeholder="Enter ₹ amount" value={row.customerFeeRupees} onChange={(e) => updateSlabRow(idx, { customerFeeRupees: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>Delivery partner payout (₹)</span>
+                  <input type="number" step="0.01" min="0" placeholder="Enter ₹ amount" value={row.partnerPayoutRupees} onChange={(e) => updateSlabRow(idx, { partnerPayoutRupees: e.target.value })} />
+                </label>
+                <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                  <button type="button" className="button button-light" onClick={() => removeSlabRow(idx)}>Remove</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <div style={{ marginTop: '1rem' }}>
+        <button type="button" className="button" disabled={pricingSaving} onClick={() => void saveDeliveryPricingConfig()}>
+          {pricingSaving ? 'Saving delivery pricing…' : 'Save delivery pricing'}
+        </button>
+      </div>
+    </section>
+    <form className="settings-form" onSubmit={(event) => void submit(event)}>{!result.data && <Notice>Settings are not configured yet. Complete all required values before enabling checkout.</Notice>}{error && <Notice tone="error">{error}</Notice>}{localitiesError && <Notice tone="error">{localitiesError}</Notice>}{policiesError && <Notice tone="error">{policiesError}</Notice>}{message && <Notice tone="success">{message}</Notice>}<section className="panel form-section"><h2>Business details</h2><div className="form-grid"><TextInput label="Business name" value={form.businessName} onChange={(value) => update('businessName', value)} required /><TextInput label="Phone" value={form.phone ?? ''} onChange={(value) => update('phone', value)} /><TextInput label="WhatsApp" value={form.whatsapp ?? ''} onChange={(value) => update('whatsapp', value)} /><TextInput label="Address" value={form.address ?? ''} onChange={(value) => update('address', value)} /><TextInput label="City" value={form.city} onChange={(value) => update('city', value)} required /><TextInput label="State" value={form.state} onChange={(value) => update('state', value)} required /></div></section><section className="panel form-section"><h2>Service area & fulfilment</h2><p>Edit locality records as JSON. Each item uses a name, six-digit postalCodes list, and optional deliveryFeePaise integer.</p><label className="field"><span>Serviceable localities</span><textarea rows={6} value={localitiesJson} onChange={(event) => { setLocalitiesJson(event.target.value); try { const value: unknown = JSON.parse(event.target.value); if (!Array.isArray(value)) throw new Error('Localities must be a JSON array.'); update('serviceableLocalities', value as Settings['serviceableLocalities']); setLocalitiesError(''); } catch (cause) { setLocalitiesError(cause instanceof Error ? `Localities: ${cause.message}` : 'Localities must be valid JSON.'); } }} /></label><div className="toggle-grid"><Toggle label="Enable local delivery" checked={form.deliveryEnabled} onChange={(checked) => update('deliveryEnabled', checked)} /><Toggle label="Enable pickup" checked={form.pickupEnabled} onChange={(checked) => update('pickupEnabled', checked)} /><Toggle label="Enable staff accounts" checked={form.staffEnabled} onChange={(checked) => update('staffEnabled', checked)} /></div><TextInput label="Pickup instructions" value={form.pickupInstructions ?? ''} onChange={(value) => update('pickupInstructions', value)} /></section><section className="panel form-section"><h2>Payment options</h2><div className="toggle-grid"><Toggle label="Enable UPI" checked={form.upiEnabled} onChange={(checked) => update('upiEnabled', checked)} /><Toggle label="Enable cash" checked={form.cashEnabled} onChange={(checked) => update('cashEnabled', checked)} /></div><div className="form-grid"><TextInput label="UPI ID" value={form.upiId ?? ''} onChange={(value) => update('upiId', value)} /><TextInput label="UPI QR image HTTPS URL" value={form.upiQrUrl ?? ''} onChange={(value) => update('upiQrUrl', value)} /><TextInput label="UPI instructions" value={form.upiInstructions ?? ''} onChange={(value) => update('upiInstructions', value)} /><TextInput label="Cash instructions" value={form.cashInstructions ?? ''} onChange={(value) => update('cashInstructions', value)} /></div></section><section className="panel form-section"><h2>Stock & policies</h2><div className="form-grid"><label className="field"><span>Low-stock threshold</span><input type="number" min="0" value={form.lowStockThreshold} onChange={(event) => update('lowStockThreshold', Number(event.target.value))} /></label><label className="field"><span>Reservation expiry (hours; blank = manual)</span><input type="number" min="1" max="720" value={form.stockReservationHours ?? ''} onChange={(event) => update('stockReservationHours', event.target.value ? Number(event.target.value) : null)} /></label><label className="field span-two"><span>Customer-facing policies (JSON key/value)</span><textarea rows={5} value={policiesJson} onChange={(event) => { setPoliciesJson(event.target.value); try { const parsed: unknown = JSON.parse(event.target.value); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.values(parsed).some((value) => typeof value !== 'string')) throw new Error('Policies must be a JSON object containing string values.'); update('policies', parsed as Record<string, string>); setPoliciesError(''); } catch (cause) { setPoliciesError(cause instanceof Error ? `Policies: ${cause.message}` : 'Policies must be valid JSON.'); } }} /></label></div></section><button className="button" disabled={saving}>{saving ? 'Saving…' : 'Save store settings'}</button></form>
+  </>}</div>;
 }
 
 function TextInput({ label, value, onChange, required = false }: { label: string; value: string; onChange: (value: string) => void; required?: boolean }): ReactNode {
@@ -7987,7 +5304,6 @@ function NotFoundPage(): ReactNode {
 }
 
 import { CityAdminRiderAuditPanel } from './CityAdminRiderAudit';
-import { RiderOnboardingForm } from './RiderOnboardingForm';
 
 function CityAdminDeliveryPartnersPage(): ReactNode {
   const { user } = useAuth();
@@ -8021,6 +5337,26 @@ function CityAdminDeliveryPartnersPage(): ReactNode {
     }
   }
 
+  async function updatePartnerStatus(partnerId: string, newStatus: 'active' | 'unavailable' | 'suspended' | 'deactivated'): Promise<void> {
+    const promptMessage = newStatus === 'active'
+      ? 'Enter verification note confirming partner attended the Damoh Hub in person for reactivation:'
+      : `Enter mandatory reason for setting partner status to ${newStatus.toUpperCase()} (min 10 characters):`;
+    const reason = window.prompt(promptMessage);
+    if (!reason || reason.trim().length < 10) {
+      if (reason !== null) alert('A specific reason of at least 10 characters is required.');
+      return;
+    }
+    setError('');
+    setMessage('');
+    try {
+      await api.updateCityAdminDeliveryPartnerStatus(partnerId, newStatus, reason.trim());
+      setMessage(`Delivery partner status updated to ${newStatus}.`);
+      await partners.reload();
+    } catch (cause) {
+      setError(displayError(cause));
+    }
+  }
+
   return <div className="city-admin-page">
     <div className="city-admin-page-heading"><div><p className="city-admin-eyebrow">Local operations</p><h1>Delivery Partners</h1><p>Review partner applications and approved city-locality eligibility.</p></div><Link className="city-admin-secondary-button" to="/delivery-partner/apply">Open application form</Link></div>
     {error && <div className="city-admin-error" role="alert">{error}</div>}{message && <Notice tone="success">{message}</Notice>}
@@ -8037,7 +5373,7 @@ function CityAdminDeliveryPartnersPage(): ReactNode {
       </section>
     ) : tab === 'directory' ? <section className="city-admin-panel city-admin-order-directory">
       {partners.error && <div className="city-admin-error" role="alert">{partners.error}<button onClick={() => void partners.reload()}>Retry</button></div>}
-      {partners.loading ? <Loading label="Loading city delivery partners…" /> : partners.error ? null : partners.data?.data.length ? <div className="city-admin-table-wrap"><table className="city-admin-table"><thead><tr><th>Partner</th><th>Phone</th><th>Approved localities</th><th>Active deliveries</th><th>Completed</th><th>Failed</th><th>Live Availability</th><th>GPS Location / Distance</th><th>Account</th></tr></thead><tbody>{partners.data.data.map((partner) => <tr key={partner._id}><td><strong>{partner.name || 'Delivery Partner'}</strong></td><td><a href={`tel:${partner.phoneE164}`}>{partner.phoneE164}</a></td><td>{partner.serviceableLocalities.join(', ')}</td><td>{partner.activeDeliveries}</td><td>{partner.completedDeliveries}</td><td>{partner.failedDeliveries}</td><td><span className={`status-badge status-${partner.availabilityStatus === 'available' && partner.isOnline ? 'delivered' : partner.availabilityStatus === 'busy' ? 'preparing' : 'cancelled'}`}>{partnerAvailabilityBadge(partner)}</span></td><td>{partner.currentLocation ? <small>{partner.currentLocation.latitude.toFixed(4)}, {partner.currentLocation.longitude.toFixed(4)}{partner.distanceKm !== null && partner.distanceKm !== undefined ? ` (${partner.distanceKm} km)` : ''}</small> : '—'}</td><td><StatusBadge value={partner.status ?? 'active'} /></td></tr>)}</tbody></table></div> : <div className="city-admin-empty">No approved delivery partners are assigned to {user?.assignedCity ?? 'this city'}.</div>}
+      {partners.loading ? <Loading label="Loading city delivery partners…" /> : partners.error ? null : partners.data?.data.length ? <div className="city-admin-table-wrap"><table className="city-admin-table"><thead><tr><th>Partner</th><th>Phone</th><th>Approved localities</th><th>Active deliveries</th><th>Completed</th><th>Failed</th><th>Live Availability</th><th>GPS Location / Distance</th><th>Account</th><th>Actions</th></tr></thead><tbody>{partners.data.data.map((partner) => <tr key={partner._id}><td><strong>{partner.name || 'Delivery Partner'}</strong></td><td><a href={`tel:${partner.phoneE164}`}>{partner.phoneE164}</a></td><td>{partner.serviceableLocalities.join(', ')}</td><td>{partner.activeDeliveries}</td><td>{partner.completedDeliveries}</td><td>{partner.failedDeliveries}</td><td><span className={`status-badge status-${partner.availabilityStatus === 'available' && partner.isOnline ? 'delivered' : partner.availabilityStatus === 'busy' ? 'preparing' : 'cancelled'}`}>{partnerAvailabilityBadge(partner)}</span></td><td>{partner.currentLocation ? <small>{partner.currentLocation.latitude.toFixed(4)}, {partner.currentLocation.longitude.toFixed(4)}{partner.distanceKm !== null && partner.distanceKm !== undefined ? ` (${partner.distanceKm} km)` : ''}</small> : '—'}</td><td><StatusBadge value={partner.status ?? 'active'} /></td><td><div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>{partner.status !== 'active' || partner.availabilityStatus === 'offline' ? <button type="button" className="button button-outline" style={{ fontSize: '11px', padding: '2px 6px' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'active')}>Reactivate (Hub)</button> : <><button type="button" className="button button-outline" style={{ fontSize: '11px', padding: '2px 6px', color: '#b45309' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'unavailable')}>Unavailable</button><button type="button" className="button button-light" style={{ fontSize: '11px', padding: '2px 6px', color: '#dc2626' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'suspended')}>Suspend</button></>}</div></td></tr>)}</tbody></table></div> : <div className="city-admin-empty">No approved delivery partners are assigned to {user?.assignedCity ?? 'this city'}.</div>}
     </section> : <section className="city-admin-panel city-admin-order-directory">
       <div className="city-admin-order-tools"><select aria-label="Filter partner applications by status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="pending">Awaiting review</option><option value="needs_info">Needs more information</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div>
       {applications.error && <div className="city-admin-error" role="alert">{applications.error}<button onClick={() => void applications.reload()}>Retry</button></div>}
@@ -8049,27 +5385,6 @@ function CityAdminDeliveryPartnersPage(): ReactNode {
       </article>)}</div> : <div className="city-admin-empty">No partner applications in this queue.</div>}
     </section>}
   </div>;
-}
-
-function DeliveryPartnerApplicationPage(): ReactNode {
-  const { user, setSession } = useAuth();
-  return (
-    <div className="page-container narrow">
-      <div className="page-intro">
-        <div>
-          <span className="eyebrow">Delivery Partner Onboarding</span>
-          <h1>Join the eSakhi Hyperlocal Delivery Fleet</h1>
-          <p>Flexible deliveries for Self-Help Groups (SHGs) with instant per-delivery payouts.</p>
-        </div>
-        <Link to="/" className="button button-outline">Back to store</Link>
-      </div>
-
-      <RiderOnboardingForm
-        user={user}
-        setSession={setSession}
-      />
-    </div>
-  );
 }
 
 export default App;

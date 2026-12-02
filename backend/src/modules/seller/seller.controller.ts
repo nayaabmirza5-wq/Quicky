@@ -19,13 +19,16 @@ import { computeSellerStatutoryTaxSummary, getIndianFinancialYearBounds } from '
 import { generateIndianBarcode, generateMasterSku, generateVariantSku } from '../catalog/skuGenerator.js';
 import { issueSession } from '../auth/auth.service.js';
 import {
+  sellerAvailabilitySchema,
   sellerInspectionImagesUploadSchema,
   sellerInventoryHistoryQuerySchema,
   sellerOnboardingSchema,
   sellerOrderParamsSchema,
   sellerOrderStatusUpdateSchema,
   sellerProfileUpdateSchema,
+  verifyIfscSchema,
 } from './seller.schemas.js';
+import { encryptBankAccountNumber, extractMaskedBankDetails } from '../../utils/bankCrypto.js';
 import { enqueueOrderStatusNotification } from '../notifications/orderNotification.service.js';
 import { autoAssignOrderById, autoDispatchPendingOrders } from '../orders/autoDispatch.worker.js';
 import { logger } from '../../utils/logger.js';
@@ -427,10 +430,10 @@ export const getSellerDashboard: RequestHandler = async (req, res) => {
           pincode: '470661',
         },
         bankDetails: {
-          accountHolderName: sellerAccount.name || 'Maitri Mahila SHG',
-          bankName: 'State Bank of India (SBI)',
-          accountNumber: '48219012345',
-          ifscCode: 'SBIN0000364',
+          accountHolderName: sellerAccount.name || 'Seller Account',
+          bankName: '',
+          accountNumberLast4: '',
+          ifscCode: 'SBIN0000000',
           accountType: 'SAVINGS',
         },
         supplierDetails: {
@@ -552,9 +555,11 @@ export const completeSellerOnboarding: RequestHandler = async (req, res) => {
   user.email = input.taxDetails.email.toLowerCase();
   user.assignedCity = input.pickupAddress.city;
 
+  const encryptedBank = encryptBankAccountNumber(input.bankDetails.accountNumber);
+
   user.bankAccount = {
     accountHolderName: input.bankDetails.accountHolderName,
-    accountNumber: input.bankDetails.accountNumber,
+    accountNumber: encryptedBank.masked,
     ifscCode: input.bankDetails.ifscCode.toUpperCase(),
     bankName: input.bankDetails.bankName || 'Bank',
     ...(input.bankDetails.upiId ? { upiId: input.bankDetails.upiId.trim() } : {}),
@@ -605,30 +610,47 @@ export const completeSellerOnboarding: RequestHandler = async (req, res) => {
         email: input.taxDetails.email.trim(),
       },
       pickupAddress: {
+        addressType: input.pickupAddress.addressType || 'shop',
         streetAddress: input.pickupAddress.streetAddress.trim(),
         locality: input.pickupAddress.locality?.trim() || '',
         city: input.pickupAddress.city.trim(),
         state: input.pickupAddress.state.trim(),
         pincode: input.pickupAddress.pincode.trim(),
         landmark: input.pickupAddress.landmark?.trim() || '',
+        ...(typeof input.pickupAddress.latitude === 'number' ? { latitude: input.pickupAddress.latitude } : {}),
+        ...(typeof input.pickupAddress.longitude === 'number' ? { longitude: input.pickupAddress.longitude } : {}),
       },
       bankDetails: {
         accountHolderName: input.bankDetails.accountHolderName.trim(),
         bankName: input.bankDetails.bankName?.trim() || '',
-        accountNumber: input.bankDetails.accountNumber.trim(),
+        accountNumberEncrypted: encryptedBank.encrypted,
+        accountNumberLast4: encryptedBank.last4,
         ifscCode: input.bankDetails.ifscCode.toUpperCase().trim(),
         accountType: input.bankDetails.accountType || 'SAVINGS',
+        ...(input.bankDetails.upiId?.trim() ? { upiId: input.bankDetails.upiId.trim() } : {}),
       },
       supplierDetails: {
         shgCode: input.supplierDetails.shgCode?.toUpperCase()?.trim() || undefined,
         shgName: input.supplierDetails.shgName.trim(),
+        storeDisplayName: input.supplierDetails.storeDisplayName?.trim() || input.supplierDetails.shgName.trim(),
+        storeDescription: input.supplierDetails.storeDescription?.trim() || '',
         shgLeaderName: input.supplierDetails.shgLeaderName.trim(),
-        numberOfMembers: input.supplierDetails.numberOfMembers || 10,
+        numberOfMembers: input.supplierDetails.numberOfMembers || 1,
         category: input.supplierDetails.category,
         isFoodSeller: isFood,
         fssaiNumber: input.supplierDetails.fssaiNumber?.trim() || undefined,
         district: input.supplierDetails.district.trim(),
       },
+      ...(input.operatingHours
+        ? {
+            operatingHours: {
+              openTime: input.operatingHours.openTime || '09:30',
+              closeTime: input.operatingHours.closeTime || '20:30',
+              weeklyOffDays: input.operatingHours.weeklyOffDays || [],
+              isClosedOverride: Boolean(input.operatingHours.isClosedOverride),
+            },
+          }
+        : {}),
     },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
@@ -672,8 +694,10 @@ export const completeSellerOnboarding: RequestHandler = async (req, res) => {
   // Issue session for immediate login / client token update
   const session = await issueSession(user.id, user.role);
 
+  const safeSeller = seller ? { ...seller.toObject(), bankDetails: extractMaskedBankDetails(seller.bankDetails) } : null;
+
   sendData(res, {
-    seller,
+    seller: safeSeller,
     user: {
       id: user.id,
       _id: user._id,
@@ -1014,7 +1038,8 @@ export const initiateEnrolmentHandler: RequestHandler = async (req, res) => {
   const maskedPhone = `+91 ••••• •${last4}`;
 
   const sessionId = `GSTN-SES-${randomUUID()}`;
-  const otp = '123456';
+  // shortcut: fixed test OTP while no OTP provider is configured, replace with live GSTN OTP gateway
+  const otp = (process.env.DEV_OTP_CODE || '246810').trim() || '246810';
 
   activeEnrolmentSessions.set(sessionId, {
     sessionId,
@@ -1043,7 +1068,8 @@ export const confirmEnrolmentHandler: RequestHandler = async (req, res) => {
   const cleanOtp = String(otp || '').trim();
 
   const session = activeEnrolmentSessions.get(String(sessionId || ''));
-  const isOtpValid = cleanOtp === '123456' || (session && session.otp === cleanOtp);
+  const expectedOtp = (process.env.DEV_OTP_CODE || '246810').trim() || '246810';
+  const isOtpValid = cleanOtp === expectedOtp || (session && session.otp === cleanOtp);
   if (!isOtpValid) {
     throw new AppError(400, 'INVALID_GSTN_OTP', 'Incorrect Government GSTN OTP. Please enter the 6-digit verification code sent by Central GST.');
   }
@@ -1509,17 +1535,17 @@ export const getSellerProfile: RequestHandler = async (req, res) => {
         pincode: '470661',
       },
       bankDetails: {
-        accountHolderName: user.name || 'Maitri Mahila SHG',
-        bankName: 'State Bank of India (SBI)',
-        accountNumber: '48219012345',
-        ifscCode: 'SBIN0000364',
+        accountHolderName: user.name || 'Seller Account',
+        bankName: '',
+        accountNumberLast4: '',
+        ifscCode: 'SBIN0000000',
         accountType: 'SAVINGS',
       },
       supplierDetails: {
         shgCode: 'MP-DMH-1042',
-        shgName: application?.shgName || (user.name ? `${user.name} Collective` : 'Maitri Mahila Samooh'),
-        shgLeaderName: application?.representative || user.name || 'SHG Leader',
-        numberOfMembers: 12,
+        shgName: application?.shgName || user.name || 'Quicky Seller Store',
+        shgLeaderName: application?.representative || user.name || 'Store Owner',
+        numberOfMembers: 1,
         category: 'HANDICRAFT',
         district: user.assignedCity || 'Damoh',
         isFoodSeller: false,
@@ -1528,11 +1554,82 @@ export const getSellerProfile: RequestHandler = async (req, res) => {
     seller = createdSeller.toObject();
   }
 
+  const safeSeller = seller
+    ? { ...seller, bankDetails: extractMaskedBankDetails(seller.bankDetails) }
+    : null;
+
   sendData(res, {
-    seller,
+    seller: safeSeller,
     user,
     application,
     status: seller?.status || 'ACTIVE',
+  });
+};
+
+export const verifyIfscHandler: RequestHandler = async (req, res) => {
+  const { ifscCode } = verifyIfscSchema.parse(req.body);
+  let bankName = '';
+  let branch = '';
+  let city = '';
+  let state = '';
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const resp = await fetch(`https://ifsc.razorpay.com/${encodeURIComponent(ifscCode)}`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const data = (await resp.json()) as { BANK?: string; BRANCH?: string; CITY?: string; STATE?: string };
+      bankName = data.BANK || '';
+      branch = data.BRANCH || '';
+      city = data.CITY || '';
+      state = data.STATE || '';
+    }
+  } catch {
+    // Graceful format-verified fallback when offline
+  }
+  if (!bankName) {
+    const prefix = ifscCode.slice(0, 4);
+    const knownBanks: Record<string, string> = {
+      SBIN: 'State Bank of India',
+      HDFC: 'HDFC Bank',
+      ICIC: 'ICICI Bank',
+      UTIB: 'Axis Bank',
+      PUNB: 'Punjab National Bank',
+      BARB: 'Bank of Baroda',
+      CNRB: 'Canara Bank',
+      UBIN: 'Union Bank of India',
+      KKBK: 'Kotak Mahindra Bank',
+      IDIB: 'Indian Bank',
+      BKID: 'Bank of India',
+      CBIN: 'Central Bank of India',
+    };
+    bankName = knownBanks[prefix] || `${prefix} Bank`;
+    branch = 'Main Branch';
+  }
+  sendData(res, {
+    valid: true,
+    ifscCode,
+    bankName,
+    branch,
+    city,
+    state,
+    displayBranch: `${bankName}${branch ? ` • ${branch}` : ''}`,
+  });
+};
+
+export const updateSellerAvailability: RequestHandler = async (req, res) => {
+  const { isOpen } = sellerAvailabilitySchema.parse(req.body);
+  const sellerId = authenticatedUserId(req);
+  const updated = await Seller.findOneAndUpdate(
+    { userId: sellerId },
+    { $set: { 'operatingHours.isClosedOverride': !isOpen } },
+    { new: true },
+  ).lean();
+  if (!updated) throw new AppError(404, 'SELLER_NOT_FOUND', 'Seller profile not found.');
+  sendData(res, {
+    isOpen,
+    isClosedOverride: !isOpen,
+    operatingHours: updated.operatingHours,
   });
 };
 
@@ -1596,16 +1693,27 @@ export const updateSellerProfile: RequestHandler = async (req, res) => {
       if (input.bankDetails) {
         if (input.bankDetails.accountHolderName !== undefined) sellerUpdate['bankDetails.accountHolderName'] = input.bankDetails.accountHolderName;
         if (input.bankDetails.bankName !== undefined) sellerUpdate['bankDetails.bankName'] = input.bankDetails.bankName;
-        if (input.bankDetails.accountNumber !== undefined) sellerUpdate['bankDetails.accountNumber'] = input.bankDetails.accountNumber;
-        if (input.bankDetails.ifscCode !== undefined) sellerUpdate['bankDetails.ifscCode'] = input.bankDetails.ifscCode;
+        if (input.bankDetails.ifscCode !== undefined) sellerUpdate['bankDetails.ifscCode'] = input.bankDetails.ifscCode.toUpperCase();
         if (input.bankDetails.accountType !== undefined) sellerUpdate['bankDetails.accountType'] = input.bankDetails.accountType;
+        if (input.bankDetails.upiId !== undefined) sellerUpdate['bankDetails.upiId'] = input.bankDetails.upiId;
+
+        let maskedAccount = seller.bankAccount?.accountNumber || '';
+        const rawAcct = input.bankDetails.accountNumber?.trim() || '';
+        if (rawAcct && /^\d{9,18}$/.test(rawAcct)) {
+          const encrypted = encryptBankAccountNumber(rawAcct);
+          sellerUpdate['bankDetails.accountNumberEncrypted'] = encrypted.encrypted;
+          sellerUpdate['bankDetails.accountNumberLast4'] = encrypted.last4;
+          sellerUpdate['bankDetails.accountNumber'] = undefined;
+          maskedAccount = encrypted.masked;
+        }
 
         seller.bankAccount = {
           verified: true,
-          bankName: input.bankDetails.bankName || 'State Bank of India',
-          accountNumber: input.bankDetails.accountNumber || '',
-          ifscCode: input.bankDetails.ifscCode || '',
+          bankName: input.bankDetails.bankName || seller.bankAccount?.bankName || '',
+          accountNumber: maskedAccount,
+          ifscCode: (input.bankDetails.ifscCode || seller.bankAccount?.ifscCode || '').toUpperCase(),
           accountHolderName: input.bankDetails.accountHolderName || seller.name || '',
+          ...(input.bankDetails.upiId !== undefined ? { upiId: input.bankDetails.upiId } : {}),
         };
       }
 

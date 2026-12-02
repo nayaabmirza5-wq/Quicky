@@ -5,13 +5,16 @@ export interface IVariant {
   _id?: Types.ObjectId;
   sku?: string | null;
   attributes?: Map<string, string> | Record<string, string>;
+  pricePaise?: number | null;
   stock: number;
 }
 
 export interface IProduct extends Document {
   name: string;
   slug: string;
+  brand?: string;
   description: string;
+  specifications?: Map<string, string> | Record<string, string>;
   category: string;
   categoryId?: string;
   categoryName?: string;
@@ -70,6 +73,7 @@ const variantSchema = new Schema(
       of: { type: String, trim: true, maxlength: 80 },
       default: {},
     },
+    pricePaise: { type: Number, min: 1 },
     stock: { type: Number, min: 0, required: true, default: 0 },
   },
   { _id: true },
@@ -79,7 +83,13 @@ const productSchema = new Schema(
   {
     name: { type: String, trim: true, required: true, maxlength: 160 },
     slug: { type: String, trim: true, lowercase: true, required: true, unique: true },
+    brand: { type: String, trim: true, maxlength: 120, index: true },
     description: { type: String, trim: true, required: true, maxlength: 5000 },
+    specifications: {
+      type: Map,
+      of: { type: String, trim: true, maxlength: 240 },
+      default: {},
+    },
     category: { type: String, trim: true, required: true, index: true },
     categoryId: { type: String, trim: true, index: true },
     categoryName: { type: String, trim: true },
@@ -130,7 +140,7 @@ const productSchema = new Schema(
   { timestamps: true },
 );
 
-productSchema.index({ name: 'text', description: 'text' });
+productSchema.index({ name: 'text', brand: 'text', description: 'text' });
 productSchema.index({ categoryId: 1, subcategoryId: 1, isActive: 1, isArchived: 1, approvalStatus: 1, createdAt: -1 });
 productSchema.index({ masterSku: 1, isActive: 1, isArchived: 1 });
 

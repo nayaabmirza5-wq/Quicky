@@ -182,6 +182,61 @@ export async function revokeSession(refreshToken: string | undefined): Promise<v
   }
 }
 
+export async function registerWithEmailPassword(input: {
+  name: string;
+  phone: string;
+  email: string;
+  password: string;
+}): Promise<{ userId: string; role: string }> {
+  const existingEmail = await User.findOne({ email: input.email }).select('_id').lean();
+  if (existingEmail) {
+    throw new AppError(409, 'EMAIL_ALREADY_REGISTERED', 'An account with this email already exists.');
+  }
+  const existingPhone = await User.findOne({ phoneE164: input.phone }).select('_id passwordHash status role').lean();
+  const passwordHash = await bcrypt.hash(input.password, 12);
+
+  if (existingPhone) {
+    if (existingPhone.status !== 'active') {
+      throw new AppError(403, 'ACCOUNT_DISABLED', 'This account is unavailable.');
+    }
+    if (existingPhone.passwordHash) {
+      throw new AppError(409, 'PHONE_ALREADY_REGISTERED', 'An account with this mobile number already exists.');
+    }
+    // Upgrade an OTP-only customer account to also support email/password login
+    await User.updateOne(
+      { _id: existingPhone._id },
+      { $set: { name: input.name, email: input.email, passwordHash } },
+    );
+    return { userId: String(existingPhone._id), role: existingPhone.role || 'customer' };
+  }
+
+  const created = await User.create({
+    phoneE164: input.phone,
+    phone: input.phone,
+    name: input.name,
+    email: input.email,
+    passwordHash,
+    role: 'customer',
+    status: 'active',
+  });
+  return { userId: created.id, role: created.role };
+}
+
+export async function loginWithEmailPassword(email: string, password: string): Promise<{ userId: string; role: string }> {
+  const user = await User.findOne({ email }).select('+passwordHash');
+  if (!user || !user.passwordHash) {
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+  }
+  if (user.status !== 'active') {
+    throw new AppError(403, 'ACCOUNT_DISABLED', 'This account is unavailable.');
+  }
+  const valid = await bcrypt.compare(password, user.passwordHash);
+  if (!valid) {
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+  }
+  return { userId: user.id, role: user.role };
+}
+
 function isDuplicateKeyError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
 }

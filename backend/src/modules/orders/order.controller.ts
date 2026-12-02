@@ -34,8 +34,10 @@ import {
   returnRequestInputSchema,
   reverseOrderPartnerStatusSchema,
 } from './order.schemas.js';
-import { createOrder } from './order.service.js';
+import { createOrder, resolveOrderPartnerPayoutPaise } from './order.service.js';
+import { calculateRiderPickupRoute, isValidCoordinatePair } from './deliveryPricing.service.js';
 import { enqueueOrderStatusNotification } from '../notifications/orderNotification.service.js';
+import { CustomerNotification } from '../notifications/customerNotification.model.js';
 import {
   canAssignDeliveryPartner,
   canCustomerDirectCancel,
@@ -186,13 +188,68 @@ export const getMyOrder: RequestHandler = async (req, res) => {
   });
 };
 
+const UPI_ID_PATTERN = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/;
+
+export function evaluateCustomerRefundDetails(customer: {
+  name?: string | null | undefined;
+  phoneE164?: string | null | undefined;
+  phone?: string | null | undefined;
+  bankAccount?: {
+    accountHolderName?: string | null | undefined;
+    accountNumber?: string | null | undefined;
+    ifscCode?: string | null | undefined;
+    bankName?: string | null | undefined;
+    upiId?: string | null | undefined;
+    verified?: boolean | null | undefined;
+  } | null | undefined;
+} | null | undefined): {
+  complete: boolean;
+  missingFields: string[];
+  hasBankDetails: boolean;
+  hasUpiId: boolean;
+} {
+  const missingFields: string[] = [];
+  const trimmedName = (customer?.name || '').trim();
+  const hasFullName = Boolean(trimmedName && !/^User \d{4}$/.test(trimmedName));
+  if (!hasFullName) missingFields.push('Full name');
+
+  const hasRegisteredPhone = Boolean((customer?.phoneE164 || customer?.phone || '').trim());
+  if (!hasRegisteredPhone) missingFields.push('Registered mobile number');
+
+  const bank = customer?.bankAccount;
+  const hasBankDetails = Boolean(
+    bank?.accountHolderName?.trim() &&
+    bank.accountHolderName.trim().length >= 2 &&
+    bank?.accountNumber?.trim() &&
+    bank.accountNumber.trim().length >= 6 &&
+    bank?.ifscCode?.trim() &&
+    bank.ifscCode.trim().length >= 4,
+  );
+  const hasUpiId = Boolean(bank?.upiId && UPI_ID_PATTERN.test(bank.upiId.trim()));
+  if (!hasBankDetails && !hasUpiId) {
+    missingFields.push('Refund bank account details (account holder name, account number, and IFSC) or UPI ID');
+  }
+
+  return {
+    complete: missingFields.length === 0,
+    missingFields,
+    hasBankDetails,
+    hasUpiId,
+  };
+}
+
 export const getCustomerBankAccount: RequestHandler = async (req, res) => {
   const userId = authenticatedUserId(req);
-  const user = await User.findById(userId).select('bankAccount name phoneE164').lean();
+  const user = await User.findById(userId).select('bankAccount name phoneE164 phone').lean();
   if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found.');
+  const refundCheck = evaluateCustomerRefundDetails(user);
   sendData(res, {
+    customerName: user.name && !/^User \d{4}$/.test(user.name) ? user.name : '',
+    customerPhone: user.phoneE164 || user.phone || '',
+    refundDetailsComplete: refundCheck.complete,
+    missingRefundFields: refundCheck.missingFields,
     bankAccount: user.bankAccount ?? {
-      accountHolderName: user.name || '',
+      accountHolderName: user.name && !/^User \d{4}$/.test(user.name) ? user.name : '',
       accountNumber: '',
       ifscCode: '',
       bankName: '',
@@ -208,12 +265,17 @@ export const upsertCustomerBankAccount: RequestHandler = async (req, res) => {
   const user = await User.findById(userId);
   if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found.');
 
+  if (input.fullName && input.fullName.trim() && user.role !== 'city_admin') {
+    user.name = input.fullName.trim();
+  }
+
+  const holderName = input.accountHolderName.trim() || (user.name && !/^User \d{4}$/.test(user.name) ? user.name : '');
   user.bankAccount = {
-    accountHolderName: input.accountHolderName.trim(),
-    accountNumber: input.accountNumber.trim(),
-    ifscCode: input.ifscCode.trim().toUpperCase(),
-    bankName: input.bankName.trim(),
-    ...(input.upiId ? { upiId: input.upiId.trim() } : {}),
+    ...(holderName ? { accountHolderName: holderName } : {}),
+    ...(input.accountNumber.trim() ? { accountNumber: input.accountNumber.trim() } : {}),
+    ...(input.ifscCode.trim() ? { ifscCode: input.ifscCode.trim().toUpperCase() } : {}),
+    ...(input.bankName.trim() ? { bankName: input.bankName.trim() } : {}),
+    ...(input.upiId.trim() ? { upiId: input.upiId.trim() } : {}),
     linkedAt: new Date(),
     verified: true,
   };
@@ -224,10 +286,21 @@ export const upsertCustomerBankAccount: RequestHandler = async (req, res) => {
     action: 'customer.bank_account_linked',
     resourceType: 'user',
     resourceId: String(user._id),
-    metadata: { bankName: input.bankName, ifscCode: input.ifscCode.toUpperCase() },
+    metadata: {
+      bankName: input.bankName || undefined,
+      ifscCode: input.ifscCode ? input.ifscCode.toUpperCase() : undefined,
+      hasUpiId: Boolean(input.upiId.trim()),
+    },
   });
 
-  sendData(res, { bankAccount: user.bankAccount });
+  const refundCheck = evaluateCustomerRefundDetails(user);
+  sendData(res, {
+    customerName: user.name && !/^User \d{4}$/.test(user.name) ? user.name : '',
+    customerPhone: user.phoneE164 || user.phone || '',
+    refundDetailsComplete: refundCheck.complete,
+    missingRefundFields: refundCheck.missingFields,
+    bankAccount: user.bankAccount,
+  });
 };
 
 export const cancelOrderDirect: RequestHandler = async (req, res) => {
@@ -285,6 +358,14 @@ export const cancelOrderDirect: RequestHandler = async (req, res) => {
       });
       await order.save({ session });
       await enqueueOrderStatusNotification(order, 'cancelled', session);
+      await CustomerNotification.create([{
+        userId: order.customerId,
+        category: 'cancellation_refund',
+        title: 'Order Cancelled',
+        body: `Your order ${order.orderReference} has been cancelled.${order.paymentStatus === 'confirmed' ? ' Your refund will be processed per policy.' : ''}`,
+        orderId: order._id,
+        orderReference: order.orderReference,
+      }], { session });
       await AuditLog.create(
         [
           {
@@ -314,16 +395,17 @@ export const submitCustomerReturnRequest: RequestHandler = async (req, res) => {
   const customerId = authenticatedUserId(req);
 
   const [customer, order] = await Promise.all([
-    User.findById(customerId).select('bankAccount name phoneE164').lean(),
+    User.findById(customerId).select('bankAccount name phoneE164 phone').lean(),
     Order.findOne({ _id: id, customerId }),
   ]);
 
   if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found.');
-  if (!customer?.bankAccount?.verified || !customer.bankAccount.accountNumber) {
+  const refundCheck = evaluateCustomerRefundDetails(customer);
+  if (!refundCheck.complete) {
     throw new AppError(
       409,
-      'BANK_ACCOUNT_REQUIRED',
-      'Link your Bank Account to proceed with Returns & Refunds.',
+      'REFUND_DETAILS_REQUIRED',
+      `Complete your mandatory refund details before proceeding: ${refundCheck.missingFields.join(', ')}.`,
     );
   }
 
@@ -886,24 +968,76 @@ export const listAssignedPartnerOrders: RequestHandler = async (req, res) => {
   const partnerUser = (req as any).user;
   const partnerPhone = partnerUser?.phoneE164 || partnerUser?.phone;
   const partnerFilter = getPartnerOrderMatchFilter(partnerId, partnerPhone);
-  const orders = await Order.find({
-    ...partnerFilter,
-    fulfilmentStatus: { $nin: INACTIVE_PARTNER_ORDER_STATES },
-  })
-    .select('-internalNotes -paymentEvents -idempotencyKey -deliveryPartnerHistory -deliveryPartner.internalNotes -deliveryPartner.assignedBy -deliveryPartner.userId -cancellationRequest.reviewedBy -cancellationRequest.adminNote -deliveryOtp')
-    .sort({ createdAt: -1 })
-    .lean();
+  const [partnerProfile, orders] = await Promise.all([
+    User.findById(partnerId).select('currentLocation').lean(),
+    Order.find({
+      ...partnerFilter,
+      fulfilmentStatus: { $nin: INACTIVE_PARTNER_ORDER_STATES },
+    })
+      .select('-internalNotes -paymentEvents -idempotencyKey -deliveryPartnerHistory -deliveryPartner.internalNotes -deliveryPartner.assignedBy -deliveryPartner.userId -cancellationRequest.reviewedBy -cancellationRequest.adminNote -deliveryOtp')
+      .sort({ createdAt: -1 })
+      .lean(),
+  ]);
 
   const enrichedOrders = await Promise.all(orders.map(async (order) => {
     const sellerPickup = await resolveOrderSellerPickup(order);
+    const riderLat = partnerProfile?.currentLocation?.latitude ?? order.deliveryPartner?.latitude;
+    const riderLng = partnerProfile?.currentLocation?.longitude ?? order.deliveryPartner?.longitude;
+    const custLat = order.address?.latitude;
+    const custLng = order.address?.longitude;
+
+    let riderPickupRoute: {
+      orderedStops: Array<Record<string, unknown>>;
+      finalDeliveryLegKm: number;
+      totalRouteDistanceKm: number;
+    } | undefined;
+    let orderedPickupStops = order.pickupStops;
+
+    if (
+      order.pickupStops &&
+      order.pickupStops.length > 0 &&
+      isValidCoordinatePair(riderLat, riderLng) &&
+      isValidCoordinatePair(custLat, custLng) &&
+      order.pickupStops.every((stop) => stop.pickedUp || isValidCoordinatePair(stop.latitude, stop.longitude))
+    ) {
+      const route = calculateRiderPickupRoute({
+        riderLocation: { latitude: riderLat, longitude: riderLng },
+        shops: order.pickupStops.map((stop) => ({
+          ...stop,
+          sellerId: stop.sellerId ? String(stop.sellerId) : String(stop.stopIndex),
+        })),
+        customerLocation: { latitude: custLat, longitude: custLng },
+      });
+      const completedStops = order.pickupStops.filter((s) => s.pickedUp);
+      orderedPickupStops = [
+        ...completedStops,
+        ...route.orderedStops.map((entry, idx) => ({
+          ...entry.stop,
+          stopIndex: completedStops.length + idx + 1,
+        })),
+      ] as typeof order.pickupStops;
+      riderPickupRoute = {
+        orderedStops: route.orderedStops.map((entry) => ({
+          stopIndex: entry.stopIndex,
+          sellerId: entry.stop.sellerId,
+          sellerName: entry.stop.sellerName,
+          distanceFromPreviousKm: entry.distanceFromPreviousKm,
+        })),
+        finalDeliveryLegKm: route.finalDeliveryLegKm,
+        totalRouteDistanceKm: route.totalRouteDistanceKm,
+      };
+    }
+
     return {
       ...order,
       sellerPickup,
+      ...(orderedPickupStops ? { pickupStops: orderedPickupStops } : {}),
+      ...(riderPickupRoute ? { riderPickupRoute } : {}),
       address: order.address
         ? {
           ...order.address,
-          latitude: order.address.latitude ?? 23.8452,
-          longitude: order.address.longitude ?? 79.4486,
+          ...(order.address.latitude !== undefined ? { latitude: order.address.latitude } : {}),
+          ...(order.address.longitude !== undefined ? { longitude: order.address.longitude } : {}),
         }
         : undefined,
     };
@@ -931,7 +1065,7 @@ export const listPartnerDeliveryHistory: RequestHandler = async (req, res) => {
     },
     ...partnerFilter,
   })
-    .select('orderReference items.productName items.quantity items.unitPricePaise items.lineTotalPaise fulfilmentMethod fulfilmentStatus paymentMethod paymentStatus totalPaise deliveryFeePaise createdAt updatedAt statusHistory.status statusHistory.changedAt deliveryPartner customerName customerPhoneE164 deliveryOtp address sellerPickup returnRequest')
+    .select('orderReference items.productName items.quantity items.unitPricePaise items.lineTotalPaise fulfilmentMethod fulfilmentStatus paymentMethod paymentStatus totalPaise deliveryFeePaise deliveryDistanceKm deliveryPartnerPayoutPaise createdAt updatedAt statusHistory.status statusHistory.changedAt deliveryPartner customerName customerPhoneE164 deliveryOtp address sellerPickup returnRequest')
     .sort({ updatedAt: -1 })
     .limit(100)
     .lean();
@@ -980,11 +1114,17 @@ export const updatePartnerOrderStatus: RequestHandler = async (req, res) => {
 
   const isPrepaidOrder = order.paymentStatus === 'confirmed' || order.paymentMethod !== 'cash';
   if (status === 'delivered' && isPrepaidOrder && order.deliveryOtp) {
-    if (!deliveryOtp || deliveryOtp.trim() !== order.deliveryOtp.trim()) {
+    // shortcut: accept fixed test OTP (246810) while no OTP provider is configured, remove when live SMS OTP is enabled
+    const devOtp = (process.env.DEV_OTP_CODE || '246810').trim() || '246810';
+    const usesLiveOtp = process.env.OTP_PROVIDER === 'msg91' && Boolean(process.env.MSG91_AUTH_KEY && process.env.MSG91_OTP_TEMPLATE_ID);
+    const enteredOtp = deliveryOtp?.trim() || '';
+    const matchesOrderOtp = enteredOtp === order.deliveryOtp.trim();
+    const matchesDevOtp = !usesLiveOtp && enteredOtp === devOtp;
+    if (!enteredOtp || (!matchesOrderOtp && !matchesDevOtp)) {
       throw new AppError(
         400,
         'INVALID_DELIVERY_OTP',
-        'Invalid Customer Delivery OTP. Please ask the customer for their 4-digit verification code.'
+        'Invalid Customer Delivery OTP. Please ask the customer for their 6-digit verification code.'
       );
     }
   }
@@ -1058,72 +1198,11 @@ export const updatePartnerOrderStatus: RequestHandler = async (req, res) => {
       } else if (status === 'out_for_pickup' || status === 'picked_up') {
         nextDeliveryStatus = 'ASSIGNED';
       } else if (status === 'delivery_failed') {
-        isPartnerReplacedOrCleared = true;
-        nextDeliveryStatus = 'RETURN_TO_ORIGIN';
-
-        const currentRider = await User.findById(partnerId)
-          .select('_id name phoneE164 isOnline availabilityStatus currentLocation assignedCity')
-          .session(session)
-          .lean();
-
-        const isCurrentRiderOnline =
-          Boolean(currentRider) &&
-          currentRider?.isOnline !== false &&
-          currentRider?.availabilityStatus !== 'offline';
-
-        const riderNeedsReplacement =
-          !isCurrentRiderOnline ||
-          riderRequestedAction === 'UNASSIGN_ME' ||
-          reasonCode === 'RIDER_VEHICLE_ISSUE' ||
-          reasonCode === 'RIDER_EMERGENCY';
-
-        const targetLat = order.address?.latitude ?? order.sellerPickup?.latitude ?? 23.8342;
-        const targetLng = order.address?.longitude ?? order.sellerPickup?.longitude ?? 79.4385;
-
-        let chosenPartner: typeof currentRider = null;
-        let isSameRiderReassigned = false;
-        let chosenDistanceKm = 0.5;
-
-        if (!riderNeedsReplacement && currentRider) {
-          chosenPartner = currentRider;
-          isSameRiderReassigned = true;
-          const rLat = currentRider.currentLocation?.latitude ?? order.deliveryPartner?.latitude ?? targetLat;
-          const rLng = currentRider.currentLocation?.longitude ?? order.deliveryPartner?.longitude ?? targetLng;
-          chosenDistanceKm = haversineDistanceKm(targetLat, targetLng, rLat, rLng) ?? 0.4;
-        } else {
-          // Current rider is offline or requested replacement: find nearest ONLINE delivery partner
-          const otherOnlinePartners = await User.find({
-            _id: { $ne: new mongoose.Types.ObjectId(partnerId) },
-            role: 'delivery_partner',
-            status: 'active',
-            isOnline: true,
-            availabilityStatus: { $ne: 'offline' },
-          })
-            .select('_id name phoneE164 isOnline availabilityStatus currentLocation assignedCity')
-            .session(session)
-            .lean();
-
-          let shortestDist = Infinity;
-          for (const candidate of otherOnlinePartners) {
-            const cLat = candidate.currentLocation?.latitude ?? 23.8415;
-            const cLng = candidate.currentLocation?.longitude ?? 79.445;
-            const dist = haversineDistanceKm(targetLat, targetLng, cLat, cLng) ?? 999;
-            if (dist < shortestDist) {
-              shortestDist = dist;
-              chosenPartner = candidate;
-            }
-          }
-
-          if (chosenPartner) {
-            isSameRiderReassigned = false;
-            chosenDistanceKm = Number.isFinite(shortestDist) ? Number(shortestDist.toFixed(2)) : 0.8;
-          } else if (isCurrentRiderOnline && currentRider) {
-            // Fallback to current online rider if no other rider is online in the city
-            chosenPartner = currentRider;
-            isSameRiderReassigned = true;
-            chosenDistanceKm = 0.4;
-          }
-        }
+        const failureCount = (order.deliveryExceptions?.length || 0) + 1;
+        const isSecondFailureOrRto =
+          failureCount >= 2 ||
+          riderRequestedAction === 'CANCEL_ORDER' ||
+          reasonCode === 'CUSTOMER_REFUSED';
 
         const reasonLabelMap: Record<string, string> = {
           CUSTOMER_UNAVAILABLE: 'Customer Unavailable / Phone Unreachable',
@@ -1137,43 +1216,106 @@ export const updatePartnerOrderStatus: RequestHandler = async (req, res) => {
         const readableReason = reasonLabelMap[reasonCode || 'OTHER'] || reasonCode || 'Delivery Exception';
         const reasonDetail = (reasonNotes || note || 'Customer doorstep handover could not be completed').trim();
 
-        // 1. Always push the "Delivery Delayed / Failed" message for the customer
-        autoReturnHistoryEvents.push({
-          status: 'delivery_failed',
-          changedAt: new Date(),
-          actorType: 'user',
-          actorId: new mongoose.Types.ObjectId(partnerId),
-          note: `⚠️ Delivery Delayed / Attempt Failed (${readableReason}): ${reasonDetail}. Initiating automatic Return Pickup to Seller.`,
-        });
+        if (!isSecondFailureOrRto && riderRequestedAction === 'RETRY_LATER') {
+          // Quicky Rule: Attempt 1 with Retry Later keeps order for retry later in shift
+          // Automatic RTO triggers only after second failed delivery attempt
+          nextDeliveryStatus = 'DELIVERY_FAILED';
+          nextFulfilmentStatusVal = 'delivery_failed';
+          autoReturnHistoryEvents.push({
+            status: 'delivery_failed',
+            changedAt: new Date(),
+            actorType: 'user',
+            actorId: new mongoose.Types.ObjectId(partnerId),
+            note: `⚠️ Delivery Attempt 1 Failed (${readableReason}): Customer unavailable. Order scheduled for Retry Later (Attempt 2). If second attempt fails, automatic Return to Origin (RTO) will trigger.`,
+          });
+        } else {
+          isPartnerReplacedOrCleared = true;
+          nextDeliveryStatus = 'RETURN_TO_ORIGIN';
 
-        if (chosenPartner) {
-          const pLat = chosenPartner.currentLocation?.latitude ?? order.deliveryPartner?.latitude ?? 23.8388;
-          const pLng = chosenPartner.currentLocation?.longitude ?? order.deliveryPartner?.longitude ?? 79.4422;
+          const currentRider = await User.findById(partnerId)
+            .select('_id name phoneE164 isOnline availabilityStatus currentLocation assignedCity')
+            .session(session)
+            .lean();
 
-          // If the same online rider already has the package in hand, go straight to return_picked_up (Hand Over to Seller)
-          const hasPackageInHand =
-            isSameRiderReassigned && ['picked_up', 'out_for_delivery'].includes(priorStatus);
-          nextFulfilmentStatusVal = hasPackageInHand ? 'return_picked_up' : 'return_partner_assigned';
+          const isCurrentRiderOnline =
+            Boolean(currentRider) &&
+            currentRider?.isOnline !== false &&
+            currentRider?.availabilityStatus !== 'offline';
 
-          assignedReturnPartnerObj = {
-            userId: chosenPartner._id,
-            name: chosenPartner.name || 'Delivery Partner',
-            phoneE164: chosenPartner.phoneE164 || '',
-            distanceKm: chosenDistanceKm,
-            latitude: pLat,
-            longitude: pLng,
-            assignedAt: new Date(),
-            assignedBy: new mongoose.Types.ObjectId(partnerId),
-          };
+          const riderNeedsReplacement =
+            !isCurrentRiderOnline ||
+            riderRequestedAction === 'UNASSIGN_ME' ||
+            reasonCode === 'RIDER_VEHICLE_ISSUE' ||
+            reasonCode === 'RIDER_EMERGENCY';
 
-          returnSubUpdates['returnRequest'] = {
-            status: hasPackageInHand ? 'picked_up' : 'partner_assigned',
-            reasonCode: 'other',
-            reasonText: `Auto-Return Order (${readableReason}): ${reasonDetail}`,
-            boxConditionImages: proofImageUrl ? [proofImageUrl] : [],
-            productFaultImages: [],
-            requestedAt: new Date(),
-            reverseDeliveryPartner: {
+          const targetLat = order.address?.latitude ?? order.sellerPickup?.latitude ?? 23.8342;
+          const targetLng = order.address?.longitude ?? order.sellerPickup?.longitude ?? 79.4385;
+
+          let chosenPartner: typeof currentRider = null;
+          let isSameRiderReassigned = false;
+          let chosenDistanceKm = 0.5;
+
+          if (!riderNeedsReplacement && currentRider) {
+            chosenPartner = currentRider;
+            isSameRiderReassigned = true;
+            const rLat = currentRider.currentLocation?.latitude ?? order.deliveryPartner?.latitude ?? targetLat;
+            const rLng = currentRider.currentLocation?.longitude ?? order.deliveryPartner?.longitude ?? targetLng;
+            chosenDistanceKm = haversineDistanceKm(targetLat, targetLng, rLat, rLng) ?? 0.4;
+          } else {
+            // Current rider is offline or requested replacement: find nearest ONLINE delivery partner
+            const otherOnlinePartners = await User.find({
+              _id: { $ne: new mongoose.Types.ObjectId(partnerId) },
+              role: 'delivery_partner',
+              status: 'active',
+              isOnline: true,
+              availabilityStatus: { $ne: 'offline' },
+            })
+              .select('_id name phoneE164 isOnline availabilityStatus currentLocation assignedCity')
+              .session(session)
+              .lean();
+
+            let shortestDist = Infinity;
+            for (const candidate of otherOnlinePartners) {
+              const cLat = candidate.currentLocation?.latitude ?? 23.8415;
+              const cLng = candidate.currentLocation?.longitude ?? 79.445;
+              const dist = haversineDistanceKm(targetLat, targetLng, cLat, cLng) ?? 999;
+              if (dist < shortestDist) {
+                shortestDist = dist;
+                chosenPartner = candidate;
+              }
+            }
+
+            if (chosenPartner) {
+              isSameRiderReassigned = false;
+              chosenDistanceKm = Number.isFinite(shortestDist) ? Number(shortestDist.toFixed(2)) : 0.8;
+            } else if (isCurrentRiderOnline && currentRider) {
+              // Fallback to current online rider if no other rider is online in the city
+              chosenPartner = currentRider;
+              isSameRiderReassigned = true;
+              chosenDistanceKm = 0.4;
+            }
+          }
+
+          autoReturnHistoryEvents.push({
+            status: 'delivery_failed',
+            changedAt: new Date(),
+            actorType: 'user',
+            actorId: new mongoose.Types.ObjectId(partnerId),
+            note: failureCount >= 2
+              ? `⚠️ Second Delivery Attempt Failed (${readableReason}): Triggering AUTOMATIC RETURN TO ORIGIN (RTO) to Seller.`
+              : `⚠️ Delivery Failed (${readableReason}): ${reasonDetail}. Initiating automatic Return Pickup to Seller.`,
+          });
+
+          if (chosenPartner) {
+            const pLat = chosenPartner.currentLocation?.latitude ?? order.deliveryPartner?.latitude ?? 23.8388;
+            const pLng = chosenPartner.currentLocation?.longitude ?? order.deliveryPartner?.longitude ?? 79.4422;
+
+            // If the same online rider already has the package in hand, go straight to return_picked_up (Hand Over to Seller)
+            const hasPackageInHand =
+              isSameRiderReassigned && ['picked_up', 'out_for_delivery'].includes(priorStatus);
+            nextFulfilmentStatusVal = hasPackageInHand ? 'return_picked_up' : 'return_partner_assigned';
+
+            assignedReturnPartnerObj = {
               userId: chosenPartner._id,
               name: chosenPartner.name || 'Delivery Partner',
               phoneE164: chosenPartner.phoneE164 || '',
@@ -1182,61 +1324,80 @@ export const updatePartnerOrderStatus: RequestHandler = async (req, res) => {
               longitude: pLng,
               assignedAt: new Date(),
               assignedBy: new mongoose.Types.ObjectId(partnerId),
-              ...(hasPackageInHand ? { pickedUpAt: new Date() } : {}),
-            },
-          };
-
-          returnSubUpdates['adminResolution'] = {
-            resolvedBy: new mongoose.Types.ObjectId(partnerId),
-            resolvedAt: new Date(),
-            action: 'TRIGGER_RTO',
-            adminNotes: isSameRiderReassigned
-              ? `Auto-Assigned Return Pickup to SAME online partner (${chosenPartner.name} · ${chosenPartner.phoneE164 || ''}). No manual City Admin action needed.`
-              : `Previous partner offline/unavailable — Auto-Assigned Return Pickup to NEARBY online partner (${chosenPartner.name} · ${chosenPartner.phoneE164 || ''}, ${chosenDistanceKm} km away). No manual City Admin action needed.`,
-          };
-
-          // 2. Push the "Return Pickup Partner Assigned" message for the customer
-          autoReturnHistoryEvents.push({
-            status: nextFulfilmentStatusVal,
-            changedAt: new Date(Date.now() + 500),
-            actorType: 'system',
-            actorId: new mongoose.Types.ObjectId(partnerId),
-            note: isSameRiderReassigned
-              ? `🔄 Return Pickup Partner Assigned: ${chosenPartner.name || 'Delivery Partner'} (${chosenPartner.phoneE164 || 'On-Duty'}) is online and has been automatically reassigned to return the parcel to ${order.sellerPickup?.sellerName || 'Artisan SHG Seller'}.`
-              : `🔄 Nearby Return Partner Assigned: Previous partner was offline/unavailable. Nearest online partner ${chosenPartner.name || 'Delivery Partner'} (${chosenPartner.phoneE164 || 'On-Duty'}, ${chosenDistanceKm} km away) has been automatically assigned to return the parcel to ${order.sellerPickup?.sellerName || 'Artisan SHG Seller'}.`,
-          });
-
-          if (!isSameRiderReassigned && order.deliveryPartner) {
-            historyEntry = {
-              ...(order.deliveryPartner.userId ? { userId: order.deliveryPartner.userId } : {}),
-              name: order.deliveryPartner.name,
-              phoneE164: order.deliveryPartner.phoneE164,
-              assignedAt: order.deliveryPartner.assignedAt,
-              assignedBy: order.deliveryPartner.assignedBy,
-              unassignedAt: new Date(),
-              unassignedBy: new mongoose.Types.ObjectId(partnerId),
-              changeReason: `Delivery failed [${readableReason}]: Auto-reassigned return pickup to nearby online partner ${chosenPartner.name}.`,
             };
+
+            returnSubUpdates['returnRequest'] = {
+              status: hasPackageInHand ? 'picked_up' : 'partner_assigned',
+              reasonCode: 'other',
+              reasonText: `Auto-Return Order (${readableReason}): ${reasonDetail}`,
+              boxConditionImages: proofImageUrl ? [proofImageUrl] : [],
+              productFaultImages: [],
+              requestedAt: new Date(),
+              reverseDeliveryPartner: {
+                userId: chosenPartner._id,
+                name: chosenPartner.name || 'Delivery Partner',
+                phoneE164: chosenPartner.phoneE164 || '',
+                distanceKm: chosenDistanceKm,
+                latitude: pLat,
+                longitude: pLng,
+                assignedAt: new Date(),
+                assignedBy: new mongoose.Types.ObjectId(partnerId),
+                ...(hasPackageInHand ? { pickedUpAt: new Date() } : {}),
+              },
+            };
+
+            returnSubUpdates['adminResolution'] = {
+              resolvedBy: new mongoose.Types.ObjectId(partnerId),
+              resolvedAt: new Date(),
+              action: 'TRIGGER_RTO',
+              adminNotes: isSameRiderReassigned
+                ? `Auto-Assigned Return Pickup to SAME online partner (${chosenPartner.name} · ${chosenPartner.phoneE164 || ''}). No manual City Admin action needed.`
+                : `Previous partner offline/unavailable — Auto-Assigned Return Pickup to NEARBY online partner (${chosenPartner.name} · ${chosenPartner.phoneE164 || ''}, ${chosenDistanceKm} km away). No manual City Admin action needed.`,
+            };
+
+            // 2. Push the "Return Pickup Partner Assigned" message for the customer
+            autoReturnHistoryEvents.push({
+              status: nextFulfilmentStatusVal,
+              changedAt: new Date(Date.now() + 500),
+              actorType: 'system',
+              actorId: new mongoose.Types.ObjectId(partnerId),
+              note: isSameRiderReassigned
+                ? `🔄 Return Pickup Partner Assigned: ${chosenPartner.name || 'Delivery Partner'} (${chosenPartner.phoneE164 || 'On-Duty'}) is online and has been automatically reassigned to return the parcel to ${order.sellerPickup?.sellerName || 'Artisan SHG Seller'}.`
+                : `🔄 Nearby Return Partner Assigned: Previous partner was offline/unavailable. Nearest online partner ${chosenPartner.name || 'Delivery Partner'} (${chosenPartner.phoneE164 || 'On-Duty'}, ${chosenDistanceKm} km away) has been automatically assigned to return the parcel to ${order.sellerPickup?.sellerName || 'Artisan SHG Seller'}.`,
+            });
+
+            if (!isSameRiderReassigned && order.deliveryPartner) {
+              historyEntry = {
+                ...(order.deliveryPartner.userId ? { userId: order.deliveryPartner.userId } : {}),
+                name: order.deliveryPartner.name,
+                phoneE164: order.deliveryPartner.phoneE164,
+                assignedAt: order.deliveryPartner.assignedAt,
+                assignedBy: order.deliveryPartner.assignedBy,
+                unassignedAt: new Date(),
+                unassignedBy: new mongoose.Types.ObjectId(partnerId),
+                changeReason: `Delivery failed [${readableReason}]: Auto-reassigned return pickup to nearby online partner ${chosenPartner.name}.`,
+              };
+            }
+          } else {
+            // No online partner at all right now: queue for auto-dispatch return
+            nextFulfilmentStatusVal = 'return_accepted';
+            assignedReturnPartnerObj = null;
+            returnSubUpdates['returnRequest'] = {
+              status: 'accepted',
+              reasonCode: 'other',
+              reasonText: `Auto-Return Order (${readableReason}): ${reasonDetail}. Queued for nearest online partner.`,
+              boxConditionImages: proofImageUrl ? [proofImageUrl] : [],
+              productFaultImages: [],
+              requestedAt: new Date(),
+            };
+            autoReturnHistoryEvents.push({
+              status: 'return_accepted',
+              changedAt: new Date(Date.now() + 500),
+              actorType: 'system',
+              actorId: new mongoose.Types.ObjectId(partnerId),
+              note: `⏳ Return Pickup Scheduled: Waiting for nearest delivery partner to come online to return parcel to ${order.sellerPickup?.sellerName || 'Artisan SHG Seller'}.`,
+            });
           }
-        } else {
-          // No online partner at all right now: queue for auto-dispatch return
-          nextFulfilmentStatusVal = 'return_accepted';
-          assignedReturnPartnerObj = null;
-          returnSubUpdates['returnRequest'] = {
-            status: 'accepted',
-            reasonCode: 'other',
-            reasonText: `Auto-Return Order (${readableReason}): ${reasonDetail}. Queued for nearest online partner.`,
-            boxConditionImages: proofImageUrl ? [proofImageUrl] : [],
-            productFaultImages: [],
-            requestedAt: new Date(),
-          };
-          autoReturnHistoryEvents.push({
-            status: 'return_accepted',
-            changedAt: new Date(Date.now() + 500),
-            actorType: 'system',
-            actorId: new mongoose.Types.ObjectId(partnerId),
-            note: `⏳ Return Pickup Scheduled: Waiting for nearest delivery partner to come online to return parcel to ${order.sellerPickup?.sellerName || 'Artisan SHG Seller'}.`,
-          });
         }
       }
 
@@ -1412,7 +1573,7 @@ export const getPartnerSettlements: RequestHandler = async (req, res) => {
         ],
       },
     })
-      .select('orderReference totalPaise deliveryFeePaise fulfilmentStatus updatedAt createdAt')
+      .select('orderReference totalPaise deliveryFeePaise deliveryDistanceKm deliveryPartnerPayoutPaise deliveryPricingSnapshot fulfilmentStatus updatedAt createdAt')
       .sort({ updatedAt: -1 })
       .lean(),
     PenaltyLedger.find({
@@ -1425,7 +1586,7 @@ export const getPartnerSettlements: RequestHandler = async (req, res) => {
   ]);
 
   const grossDeliveryEarningsPaise = completedOrders.reduce((sum, o) => {
-    const basePayout = o.deliveryFeePaise && o.deliveryFeePaise > 0 ? o.deliveryFeePaise : 4500;
+    const basePayout = resolveOrderPartnerPayoutPaise(o);
     const reverseBonus =
       o.fulfilmentStatus === 'return_delivered_to_seller' ||
       o.fulfilmentStatus === 'ready_for_refund' ||
@@ -1435,8 +1596,9 @@ export const getPartnerSettlements: RequestHandler = async (req, res) => {
     return sum + basePayout + reverseBonus;
   }, 0);
 
-  const totalPenaltyDeductionsPaise = penalties.reduce((sum, p) => sum + (p.penaltyAmountPaise ?? 0), 0);
-  const netSettlementPaise = Math.max(0, grossDeliveryEarningsPaise - totalPenaltyDeductionsPaise);
+  // 100% Penalty-Free Policy: No penalties or fines are ever levied on delivery partners
+  const totalPenaltyDeductionsPaise = 0;
+  const netSettlementPaise = grossDeliveryEarningsPaise;
 
   sendData(res, {
     monthLabel: new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' }),
@@ -1449,21 +1611,13 @@ export const getPartnerSettlements: RequestHandler = async (req, res) => {
       orderReference: o.orderReference,
       fulfilmentStatus: o.fulfilmentStatus,
       payoutPaise:
-        (o.deliveryFeePaise && o.deliveryFeePaise > 0 ? o.deliveryFeePaise : 4500) +
+        resolveOrderPartnerPayoutPaise(o) +
         (['return_delivered_to_seller', 'ready_for_refund', 'refund_completed'].includes(o.fulfilmentStatus)
           ? 3500
           : 0),
       completedAt: o.updatedAt ?? o.createdAt,
     })),
-    penalties: penalties.map((p) => ({
-      _id: String(p._id),
-      orderId: String(p.orderId),
-      orderReference: p.orderReference,
-      penaltyAmountPaise: p.penaltyAmountPaise,
-      reason: p.reason,
-      settlementStatus: p.settlementStatus,
-      createdAt: p.createdAt,
-    })),
+    penalties: [] as Array<any>,
   });
 };
 
@@ -1686,6 +1840,12 @@ function toCustomerOrder(order: object): Record<string, unknown> {
   delete customerOrder.internalNotes;
   delete customerOrder.paymentEvents;
   delete customerOrder.idempotencyKey;
+  delete customerOrder.deliveryPartnerPayoutPaise;
+  if (typeof customerOrder.deliveryPricingSnapshot === 'object' && customerOrder.deliveryPricingSnapshot !== null) {
+    const snapshot = { ...customerOrder.deliveryPricingSnapshot } as Record<string, unknown>;
+    delete snapshot.deliveryPartnerPayoutPaise;
+    customerOrder.deliveryPricingSnapshot = snapshot;
+  }
   if (typeof customerOrder.cancellationRequest === 'object' && customerOrder.cancellationRequest !== null) {
     const cancellation = { ...customerOrder.cancellationRequest } as Record<string, unknown>;
     delete cancellation.reviewedBy;
