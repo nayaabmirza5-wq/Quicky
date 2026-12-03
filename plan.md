@@ -1,7 +1,7 @@
-# eSakhi — Complete Product and Implementation Planning.md
+# Quicky — Complete Product and Implementation Planning.md
 
 **Document status:** Consolidated working draft for review  
-**Product:** eSakhi — Handmade with Love. Empowered by You.  
+**Product:** Quicky — Handmade with Love. Empowered by You.  
 **Initial launch market:** Damoh, Madhya Pradesh, India  
 **Product model:** Local marketplace for ready-made handmade products created by women’s Self-Help Groups (SHGs)  
 **Primary objective:** Build a trustworthy, operationally complete marketplace with distinct dashboards for every user role, secure order fulfilment, transparent money movement, and a foundation for adding more cities later.
@@ -12,7 +12,7 @@
 
 ## 1. Product vision and principles
 
-eSakhi helps customers discover and buy handmade products while creating a digital sales channel for women-led SHGs. It also gives local operations teams the tools to manage sellers, inventory, delivery, payments, settlements, and customer support.
+Quicky helps customers discover and buy handmade products while creating a digital sales channel for women-led SHGs. It also gives local operations teams the tools to manage sellers, inventory, delivery, payments, settlements, and customer support.
 
 ### Product principles
 - **Local-first:** Launch only in approved Damoh service areas. Do not silently accept orders from outside the configured area.
@@ -354,7 +354,7 @@ This is a critical accounting workflow and must not be simplified to a single �
 3. Partner records collection against that order.
 4. Partner hands the cash to the City Admin **if that is the approved operating arrangement**; otherwise use the approved direct-deposit/handover route.
 5. Record the handover as a separate event with amount, time, parties, reference/receipt, and confirmation by both sides where feasible.
-6. Cash is deposited into the designated eSakhi business bank account.
+6. Cash is deposited into the designated Quicky business bank account.
 7. Record deposit reference, date, amount, bank/account destination (masked in UI), and supporting evidence.
 8. A separately authorized Super Admin/finance reviewer verifies the deposit against bank records.
 9. Reconcile the deposit against the relevant COD collections and flag shortfalls, excess, duplicate references, or unmatched amounts.
@@ -399,7 +399,7 @@ Status labels should match the eventual ledger design. Never mark money as recei
 
 ## 10. Financial ownership, ledgers, settlements, and payouts
 
-eSakhi may coordinate collections and payouts, but the entire customer payment is not automatically eSakhi revenue. The business must define contractual ownership and revenue recognition with professional advice.
+Quicky may coordinate collections and payouts, but the entire customer payment is not automatically Quicky revenue. The business must define contractual ownership and revenue recognition with professional advice.
 
 ### Separate ledgers / balances
 - Customer payment transactions and payment allocations
@@ -477,8 +477,8 @@ Rules:
 
 ### Visual direction
 - Warm, contemporary, handmade, trustworthy, and editorial—not a generic marketplace template.
-- Use the approved eSakhi emblem without distorting proportions or colors.
-- Brand line: **“eSakhi — Handmade with Love. Empowered by You.”**
+- Use the approved Quicky emblem without distorting proportions or colors.
+- Brand line: **“Quicky — Handmade with Love. Empowered by You.”**
 - Palette from the current frontend plan: deep rose pink `#D6336C`, soft blush `#FDEEF0`, restrained marigold `#F7C948`, accessible neutral surfaces/text, and semantic status colors.
 - Use realistic product photography and genuine SHG imagery only with permission.
 - Use a consistent spacing/type scale, accessible components, restrained shadows, clear status badges, and purposeful motion.
@@ -579,7 +579,7 @@ Exports must respect role permissions and avoid including unnecessary personal d
 
 ## 17. External delivery providers
 
-- Internal eSakhi delivery partners and external logistics providers are separate entities and workflows.
+- Internal Quicky delivery partners and external logistics providers are separate entities and workflows.
 - Add external provider integration only after serviceability, pricing, account eligibility, pickup/drop flow, tracking, cancellation/return, insurance/liability, and reconciliation requirements are confirmed.
 - Do not assume Amazon Shipping, Shiprocket, Valmo, or any provider serves a particular village/locality without current provider confirmation.
 - Store external tracking/provider references and provider events separately from internal partner assignments.
@@ -738,7 +738,7 @@ This appendix adds the implementation-level frontend requirements to the overall
 
 ## A1. Source-of-truth files
 
-- `eSakhi_PRD.md`: business requirements and intended customer/admin experience. It is currently described as a draft and needs owner approval.
+- `Quicky_PRD.md`: business requirements and intended customer/admin experience. It is currently described as a draft and needs owner approval.
 - `Story_of_SHGs.md`: approved maker-story source for the homepage and Our Story page.
 - `E Sakhi Handmade Emblem.png`: supplied brand mark. Preserve its proportions and colours; do not redraw or distort it.
 - `backend/docs/API.md`: current API method, route, payload, response, validation, and error contract.
@@ -830,9 +830,9 @@ Each route must validate the real server-returned identity and role. Never grant
 
 ### Brand
 
-- Use the supplied eSakhi emblem in the storefront header/footer, sign-in, and suitable dashboard navigation.
+- Use the supplied Quicky emblem in the storefront header/footer, sign-in, and suitable dashboard navigation.
 - Preserve aspect ratio, provide meaningful alt text, and ensure the mark works against both light and dark backgrounds.
-- Brand line: **“eSakhi — Handmade with Love. Empowered by You.”**
+- Brand line: **“Quicky — Handmade with Love. Empowered by You.”**
 
 ### Palette and components
 

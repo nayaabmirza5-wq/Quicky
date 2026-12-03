@@ -51,7 +51,7 @@ class NumberedCanvas(canvas.Canvas):
         self.setLineWidth(0.5)
         self.line(40, 45, 555, 45)
 
-        self.drawString(40, 32, "Bazaar to Home (Damoh, MP) • Operated by eSakhi Technologies • Confidential & Proprietary")
+        self.drawString(40, 32, "Bazaar to Home (Damoh, MP) • Operated by Quicky Technologies • Confidential & Proprietary")
         self.drawRightString(555, 32, f"Page {self._pageNumber} of {page_count}")
         self.restoreState()
 
@@ -212,7 +212,7 @@ def build_pdf(filename):
             Paragraph("<b>EFFECTIVE DATE:</b> November 16, 2026", td_style),
         ],
         [
-            Paragraph("<b>LEGAL ENTITY:</b> eSakhi Marketplace Technologies Pvt. Ltd.", td_style),
+            Paragraph("<b>LEGAL ENTITY:</b> Quicky Marketplace Technologies Pvt. Ltd.", td_style),
             Paragraph("<b>JURISDICTION:</b> Damoh, Madhya Pradesh — 470661", td_style),
         ],
         [
@@ -236,7 +236,7 @@ def build_pdf(filename):
     # --- SECTION 1: OVERVIEW & SCOPE ---
     story.append(Paragraph("1. Purpose, Entity Identification & Scope", h1_style))
     story.append(Paragraph(
-        "<b>Bazaar to Home</b> (“Platform”, “we”, “us”, “our”), operated by <b>eSakhi Marketplace Technologies Pvt. Ltd.</b>, "
+        "<b>Bazaar to Home</b> (“Platform”, “we”, “us”, “our”), operated by <b>Quicky Marketplace Technologies Pvt. Ltd.</b>, "
         "is a dedicated hyperlocal digital marketplace connecting consumers in Damoh, Madhya Pradesh with registered nearby brick-and-mortar retail shops. "
         "This policy governs all orders, cancellations, returns, and refunds processed through our mobile application, web portal, and our integrated "
         "payment processing services powered by <b>Razorpay Software Private Limited</b>.",
@@ -467,7 +467,7 @@ def build_pdf(filename):
             Paragraph("<b>Tier 2: Statutory Grievance Officer</b><br/>(Mandated under E-Commerce Rules)", td_style),
             Paragraph(
                 "<b>Officer:</b> Grievance Redressal Officer<br/>"
-                "<b>Entity:</b> eSakhi Marketplace Technologies Pvt. Ltd.<br/>"
+                "<b>Entity:</b> Quicky Marketplace Technologies Pvt. Ltd.<br/>"
                 "<b>Address:</b> Bazaar to Home Central Hub, Station Road, Damoh, MP — 470661<br/>"
                 "<b>Email:</b> grievance@bazaartohome.com",
                 td_style
@@ -504,7 +504,7 @@ def build_pdf(filename):
         ],
         [
             Paragraph(
-                "<b>Authorized Signatory:</b> For eSakhi Marketplace Technologies Pvt. Ltd. (Bazaar to Home)<br/>"
+                "<b>Authorized Signatory:</b> For Quicky Marketplace Technologies Pvt. Ltd. (Bazaar to Home)<br/>"
                 "<b>Date of Execution:</b> November 16, 2026 | <b>Operating Base:</b> Damoh, Madhya Pradesh — 470661",
                 td_bold
             )

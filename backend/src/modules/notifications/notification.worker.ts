@@ -34,10 +34,10 @@ export async function processOrderNotificationQueue(): Promise<void> {
 
     try {
       const title = event.status === 'out_for_delivery'
-        ? 'Your eSakhi order is out for delivery!'
+        ? 'Your Quicky order is out for delivery!'
         : event.status === 'delivered' || event.status === 'completed'
-          ? 'Your eSakhi order is complete'
-          : 'Your eSakhi order has an update';
+          ? 'Your Quicky order is complete'
+          : 'Your Quicky order has an update';
       const body = event.status === 'out_for_delivery'
         ? `Order ${event.orderReference} is on its way. Tap to view your order.`
         : `Order ${event.orderReference} is now ${event.status.replaceAll('_', ' ')}.`;

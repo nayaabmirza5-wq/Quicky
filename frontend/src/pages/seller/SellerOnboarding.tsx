@@ -1160,7 +1160,7 @@ export function SellerOnboardingPage({
     <div className="page-container narrow seller-wizard-wrap">
       <div className="page-intro" style={{ marginBottom: '20px' }}>
         <div>
-          <span className="eyebrow">eSakhi Artisan Onboarding</span>
+          <span className="eyebrow">Quicky Artisan Onboarding</span>
           <h1>Become an Official Seller</h1>
           <p>Instant auto-activation upon verified Government SHG registry match.</p>
         </div>
@@ -1218,7 +1218,7 @@ export function SellerOnboardingPage({
                   <strong style={{ display: 'block', fontSize: '0.92rem', marginBottom: '4px', color: '#1d4ed8' }}>
                     📘 Government GST Exemption under Notification No. 34/2023:
                   </strong>
-                  Small SHG women artisans selling intra-state with annual turnover under ₹40 Lakhs are <strong>exempt from full GST registration</strong>. To comply with tax laws, you generate a 1-time <strong>GST Enrolment ID</strong> on <em>gst.gov.in</em> using your PAN. eSakhi reports this ID in monthly statutory GSTR-8 returns to certify your legal exemption.
+                  Small SHG women artisans selling intra-state with annual turnover under ₹40 Lakhs are <strong>exempt from full GST registration</strong>. To comply with tax laws, you generate a 1-time <strong>GST Enrolment ID</strong> on <em>gst.gov.in</em> using your PAN. Quicky reports this ID in monthly statutory GSTR-8 returns to certify your legal exemption.
                 </div>
 
                 {/* Contact Verification with OTP (Phone or Email) */}
@@ -1607,7 +1607,7 @@ export function SellerOnboardingPage({
                           </span>
                         </div>
                         <p style={{ margin: 0, fontSize: '0.82rem', color: '#14532d', lineHeight: 1.45 }}>
-                          Prefer to generate your statutory Enrolment ID right here inside eSakhi? Tap below to generate and auto-verify using your PAN.
+                          Prefer to generate your statutory Enrolment ID right here inside Quicky? Tap below to generate and auto-verify using your PAN.
                         </p>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
@@ -2639,12 +2639,12 @@ export function SellerOnboardingPage({
                 {/* EXPANDED STRICT SHELF-STABLE FOOD COMPLIANCE CARD */}
                 {(isFoodSeller || category === 'FOOD') && (
                   <div style={{ background: '#fffbeb', border: '2px solid #f59e0b', borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {/* Crucial Notice: eSakhi is NOT a Restaurant / Hot Meal Service */}
+                    {/* Crucial Notice: Quicky is NOT a Restaurant / Hot Meal Service */}
                     <div style={{ background: '#fef2f2', border: '1.5px solid #f87171', borderRadius: '8px', padding: '12px 14px', color: '#991b1b', fontSize: '0.86rem' }}>
                       <strong style={{ display: 'block', fontSize: '0.92rem', marginBottom: '4px', color: '#b91c1c' }}>
-                        🚫 Prohibited Items Notice (eSakhi is NOT a Restaurant App):
+                        🚫 Prohibited Items Notice (Quicky is NOT a Restaurant App):
                       </strong>
-                      eSakhi is a parcel-based artisan marketplace. <strong>Fresh cooked meals, chapatis, rotis, wet curries, cooked rice, cut fruits, and loose milk/dairy are strictly prohibited.</strong> Perishable items without stable shelf life rot during transit and will result in immediate suspension.
+                      Quicky is a parcel-based artisan marketplace. <strong>Fresh cooked meals, chapatis, rotis, wet curries, cooked rice, cut fruits, and loose milk/dairy are strictly prohibited.</strong> Perishable items without stable shelf life rot during transit and will result in immediate suspension.
                     </div>
 
                     <div className="form-grid two-up">

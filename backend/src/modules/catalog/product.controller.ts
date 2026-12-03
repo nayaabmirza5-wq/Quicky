@@ -755,6 +755,25 @@ export const createSellerProduct: RequestHandler = async (req, res) => {
         calculatedAt: new Date(),
       };
 
+      const isDraft = Boolean((req.body as Record<string, unknown>)?.saveAsDraft);
+      const minQty = Math.max(1, input.minOrderQuantity || 1);
+      if (finalPricePaise * minQty < 3000) {
+        const needed = Math.ceil(3000 / Math.max(1, finalPricePaise));
+        throw new AppError(
+          400,
+          'MIN_SELLING_SUBTOTAL_REQUIRED',
+          `Minimum selling subtotal is ₹30. At ₹${(finalPricePaise / 100).toFixed(2)}, minimum order quantity must be at least ${needed}.`,
+        );
+      }
+      const submittedImages = Array.isArray((sellerFields as any).imageUrls) ? (sellerFields as any).imageUrls : [];
+      if (!isDraft && submittedImages.length < 3) {
+        throw new AppError(
+          400,
+          'MIN_3_ACTUAL_PHOTOS_REQUIRED',
+          'At least 3 actual product photographs are required to submit a product for City Admin approval.',
+        );
+      }
+
       const [created] = await Product.create([{
         pricePaise: finalPricePaise,
         basePricePaise,
@@ -771,10 +790,17 @@ export const createSellerProduct: RequestHandler = async (req, res) => {
         category: selection.categoryName,
         ...selection,
         sellerId: new mongoose.Types.ObjectId(sellerId),
-        isActive: (sellerFields as any).isActive !== undefined ? Boolean((sellerFields as any).isActive) : true,
+        actualPhotoCount: submittedImages.length,
+        isActive: false,
         classificationStatus: 'classified',
-        approvalStatus: (sellerFields as any).isActive === false ? 'pending' : 'approved',
-        foodComplianceStatus: selection.isFoodProduct ? 'verified' : 'not_required',
+        approvalStatus: isDraft ? 'draft' : 'pending',
+        approvalHistory: [{
+          status: isDraft ? 'draft' : 'pending',
+          reason: isDraft ? 'Saved as draft by seller' : 'Submitted by seller for City Admin approval',
+          actorId: new mongoose.Types.ObjectId(sellerId),
+          at: new Date(),
+        }],
+        foodComplianceStatus: selection.isFoodProduct ? 'pending' : 'not_required',
       } as any], { session });
       if (!created) throw new AppError(500, 'INTERNAL_ERROR', 'The seller product could not be created.');
       await AuditLog.create([{

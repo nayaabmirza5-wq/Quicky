@@ -24,7 +24,15 @@ export interface IProduct extends Document {
   isFoodProduct: boolean;
   classificationStatus: 'classified' | 'needs_review';
   classificationNote?: string | null;
-  approvalStatus: 'pending' | 'approved' | 'rejected';
+  approvalStatus: 'draft' | 'pending' | 'correction_required' | 'approved' | 'rejected';
+  approvalNote?: string | null;
+  approvalHistory?: Array<{
+    status: string;
+    reason?: string | null;
+    actorId?: Types.ObjectId | null;
+    at: Date;
+  }>;
+  actualPhotoCount?: number;
   foodComplianceStatus: 'not_required' | 'pending' | 'verified';
   sellerId?: Types.ObjectId | null;
   pricePaise: number;
@@ -99,7 +107,26 @@ const productSchema = new Schema(
     isFoodProduct: { type: Boolean, default: false, required: true, index: true },
     classificationStatus: { type: String, enum: ['classified', 'needs_review'], default: 'needs_review', required: true, index: true },
     classificationNote: { type: String, trim: true, maxlength: 500 },
-    approvalStatus: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending', required: true, index: true },
+    approvalStatus: {
+      type: String,
+      enum: ['draft', 'pending', 'correction_required', 'approved', 'rejected'],
+      default: 'pending',
+      required: true,
+      index: true,
+    },
+    approvalNote: { type: String, trim: true, maxlength: 1000 },
+    approvalHistory: {
+      type: [
+        {
+          status: { type: String, required: true },
+          reason: { type: String, trim: true, maxlength: 1000 },
+          actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+          at: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    actualPhotoCount: { type: Number, min: 0, default: 0 },
     foodComplianceStatus: { type: String, enum: ['not_required', 'pending', 'verified'], default: 'not_required', required: true, index: true },
     sellerId: { type: Schema.Types.ObjectId, ref: 'User', index: true, default: null },
     pricePaise: { type: Number, min: 1, required: true },

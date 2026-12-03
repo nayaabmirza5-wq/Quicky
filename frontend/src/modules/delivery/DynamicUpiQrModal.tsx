@@ -21,7 +21,7 @@ export const DynamicUpiQrModal: React.FC<DynamicUpiQrModalProps> = ({
 
   // Official NPCI UPI Standard Deep Link
   const upiVpa = '9399716375@axl';
-  const merchantName = 'eSakhi Artisans';
+  const merchantName = 'Quicky';
   const upiString = `upi://pay?pa=${encodeURIComponent(upiVpa)}&pn=${encodeURIComponent(merchantName)}&am=${amountRupees.toFixed(2)}&tr=${encodeURIComponent(orderReference)}&tn=${encodeURIComponent(`Payment for Order ${orderReference}`)}&cu=INR`;
   const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=10&data=${encodeURIComponent(upiString)}`;
 

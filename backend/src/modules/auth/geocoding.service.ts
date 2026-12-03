@@ -70,7 +70,7 @@ async function requestPhoton(path: string): Promise<PhotonFeature[]> {
   const url = new URL(path, env.GEOCODER_BASE_URL);
   try {
     const response = await fetch(url, {
-      headers: { Accept: 'application/json', 'User-Agent': 'eSakhi/1.0 address lookup' },
+      headers: { Accept: 'application/json', 'User-Agent': 'Quicky/1.0 address lookup' },
       signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) {

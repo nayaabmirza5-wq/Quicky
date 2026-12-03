@@ -23,7 +23,7 @@ export function SellerBankPassbook({
   const [settlements, setSettlements] = useState<SellerSettlementsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [previewAbove5Lakh, setPreviewAbove5Lakh] = useState(false);
+  const previewAbove5Lakh = false;
   const [showTaxDetails, setShowTaxDetails] = useState(false);
 
   useEffect(() => {
@@ -443,22 +443,9 @@ export function SellerBankPassbook({
                   <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0f172a' }}>
                     Turnover Tracker ({taxLedger?.fyLabel || 'FY 2026-27'}): {formatRupees(effectiveFyGrossPaise)} / ₹5,00,000
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewAbove5Lakh((prev) => !prev)}
-                    style={{
-                      background: previewAbove5Lakh ? '#7e22ce' : '#ffffff',
-                      color: previewAbove5Lakh ? '#ffffff' : '#6b21a8',
-                      border: '1px solid #c084fc',
-                      borderRadius: '6px',
-                      padding: '0.3rem 0.65rem',
-                      fontSize: '0.74rem',
-                      fontWeight: 750,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {previewAbove5Lakh ? '↺ Show Actual FY Sales' : '🔬 Simulate > ₹5L FY Sales (Test 0.1% TDS)'}
-                  </button>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>
+                    Settlement Cycle: T+3
+                  </span>
                 </div>
                 <div style={{ width: '100%', height: '8px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
                   <div
@@ -475,8 +462,8 @@ export function SellerBankPassbook({
               <div style={{ background: '#f8fafc', padding: '0.85rem 1rem', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '0.8rem', color: '#334155', lineHeight: 1.5 }}>
                 <strong>💡 How Sellers Claim Deducted Government Taxes Back:</strong>
                 <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.25rem', display: 'grid', gap: '0.25rem' }}>
-                  <li><strong>GST TCS (GSTR-8):</strong> Login to <em>services.gst.gov.in</em> → Services → Returns → <em>TDS and TCS credit received</em>. Accept the eSakhi return entry; the amount immediately credits to your Cash Ledger.</li>
-                  <li><strong>Income Tax TDS (Form 16A):</strong> eSakhi files quarterly Form 26Q against your PAN. When you file your annual ITR, pre-filled TDS credit reduces your tax liability or is refunded to your bank account.</li>
+                  <li><strong>GST TCS (GSTR-8):</strong> Login to <em>services.gst.gov.in</em> → Services → Returns → <em>TDS and TCS credit received</em>. Accept the Quicky return entry; the amount immediately credits to your Cash Ledger.</li>
+                  <li><strong>Income Tax TDS (Form 16A):</strong> Quicky files quarterly Form 26Q against your PAN. When you file your annual ITR, pre-filled TDS credit reduces your tax liability or is refunded to your bank account.</li>
                 </ul>
               </div>
             </div>
@@ -589,7 +576,7 @@ export function SellerBankPassbook({
                     {new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                   </td>
                   <td style={{ padding: '0.85rem' }}>
-                    <strong>Monthly Summary · eSakhi DBT Payout #{settlements?.monthLabel?.replace(/\s+/g, '') || '2026-11'}</strong>
+                    <strong>Monthly Summary · Quicky DBT Payout #{settlements?.monthLabel?.replace(/\s+/g, '') || '2026-11'}</strong>
                     <div style={{ fontSize: '0.74rem', color: '#475569' }}>
                       {completedOrders} Verified Orders · {bankName} ({maskedAccount})
                     </div>

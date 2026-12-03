@@ -372,7 +372,7 @@ const handleUpiRemit = async () => {
                   </strong>
                 </div>
                 <p style={{ margin: '0 0 0.75rem 1.6rem', fontSize: '0.78rem', color: '#64748b' }}>
-                  eSakhi Operations Center, Station Road, {assignedCity}, Madhya Pradesh
+                  Quicky Operations Center, Station Road, {assignedCity}, Madhya Pradesh
                 </p>
                 <a
                   href={mapsUrl}
@@ -413,7 +413,7 @@ const handleUpiRemit = async () => {
                   Remit Online via UPI (Keep Physical Cash)
                 </h4>
                 <p style={{ margin: '0 0 0.85rem', fontSize: '0.8rem', color: '#6d28d9', lineHeight: 1.5 }}>
-                  You keep the collected customer banknotes for personal fuel/expenses, and transfer the ₹{cashInHandRupees} directly from your PhonePe, Google Pay, or Paytm to eSakhi’s corporate escrow account.
+                  You keep the collected customer banknotes for personal fuel/expenses, and transfer the ₹{cashInHandRupees} directly from your PhonePe, Google Pay, or Paytm to Quicky’s corporate escrow account.
                 </p>
                 <button
                   type="button"

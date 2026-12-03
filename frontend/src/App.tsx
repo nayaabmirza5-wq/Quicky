@@ -381,8 +381,14 @@ function App(): ReactNode {
               <Route path="/seller/orders" element={<SellerGate><SellerPortal initialView="orders" /></SellerGate>} />
               <Route path="/seller/products" element={<SellerGate><SellerPortal initialView="products" /></SellerGate>} />
               <Route path="/seller/products/new" element={<SellerGate><SellerPortal initialView="new_product" /></SellerGate>} />
+              <Route path="/seller/categories" element={<SellerGate><SellerPortal initialView="categories" /></SellerGate>} />
+              <Route path="/seller/inventory" element={<SellerGate><SellerPortal initialView="inventory" /></SellerGate>} />
               <Route path="/seller/passbook" element={<SellerGate><SellerPortal initialView="passbook" /></SellerGate>} />
               <Route path="/seller/profile" element={<SellerGate><SellerPortal initialView="profile" /></SellerGate>} />
+              <Route path="/seller/returns" element={<SellerGate><SellerPortal initialView="returns" /></SellerGate>} />
+              <Route path="/seller/notifications" element={<SellerGate><SellerPortal initialView="notifications" /></SellerGate>} />
+              <Route path="/seller/support" element={<SellerGate><SellerPortal initialView="support" /></SellerGate>} />
+              <Route path="/seller/settings" element={<SellerGate><SellerPortal initialView="settings" /></SellerGate>} />
               <Route path="/super-admin" element={<SuperAdminGate><SuperAdminOverviewPage /></SuperAdminGate>} />
               <Route path="/super-admin/cities" element={<SuperAdminGate><SuperAdminCitiesPage /></SuperAdminGate>} />
               <Route path="/super-admin/cities/:city" element={<SuperAdminGate><SuperAdminCityDetailPage /></SuperAdminGate>} />
@@ -471,7 +477,7 @@ function ServiceAreaPage(): ReactNode {
 
   return (
     <div className="page-container">
-      <PageIntro eyebrow="Local fulfilment" title="Service area" description="Coverage and delivery options shown here come from eSakhi store settings." />
+      <PageIntro eyebrow="Local fulfilment" title="Service area" description="Coverage and delivery options shown here come from Quicky store settings." />
       {service.loading ? <Loading label="Loading service-area settings…" /> : service.error ? (
         <><Notice tone="error">{service.error}</Notice><button className="button button-outline" onClick={() => void service.reload()}>Retry</button></>
       ) : data ? (
@@ -662,8 +668,8 @@ function SuperAdminLayout({ children }: { children: ReactNode }): ReactNode {
       {mobileOpen && <button className="super-admin-backdrop" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
       <aside className={`super-admin-sidebar${mobileOpen ? ' is-open' : ''}`}>
         <Link to="/super-admin" className="super-admin-brand">
-          <img src="/images/esakhi-logo-transparent.png" alt="" />
-          <span>eSakhi<small>Super Admin Portal</small></span>
+          <img src="/images/quicky-logo.png" alt="" />
+          <span>Quicky<small>Super Admin Portal</small></span>
         </Link>
         <nav className="super-admin-nav" aria-label="Super Admin navigation">
           {superAdminNavGroups.map((group) => (
@@ -757,7 +763,7 @@ function SuperAdminModulePage({
         ))}
       </div>
       <section className="super-admin-panel super-admin-unavailable-panel">
-        <div className="super-admin-panel-heading"><div><h2>Live data unavailable</h2><p>This section has no corresponding records or workflow endpoint in the current eSakhi backend.</p></div></div>
+        <div className="super-admin-panel-heading"><div><h2>Live data unavailable</h2><p>This section has no corresponding records or workflow endpoint in the current Quicky backend.</p></div></div>
         <p>{note || 'No information is shown here until the relevant backend workflow is implemented.'}</p>
       </section>
     </div>
@@ -1253,7 +1259,7 @@ function SuperAdminCityAdministratorsPage(): ReactNode {
     residentialAddress: '',
     aadhaarNumber: '',
     compensationRate: '5% commission on completed city orders',
-    payerText: 'Super Admin / eSakhi Platform',
+    payerText: 'Super Admin / Quicky Platform',
     accountHolderName: '',
     accountNumber: '',
     confirmAccountNumber: '',
@@ -1341,7 +1347,7 @@ function SuperAdminCityAdministratorsPage(): ReactNode {
         residentialAddress: '',
         aadhaarNumber: '',
         compensationRate: '5% commission on completed city orders',
-        payerText: 'Super Admin / eSakhi Platform',
+        payerText: 'Super Admin / Quicky Platform',
         accountHolderName: '',
         accountNumber: '',
         confirmAccountNumber: '',
@@ -1396,7 +1402,7 @@ function SuperAdminCityAdministratorsPage(): ReactNode {
             {/* IDENTITY & ADDRESS DETAILS */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginTop: '4px' }}>
               <label className="field"><span>Aadhaar / Government ID Number</span><input aria-label="Aadhaar number" value={form.aadhaarNumber} onChange={(event) => setForm((current) => ({ ...current, aadhaarNumber: event.target.value }))} placeholder="e.g. 1234 5678 9012" /></label>
-              <label className="field"><span>Who Is Paying (Disbursing Entity)</span><input aria-label="Paying entity" value={form.payerText} onChange={(event) => setForm((current) => ({ ...current, payerText: event.target.value }))} placeholder="Super Admin / eSakhi Platform" /></label>
+              <label className="field"><span>Who Is Paying (Disbursing Entity)</span><input aria-label="Paying entity" value={form.payerText} onChange={(event) => setForm((current) => ({ ...current, payerText: event.target.value }))} placeholder="Super Admin / Quicky Platform" /></label>
             </div>
 
             <label className="field">
@@ -1485,7 +1491,7 @@ function SuperAdminCityAdminDetailPage(): ReactNode {
           <div><dt>Aadhaar / ID Card</dt><dd><code>{admin.aadhaarNumber || 'Not recorded'}</code></dd></div>
           <div><dt>Assigned City Jurisdiction</dt><dd>{admin.assignedCity ? <Link to={`/super-admin/cities/${encodeURIComponent(admin.assignedCity)}`}>{admin.assignedCity}</Link> : 'Not assigned'}</dd></div>
           <div><dt>Payment Terms (Pay)</dt><dd><strong>{admin.compensationRate || '5% commission on completed city orders'}</strong></dd></div>
-          <div><dt>Who Is Paying</dt><dd>{admin.payerText || 'Super Admin / eSakhi Platform'}</dd></div>
+          <div><dt>Who Is Paying</dt><dd>{admin.payerText || 'Super Admin / Quicky Platform'}</dd></div>
           <div><dt>Account ID</dt><dd><code>{getId(admin)}</code></dd></div>
         </dl>
       </section>
@@ -1710,7 +1716,7 @@ function SuperAdminSellerDetailPage(): ReactNode {
         <SuperAdminMetric label="Sec 194-O TDS (0.1%)" value={exceeds5L ? formatMoney(st?.tds194OPaise ?? 0) : '₹0 (Below ₹5L)'} icon="security" detail={exceeds5L ? 'Form 26Q / Form 16A Active' : 'Exempt ≤ ₹5,00,000'} />
       </div>
       <section className="super-admin-panel super-admin-profile-panel">
-        <div className="super-admin-panel-heading"><div><h2>Seller & statutory tax compliance profile</h2><p>Account, Enrolment ID / GSTIN, PAN, and Government filing details stored in eSakhi.</p></div></div>
+        <div className="super-admin-panel-heading"><div><h2>Seller & statutory tax compliance profile</h2><p>Account, Enrolment ID / GSTIN, PAN, and Government filing details stored in Quicky.</p></div></div>
         <dl className="super-admin-definition-list">
           <div><dt>SHG / Business Name</dt><dd>{profile?.supplierDetails?.shgName || seller.name || '—'}</dd></div>
           <div><dt>Representative / Lead</dt><dd>{profile?.supplierDetails?.shgLeaderName || seller.name || '—'}</dd></div>
@@ -1852,7 +1858,7 @@ function SuperAdminDeliveryPartnersPage(): ReactNode {
         <SuperAdminMetric label="Disabled on this page" value={result.data?.data.filter((partner) => partner.status === 'disabled').length ?? '—'} icon="security" detail="Current page records" />
       </div>
       <section className="super-admin-panel super-admin-order-directory">
-        <div className="super-admin-panel-heading"><div><h2>Partner directory</h2><p>Internal eSakhi delivery partner accounts.</p></div></div>
+        <div className="super-admin-panel-heading"><div><h2>Partner directory</h2><p>Internal Quicky delivery partner accounts.</p></div></div>
         {result.error && <div className="super-admin-error" role="alert">{result.error}<button onClick={() => void result.reload()}>Retry</button></div>}
         {result.loading ? <Loading label="Loading delivery partners…" /> : result.data?.data.length ? <div className="super-admin-table-wrap"><table className="super-admin-table"><thead><tr><th>Partner</th><th>Phone</th><th>Email</th><th>Open assignments</th><th>Status</th></tr></thead><tbody>{result.data.data.map((partner) => <tr key={getId(partner)}><td><Link to={`/super-admin/delivery-partners/${getId(partner)}`}>{partner.name || 'Delivery Partner'}</Link></td><td>{partner.phoneE164 || '—'}</td><td>{partner.email || '—'}</td><td>{partner.assignedCount}</td><td><StatusBadge value={partner.status || 'active'} /></td></tr>)}</tbody></table></div> : <div className="super-admin-empty">No internal delivery partners are registered.</div>}
         {result.data && result.data.pagination.totalPages > 1 && <Pagination page={page} pages={result.data.pagination.totalPages} onChange={setPage} />}
@@ -2130,7 +2136,7 @@ function SuperAdminOverviewPage(): ReactNode {
   return (
     <div className="super-admin-page">
       <div className="super-admin-page-heading">
-        <div><p className="super-admin-eyebrow">Dashboard</p><h1>Platform Overview</h1><p>Monitor eSakhi operations and platform activity.</p></div>
+        <div><p className="super-admin-eyebrow">Dashboard</p><h1>Platform Overview</h1><p>Monitor Quicky operations and platform activity.</p></div>
         <Link className="super-admin-primary-action" to="/super-admin/cities">＋ Manage Cities</Link>
       </div>
       {result.error && <div className="super-admin-error" role="alert">{result.error}<button onClick={() => void result.reload()}>Retry</button></div>}
@@ -2776,7 +2782,7 @@ function CityAdminLayout({ children }: { children: ReactNode }): ReactNode {
     <div className="city-admin-shell">
       {mobileOpen && <button className="city-admin-backdrop" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
       <aside className={`city-admin-sidebar${mobileOpen ? ' is-open' : ''}`}>
-        <Link to="/city-admin" className="city-admin-brand"><img src="/images/esakhi-logo-transparent.png" alt="" /><span>eSakhi<small>CITY ADMIN</small></span></Link>
+        <Link to="/city-admin" className="city-admin-brand"><img src="/images/quicky-logo.png" alt="" /><span>Quicky<small>CITY ADMIN</small></span></Link>
         <div className="city-admin-assigned-city"><span>ASSIGNED CITY</span><strong>{user?.assignedCity}</strong><small>City Admin scope</small></div>
         <nav className="city-admin-nav" aria-label="City Admin navigation">
           {cityAdminNavGroups.map((group) => (
@@ -3715,7 +3721,7 @@ function AdminGate({ children, adminOnly = false }: { children: ReactNode; admin
   const { user, ready } = useAuth();
   const location = useLocation();
   if (!ready) return <div className="page-container"><Loading label="Checking your session…" /></div>;
-  if (!user) return <div className="page-container narrow"><PageIntro eyebrow="Protected workspace" title="Please sign in" description="Use your authorized eSakhi account to continue." /><Link to="/sign-in" state={{ from: location.pathname }} className="button">Sign in</Link></div>;
+  if (!user) return <div className="page-container narrow"><PageIntro eyebrow="Protected workspace" title="Please sign in" description="Use your authorized Quicky account to continue." /><Link to="/sign-in" state={{ from: location.pathname }} className="button">Sign in</Link></div>;
   if (adminOnly && user.role !== 'admin' && user.role !== 'super_admin') return <div className="page-container narrow"><Notice tone="error">This workspace action requires an administrator account.</Notice><Link to="/admin" className="button button-outline">Back to workspace</Link></div>;
   if (!adminOnly && user.role !== 'admin' && user.role !== 'staff' && user.role !== 'super_admin') return <div className="page-container narrow"><Notice tone="error">Your account does not have workspace access.</Notice></div>;
   return <AdminLayout>{children}</AdminLayout>;
@@ -3724,7 +3730,7 @@ function AdminGate({ children, adminOnly = false }: { children: ReactNode; admin
 function AdminLayout({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   const admin = user?.role === 'admin' || user?.role === 'super_admin';
-  return <div className="admin-shell"><aside className="admin-sidebar"><Link to="/admin" className="admin-brand"><img src="/images/esakhi-logo-transparent.png" alt="" /><span>eSakhi<br /><small>Maker workspace</small></span></Link><span className="sidebar-label">WORKSPACE</span><nav className="admin-nav"><NavLink to="/admin" end>Overview</NavLink><NavLink to="/admin/products">Products</NavLink>{admin && <NavLink to="/admin/inventory">Inventory</NavLink>}<NavLink to="/admin/orders">Orders</NavLink>{admin && <NavLink to="/admin/delivery-partners">Delivery Partners</NavLink>}{admin && <NavLink to="/admin/customers">Customers</NavLink>}{admin && <NavLink to="/admin/settings">Store settings</NavLink>}<NavLink to="/admin/system">API status</NavLink></nav><div className="sidebar-user"><span className="avatar">{(user?.name || 'E').slice(0, 1).toUpperCase()}</span><span><strong>{user?.name || user?.phone}</strong><small>{user?.role}</small></span></div></aside><section className="admin-content">{children}</section></div>;
+  return <div className="admin-shell"><aside className="admin-sidebar"><Link to="/admin" className="admin-brand"><img src="/images/quicky-logo.png" alt="" /><span>Quicky<br /><small>Maker workspace</small></span></Link><span className="sidebar-label">WORKSPACE</span><nav className="admin-nav"><NavLink to="/admin" end>Overview</NavLink><NavLink to="/admin/products">Products</NavLink>{admin && <NavLink to="/admin/inventory">Inventory</NavLink>}<NavLink to="/admin/orders">Orders</NavLink>{admin && <NavLink to="/admin/delivery-partners">Delivery Partners</NavLink>}{admin && <NavLink to="/admin/customers">Customers</NavLink>}{admin && <NavLink to="/admin/settings">Store settings</NavLink>}<NavLink to="/admin/system">API status</NavLink></nav><div className="sidebar-user"><span className="avatar">{(user?.name || 'E').slice(0, 1).toUpperCase()}</span><span><strong>{user?.name || user?.phone}</strong><small>{user?.role}</small></span></div></aside><section className="admin-content">{children}</section></div>;
 }
 
 function AdminDashboardPage(): ReactNode {
@@ -3735,7 +3741,7 @@ function AdminDashboardPage(): ReactNode {
     window.addEventListener('city-admin-order-updated', refresh);
     return () => window.removeEventListener('city-admin-order-updated', refresh);
   }, [result.reload]);
-  return <div className="admin-page"><PageIntro eyebrow="Maker workspace" title="Good work starts with a clear view." description="Live operational data from your eSakhi store." />{result.error && <Notice tone="error">{result.error}</Notice>}{result.loading ? <Loading /> : dashboard && <><div className="metric-grid"><Metric label="Orders needing action" value={dashboard.ordersNeedingAction} /><Metric label="Payments to review" value={dashboard.pendingPayments} /><Metric label="Low-stock items" value={dashboard.lowStockItems} /></div><div className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">Latest activity</span><h2>Recent orders</h2></div><Link to="/admin/orders" className="quiet-link">Open orders →</Link></div>{dashboard.recentOrders.length ? <div className="admin-table-wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Payment</th><th>Fulfilment</th></tr></thead><tbody>{dashboard.recentOrders.map((order) => <tr key={order._id}><td><Link to={`/admin/orders/${order._id}`}>{order.orderReference}</Link></td><td>{order.customerName}</td><td>{formatMoney(order.totalPaise)}</td><td><StatusBadge value={order.paymentStatus} /></td><td><StatusBadge value={order.fulfilmentStatus} /></td></tr>)}</tbody></table></div> : <EmptyState title="No orders to show yet">New orders will appear here when customers check out.</EmptyState>}</div></>}{result.error && <button className="button button-outline" onClick={() => void result.reload()}>Retry</button>}</div>;
+  return <div className="admin-page"><PageIntro eyebrow="Maker workspace" title="Good work starts with a clear view." description="Live operational data from your Quicky store." />{result.error && <Notice tone="error">{result.error}</Notice>}{result.loading ? <Loading /> : dashboard && <><div className="metric-grid"><Metric label="Orders needing action" value={dashboard.ordersNeedingAction} /><Metric label="Payments to review" value={dashboard.pendingPayments} /><Metric label="Low-stock items" value={dashboard.lowStockItems} /></div><div className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">Latest activity</span><h2>Recent orders</h2></div><Link to="/admin/orders" className="quiet-link">Open orders →</Link></div>{dashboard.recentOrders.length ? <div className="admin-table-wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Payment</th><th>Fulfilment</th></tr></thead><tbody>{dashboard.recentOrders.map((order) => <tr key={order._id}><td><Link to={`/admin/orders/${order._id}`}>{order.orderReference}</Link></td><td>{order.customerName}</td><td>{formatMoney(order.totalPaise)}</td><td><StatusBadge value={order.paymentStatus} /></td><td><StatusBadge value={order.fulfilmentStatus} /></td></tr>)}</tbody></table></div> : <EmptyState title="No orders to show yet">New orders will appear here when customers check out.</EmptyState>}</div></>}{result.error && <button className="button button-outline" onClick={() => void result.reload()}>Retry</button>}</div>;
 }
 
 function Metric({ label, value }: { label: string; value: number }): ReactNode {
@@ -4815,70 +4821,27 @@ function CityAdminProductReviewPage(): ReactNode {
 }
 
 function SellerGate({ children }: { children: ReactNode }): ReactNode {
-  const { user, ready, setSession, reloadUser } = useAuth();
+  const { user, ready } = useAuth();
   const location = useLocation();
-  const [quickLoggingIn, setQuickLoggingIn] = useState(false);
-  const [quickLoginError, setQuickLoginError] = useState('');
 
   if (!ready) return <div className="page-container"><Loading label="Checking your session…" /></div>;
-
-  const handleDemoSellerLogin = async () => {
-    setQuickLoggingIn(true);
-    setQuickLoginError('');
-    try {
-      await api.sendOtp('+919876543210').catch(() => {});
-      const session = await api.verifyOtp('+919876543210', '246810');
-      const token = session.token || session.accessToken;
-      if (token) localStorage.setItem('token', token);
-      setSession(session.user, token);
-      await reloadUser().catch(() => {});
-    } catch (err) {
-      setQuickLoginError(displayError(err));
-    } finally {
-      setQuickLoggingIn(false);
-    }
-  };
 
   if (!user) {
     return (
       <div className="page-container narrow" style={{ maxWidth: '620px', margin: '3.5rem auto', padding: '0 1.5rem' }}>
-        <div style={{ background: '#ffffff', borderRadius: '20px', padding: '2.5rem', boxShadow: '0 10px 32px rgba(74, 14, 78, 0.08)', border: '1.5px solid #e2e8f0', textAlign: 'center' }}>
-          <div style={{ width: '64px', height: '64px', borderRadius: '18px', background: 'linear-gradient(135deg, #4a1553 0%, #4A0E4E 100%)', color: '#fff', fontSize: '2rem', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.25rem' }}>
-            🌸
-          </div>
-          <span className="eyebrow" style={{ color: '#4A0E4E', fontWeight: 800 }}>eSakhi Seller Portal</span>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: 800, color: '#0f172a', margin: '0.4rem 0 0.8rem' }}>Artisan & SHG Partner Access</h1>
+        <div style={{ background: 'var(--surface, #ffffff)', borderRadius: '20px', padding: '2.5rem', boxShadow: '0 10px 32px rgba(74, 14, 78, 0.08)', border: '1.5px solid var(--border, #e2e8f0)', textAlign: 'center' }}>
+          <span className="eyebrow" style={{ color: '#4A0E4E', fontWeight: 800 }}>Quicky Seller Portal</span>
+          <h1 style={{ fontSize: '1.8rem', fontWeight: 800, margin: '0.4rem 0 0.8rem' }}>Seller Partner Sign In</h1>
           <p style={{ color: '#64748b', fontSize: '0.95rem', lineHeight: 1.6, marginBottom: '1.75rem' }}>
-            Sign in with your verified seller phone number to manage products, process orders, and inspect bank payouts.
+            Sign in with your registered mobile number OTP to manage products, inventory, orders, returns, and T+3 settlements.
           </p>
-
-          {quickLoginError && <div style={{ marginBottom: '1rem' }}><Notice tone="error">{quickLoginError}</Notice></div>}
-
           <div style={{ display: 'grid', gap: '0.75rem' }}>
             <Link to="/sign-in" state={{ from: location.pathname }} className="button" style={{ background: '#4A0E4E', color: '#ffffff', padding: '0.75rem', fontWeight: 800, fontSize: '0.95rem', textDecoration: 'none', borderRadius: '10px' }}>
               Sign in with Mobile OTP
             </Link>
             <Link to="/seller/onboarding" className="button button-outline" style={{ padding: '0.75rem', fontWeight: 700, fontSize: '0.92rem', textDecoration: 'none', borderRadius: '10px' }}>
-              Register / Onboard New SHG Store →
+              Register / Check Seller Application Status →
             </Link>
-            <button
-              type="button"
-              onClick={() => void handleDemoSellerLogin()}
-              disabled={quickLoggingIn}
-              style={{
-                marginTop: '0.5rem',
-                background: '#f8fafc',
-                border: '1.5px dashed #cbd5e1',
-                borderRadius: '10px',
-                padding: '0.7rem',
-                color: '#475569',
-                fontWeight: 700,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-              }}
-            >
-              {quickLoggingIn ? 'Signing in demo seller…' : '⚡ 1-Click Demo Seller Sign In (+91 98765 43210)'}
-            </button>
           </div>
         </div>
       </div>
@@ -4888,36 +4851,15 @@ function SellerGate({ children }: { children: ReactNode }): ReactNode {
   if (user.role !== 'seller') {
     return (
       <div className="page-container narrow" style={{ maxWidth: '620px', margin: '3.5rem auto', padding: '0 1.5rem' }}>
-        <div style={{ background: '#ffffff', borderRadius: '20px', padding: '2.5rem', boxShadow: '0 10px 32px rgba(0,0,0,0.06)', border: '1.5px solid #e2e8f0', textAlign: 'center' }}>
-          <div style={{ fontSize: '2.5rem', marginBottom: '1rem' }}>🛍️</div>
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0f172a', margin: '0 0 0.5rem' }}>Seller Workspace Required</h2>
+        <div style={{ background: 'var(--surface, #ffffff)', borderRadius: '20px', padding: '2.5rem', boxShadow: '0 10px 32px rgba(0,0,0,0.06)', border: '1.5px solid var(--border, #e2e8f0)', textAlign: 'center' }}>
+          <h2 style={{ fontSize: '1.5rem', fontWeight: 800, margin: '0 0 0.5rem' }}>Seller Approval Required</h2>
           <p style={{ color: '#64748b', fontSize: '0.92rem', lineHeight: 1.6, marginBottom: '1.5rem' }}>
-            You are currently signed in as <strong>{user.name || user.phone}</strong> (role: <code>{user.role}</code>). To access this dashboard, register your Self-Help Group or artisan store.
+            You are signed in as <strong>{user.name || user.phone}</strong> (<code>{user.role}</code>). Submit your Seller registration and wait for City Admin approval to activate your live shop.
           </p>
-
-          {quickLoginError && <div style={{ marginBottom: '1rem' }}><Notice tone="error">{quickLoginError}</Notice></div>}
-
           <div style={{ display: 'grid', gap: '0.75rem' }}>
             <Link to="/seller/onboarding" className="button" style={{ background: '#4A0E4E', color: '#ffffff', padding: '0.75rem', fontWeight: 800, textDecoration: 'none', borderRadius: '10px' }}>
-              Register Your SHG Store (Instant Activation) →
+              Register Shop / View Application Status →
             </Link>
-            <button
-              type="button"
-              onClick={() => void handleDemoSellerLogin()}
-              disabled={quickLoggingIn}
-              style={{
-                background: '#f8fafc',
-                border: '1.5px dashed #cbd5e1',
-                borderRadius: '10px',
-                padding: '0.7rem',
-                color: '#475569',
-                fontWeight: 700,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-              }}
-            >
-              {quickLoggingIn ? 'Switching…' : '⚡ Switch to Demo Seller Account (+91 98765 43210)'}
-            </button>
           </div>
         </div>
       </div>

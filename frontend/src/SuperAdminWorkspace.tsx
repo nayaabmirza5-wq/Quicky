@@ -767,7 +767,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
         totalTcsInr,
       ];
     });
-    exportCsvFile(`eSakhi_GSTR8_TCS_and_Enrolment_Return_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    exportCsvFile(`Quicky_GSTR8_TCS_and_Enrolment_Return_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
   const handleExportForm26QCsv = () => {
@@ -804,7 +804,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
         isAbove5L ? 'Form 26Q / Form 16A (Sec 194-O)' : 'Exempt u/s 194-O Proviso',
       ];
     });
-    exportCsvFile(`eSakhi_Form26Q_Sec194O_TDS_Return_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    exportCsvFile(`Quicky_Form26Q_Sec194O_TDS_Return_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
   const loadSettlementData = async () => {
@@ -1623,7 +1623,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                       2. Section 52 GST TCS (0.5% · GSTR-8 Table 3)
                     </strong>
                     <span style={{ color: '#15803d' }}>
-                      For <strong>GSTIN-registered sellers</strong>, eSakhi deducts <strong>0.5% TCS</strong> (0.25% CGST + 0.25% SGST) on net taxable value and deposits it by the 10th of the following month via <strong>GSTR-8</strong>. Sellers claim 100% of this back in their <strong>GST Electronic Cash Ledger</strong>.
+                      For <strong>GSTIN-registered sellers</strong>, Quicky deducts <strong>0.5% TCS</strong> (0.25% CGST + 0.25% SGST) on net taxable value and deposits it by the 10th of the following month via <strong>GSTR-8</strong>. Sellers claim 100% of this back in their <strong>GST Electronic Cash Ledger</strong>.
                     </span>
                   </div>
                   <div style={{ padding: '14px', borderRadius: '12px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', fontSize: '12px', lineHeight: 1.5 }}>
@@ -1631,7 +1631,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                       3. Non-GST Enrolment ID Artisans (Notification 34/2023-CT)
                     </strong>
                     <span style={{ color: '#b45309' }}>
-                      SHGs and small artisans with a Government <strong>Enrolment ID</strong> (e.g. <code>ENR-MP-470661-0012</code>) issue a <strong>0% GST Bill of Supply</strong> and have <strong>₹0 GST TCS deducted</strong>. eSakhi reports their Enrolment ID and state-wise outward supply total to the Government in <strong>GSTR-8 Table 4B</strong>.
+                      SHGs and small artisans with a Government <strong>Enrolment ID</strong> (e.g. <code>ENR-MP-470661-0012</code>) issue a <strong>0% GST Bill of Supply</strong> and have <strong>₹0 GST TCS deducted</strong>. Quicky reports their Enrolment ID and state-wise outward supply total to the Government in <strong>GSTR-8 Table 4B</strong>.
                     </span>
                   </div>
                 </div>
@@ -1987,7 +1987,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                 >
                   {/* Dynamic QR Code for PhonePe/GPay/Paytm */}
                   {(() => {
-                    const upiString = `upi://pay?pa=${encodeURIComponent(payoutModalData.bankAccount.upiId!)}&pn=${encodeURIComponent(payoutModalData.name)}&am=${(payoutModalData.netLockedPayablePaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`eSakhi-${payoutModalData.city}`)}`;
+                    const upiString = `upi://pay?pa=${encodeURIComponent(payoutModalData.bankAccount.upiId!)}&pn=${encodeURIComponent(payoutModalData.name)}&am=${(payoutModalData.netLockedPayablePaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Quicky-${payoutModalData.city}`)}`;
                     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(upiString)}`;
                     return (
                       <div style={{ textAlign: 'center' }}>
@@ -2011,7 +2011,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                       Scan the QR code directly from your mobile banking app, or click below to launch UPI intent directly with the locked amount:
                     </p>
                     <a
-                      href={`upi://pay?pa=${encodeURIComponent(payoutModalData.bankAccount.upiId)}&pn=${encodeURIComponent(payoutModalData.name)}&am=${(payoutModalData.netLockedPayablePaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`eSakhi-${payoutModalData.city}`)}`}
+                      href={`upi://pay?pa=${encodeURIComponent(payoutModalData.bankAccount.upiId)}&pn=${encodeURIComponent(payoutModalData.name)}&am=${(payoutModalData.netLockedPayablePaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Quicky-${payoutModalData.city}`)}`}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',

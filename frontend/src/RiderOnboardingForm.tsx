@@ -239,7 +239,7 @@ export function RiderOnboardingForm({
         </h1>
 
         <p style={{ maxWidth: '580px', margin: '0.75rem auto 1.5rem', color: '#1e40af', fontSize: '1rem', lineHeight: 1.6 }}>
-          Thank you, <strong>{activatedPartner.personalDetails.fullName}</strong>! Your application dossier has been submitted to the Quicky / eSakhi City Admin in Damoh. Local operations will verify your documents and invite you for hub induction prior to delivery duty activation.
+          Thank you, <strong>{activatedPartner.personalDetails.fullName}</strong>! Your application dossier has been submitted to the Quicky City Admin in Damoh. Local operations will verify your documents and invite you for hub induction prior to delivery duty activation.
         </p>
 
         {/* Partner ID Highlight Card */}
@@ -367,7 +367,7 @@ export function RiderOnboardingForm({
       >
         <span style={{ fontSize: '1.75rem' }}>🛡️</span>
         <div style={{ fontSize: '0.88rem', color: '#1e40af', lineHeight: 1.45 }}>
-          <strong>Zero Security Deposits, Free Onboarding:</strong> eSakhi riders in Damoh do NOT pay for uniforms, bags, or deposit kits. Use your own cycle, bike, or smartphone and start delivering immediately.
+          <strong>Zero Security Deposits, Free Onboarding:</strong> Quicky riders in Damoh do NOT pay for uniforms, bags, or deposit kits. Use your own cycle, bike, or smartphone and start delivering immediately.
         </div>
       </div>
 
@@ -531,7 +531,7 @@ export function RiderOnboardingForm({
 
         {vehicleType === 'CYCLE' ? (
           <div style={{ padding: '0.75rem 1rem', background: '#f0fdf4', borderRadius: '8px', border: '1px solid #bbf7d0', fontSize: '0.85rem', color: '#166534' }}>
-            ✓ <strong>No Driving License or RC Required:</strong> Bicycle delivery partners are fully exempt from transport license requirements under eSakhi hyperlocal Damoh regulations.
+            ✓ <strong>No Driving License or RC Required:</strong> Bicycle delivery partners are fully exempt from transport license requirements under Quicky hyperlocal Damoh regulations.
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginTop: '0.75rem' }}>

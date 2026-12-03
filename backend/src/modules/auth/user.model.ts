@@ -81,7 +81,7 @@ const userSchema = new Schema(
     aadhaarNumber: { type: String, trim: true, maxlength: 30 },
     residentialAddress: { type: String, trim: true, maxlength: 500 },
     compensationRate: { type: String, trim: true, maxlength: 120, default: '5% commission on completed city orders' },
-    payerText: { type: String, trim: true, maxlength: 120, default: 'Super Admin / eSakhi Platform' },
+    payerText: { type: String, trim: true, maxlength: 120, default: 'Super Admin / Quicky Platform' },
     remittancePin: { type: String, trim: true, maxlength: 6 },
     remittancePinExpiresAt: { type: Date },
     previousRemittancePin: { type: String, trim: true, maxlength: 6 },

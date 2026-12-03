@@ -8,6 +8,6 @@ export const logger = winston.createLogger({
     winston.format.errors({ stack: true }),
     winston.format.json(),
   ),
-  defaultMeta: { service: 'esakhi-api' },
+  defaultMeta: { service: 'quicky-api' },
   transports: [new winston.transports.Console()],
 });

@@ -17,6 +17,17 @@ import {
   listCityAdminSupportTickets,
   createCityAdminSupportTicket,
 } from '../support/supportTicket.controller.js';
+import {
+  cityAdminConfirmSellerMobileChange,
+  cityAdminDirectRegisterSeller,
+  cityAdminInitiateSellerMobileChange,
+  cityAdminRequestTempAccess,
+  cityAdminReviewComplianceChange,
+  cityAdminReviewProduct,
+  cityAdminReviewSellerApplicationV2,
+  reportSellerHandoverFailure,
+  revokeTempAccess,
+} from '../seller/sellerExtended.controller.js';
 
 export const cityAdminRoutes = Router();
 
@@ -27,9 +38,18 @@ cityAdminRoutes.get('/service-zones', getCityAdminServiceZones);
 cityAdminRoutes.post('/service-zone-change-requests', createCityAdminServiceZoneChangeRequest);
 cityAdminRoutes.get('/sellers', listCityAdminSellers);
 cityAdminRoutes.post('/sellers', createCityAdminSeller);
+cityAdminRoutes.post('/sellers/direct-register', cityAdminDirectRegisterSeller);
+cityAdminRoutes.patch('/seller-applications/:applicationId/review-v2', cityAdminReviewSellerApplicationV2);
+cityAdminRoutes.post('/sellers/:sellerId/mobile-change/initiate', cityAdminInitiateSellerMobileChange);
+cityAdminRoutes.post('/sellers/:sellerId/mobile-change/confirm', cityAdminConfirmSellerMobileChange);
+cityAdminRoutes.patch('/sellers/:sellerId/compliance-change/review', cityAdminReviewComplianceChange);
+cityAdminRoutes.post('/sellers/:sellerId/temp-access/request', cityAdminRequestTempAccess);
+cityAdminRoutes.post('/sellers/:sellerId/temp-access/revoke', revokeTempAccess);
 cityAdminRoutes.get('/products', listCityAdminProducts);
 cityAdminRoutes.post('/products/:productId/flags', flagCityAdminProduct);
 cityAdminRoutes.patch('/products/:productId/review', reviewCityAdminProduct);
+cityAdminRoutes.patch('/products/:productId/review-v2', cityAdminReviewProduct);
+cityAdminRoutes.post('/orders/:orderId/handover/fail', reportSellerHandoverFailure);
 cityAdminRoutes.get('/delivery-partners', listCityAdminDeliveryPartners);
 cityAdminRoutes.patch('/delivery-partners/:partnerId/status', updateCityAdminDeliveryPartnerStatus);
 cityAdminRoutes.get('/remittance/summary', listCityAdminRemittanceSummary);

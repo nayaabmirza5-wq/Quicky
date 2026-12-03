@@ -1,5 +1,5 @@
 /**
- * Standardized SKU & EAN-13 Barcode Generator for eSakhi Marketplace
+ * Standardized SKU & EAN-13 Barcode Generator for Quicky Marketplace
  * Format:
  * - Master SKU: ESK-<CAT_CODE>-<SHG_CODE>-<ITEM_CODE>-<HASH>
  * - Variant SKU: <MASTER_SKU>-<VARIANT_CODE>

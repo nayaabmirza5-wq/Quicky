@@ -1,4 +1,4 @@
-# eSakhi
+# Quicky
 
 ## Run the application locally
 

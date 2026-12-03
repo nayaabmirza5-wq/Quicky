@@ -14,6 +14,6 @@ Today, her work represents more than handmade products. It represents the streng
 
 ### The Story Behind Every Purchase
 
-When you buy from eSakhi, you are not simply buying a product. You are appreciating a woman's skill, supporting a community, and helping handmade traditions find a place in modern homes.
+When you buy from Quicky, you are not simply buying a product. You are appreciating a woman's skill, supporting a community, and helping handmade traditions find a place in modern homes.
 
-**eSakhi — Handmade with Love. Empowered by You.**
+**Quicky — Handmade with Love. Empowered by You.**

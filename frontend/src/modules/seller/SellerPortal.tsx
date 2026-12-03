@@ -15,8 +15,17 @@ import {
   SellerInventoryHistoryPanel,
   DamohCityAdminHelpModal,
 } from './SellerComponents';
+import {
+  SellerAccountSettingsView,
+  SellerCategoriesView,
+  SellerInventoryView,
+  SellerNotificationsView,
+  SellerReturnsView,
+  SellerSupportView,
+} from './SellerExtraViews';
 import { useBazaar } from '../bazaar/BazaarContext';
 import { SellerStoreToggleBanner } from '../bazaar/BazaarComponents';
+import { QuickyLogo } from '../quicky/QuickyLogo';
 
 function formatMoney(paise: number): string {
   return new Intl.NumberFormat('en-IN', {
@@ -35,7 +44,19 @@ function readSellerProductDraft(key: string): SellerProductDraft | null {
   }
 }
 
-export type SellerPortalView = 'overview' | 'orders' | 'products' | 'passbook' | 'profile' | 'new_product' | 'settings';
+export type SellerPortalView =
+  | 'overview'
+  | 'orders'
+  | 'products'
+  | 'new_product'
+  | 'categories'
+  | 'inventory'
+  | 'profile'
+  | 'passbook'
+  | 'returns'
+  | 'notifications'
+  | 'support'
+  | 'settings';
 
 interface SellerPortalProps {
   initialView?: SellerPortalView;
@@ -45,7 +66,21 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
   const { user, signOut } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get('tab') || searchParams.get('view');
-  const validViews: SellerPortalView[] = ['overview', 'orders', 'products', 'passbook', 'profile', 'new_product', 'settings'];
+  const validViews: SellerPortalView[] = [
+    'overview',
+    'orders',
+    'products',
+    'new_product',
+    'categories',
+    'inventory',
+    'profile',
+    'passbook',
+    'returns',
+    'notifications',
+    'support',
+    'settings',
+  ];
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [view, setViewState] = useState<SellerPortalView>(() => {
     if (urlTab && validViews.includes(urlTab as SellerPortalView)) {
       return urlTab as SellerPortalView;
@@ -193,10 +228,7 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
     }
   };
 
-  const shgName = sellerRecord?.supplierDetails?.shgName || data?.storeProfile?.shgName || user?.name || 'Maitri Mahila Samooh';
-  const shgLeader = sellerRecord?.supplierDetails?.shgLeaderName || data?.storeProfile?.representative || 'SHG Leader';
-  const memberCount = sellerRecord?.supplierDetails?.numberOfMembers || 12;
-  const shgCode = sellerRecord?.supplierDetails?.shgCode || 'MP-DMH-1042';
+  const shgLeader = sellerRecord?.supplierDetails?.shgLeaderName || data?.storeProfile?.representative || user?.name || 'Shop Owner';
 
   const allOrders = orders.data?.data ?? [];
   const visibleOrders = orderStatus === 'all'
@@ -242,70 +274,61 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
 
   return (
     <div className="seller-dashboard-shell" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', width: '100%', background: '#f8fafc', color: '#1e293b' }}>
-      {/* 1. SHG Sisterhood Hero Header (100% Width Full-Span) */}
+      {/* 1. Quicky Seller Portal Header */}
       <header
         style={{
           width: '100%',
           background: 'linear-gradient(135deg, #4a1553 0%, #4A0E4E 100%)',
           color: '#ffffff',
-          padding: '1.25rem 2rem',
+          padding: '0.9rem 2rem',
           boxShadow: '0 4px 20px rgba(74, 21, 83, 0.2)',
-          position: 'sticky',
-          top: 0,
+          position: 'relative',
           zIndex: 100,
         }}
       >
         <div style={{ maxWidth: '1440px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1.25rem' }}>
-          {/* Brand & SHG Identity */}
+          {/* Official Quicky Brand & Shop Identity */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
             <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', textDecoration: 'none', color: '#ffffff' }}>
-              <div
+              <QuickyLogo theme="dark" height={34} />
+              <span
                 style={{
-                  width: '46px',
-                  height: '46px',
-                  borderRadius: '12px',
-                  background: 'rgba(255, 255, 255, 0.16)',
-                  backdropFilter: 'blur(6px)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  border: '1.5px solid rgba(255, 255, 255, 0.3)',
+                  fontSize: '0.68rem',
                   fontWeight: 800,
-                  fontSize: '1.4rem',
+                  letterSpacing: '0.09em',
+                  textTransform: 'uppercase',
+                  padding: '0.22rem 0.55rem',
+                  borderRadius: '6px',
+                  background: 'rgba(255, 255, 255, 0.16)',
+                  border: '1px solid rgba(255, 255, 255, 0.28)',
                 }}
               >
-                🌸
-              </div>
-              <div>
-                <strong style={{ fontSize: '1.35rem', letterSpacing: '-0.02em', display: 'block' }}>eSakhi</strong>
-                <small style={{ fontSize: '0.7rem', letterSpacing: '0.09em', textTransform: 'uppercase', opacity: 0.85 }}>
-                  ARTISAN &amp; SELLER PORTAL
-                </small>
-              </div>
+                Seller Portal
+              </span>
             </Link>
 
-            <div style={{ width: '1px', height: '36px', background: 'rgba(255, 255, 255, 0.25)' }} />
+            <div style={{ width: '1px', height: '32px', background: 'rgba(255, 255, 255, 0.25)' }} />
 
-            {/* SHG Badge */}
+            {/* Shop Identity */}
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '1.15rem', fontWeight: 800 }}>{shgName}</span>
+                <span style={{ fontSize: '1.1rem', fontWeight: 800 }}>{shopName}</span>
                 <span
                   style={{
-                    fontSize: '0.75rem',
+                    fontSize: '0.74rem',
                     fontWeight: 700,
-                    padding: '0.2rem 0.65rem',
+                    padding: '0.18rem 0.6rem',
                     borderRadius: '999px',
-                    background: 'rgba(255, 255, 255, 0.2)',
+                    background: 'rgba(255, 255, 255, 0.18)',
                     color: '#ffffff',
-                    border: '1px solid rgba(255, 255, 255, 0.35)',
+                    border: '1px solid rgba(255, 255, 255, 0.32)',
                   }}
                 >
-                  ✓ {shgCode} · NRLM Verified
+                  ✓ Verified Quicky Seller
                 </span>
               </div>
-              <div style={{ fontSize: '0.8rem', opacity: 0.88, marginTop: '0.15rem' }}>
-                {shgLeader} · <span style={{ color: '#fef08a', fontWeight: 700 }}>{memberCount} Women Artisans Empowered</span>
+              <div style={{ fontSize: '0.78rem', opacity: 0.85, marginTop: '0.12rem' }}>
+                {shgLeader} · {sellerRecord?.pickupAddress?.city || user?.assignedCity || 'Quicky Marketplace'}
               </div>
             </div>
           </div>
@@ -373,145 +396,65 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
         </div>
       </header>
 
-      {/* 2. Streamlined 4-Hub Primary Navigation Bar (100% Width Full-Span) */}
+      {/* 2. 12-Section Seller Hub Primary Navigation Bar */}
       <nav
         aria-label="Seller Hub Navigation"
         style={{
           width: '100%',
-          background: '#ffffff',
-          borderBottom: '1px solid #e2e8f0',
-          padding: '0.55rem 2rem',
+          background: 'var(--surface, #ffffff)',
+          borderBottom: '1px solid var(--border, #e2e8f0)',
+          padding: '0.55rem 1.25rem',
           position: 'sticky',
-          top: '76px',
-          zIndex: 90,
+          top: 0,
+          zIndex: 95,
           boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
         }}
       >
-        <div style={{ maxWidth: '1440px', margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', overflowX: 'auto' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'nowrap' }}>
-            {/* Hub 1: Overview */}
+        <div style={{ maxWidth: '1440px', margin: '0 auto', display: 'flex', alignItems: 'center', gap: '0.4rem', overflowX: 'auto' }}>
+          {(
+            [
+              { id: 'overview', label: 'Dashboard' },
+              { id: 'orders', label: 'Orders', badge: metrics?.newOrders || 0 },
+              { id: 'products', label: 'Products' },
+              { id: 'new_product', label: 'Add Product' },
+              { id: 'categories', label: 'Categories' },
+              { id: 'inventory', label: 'Inventory', badge: metrics?.lowStockProducts || 0 },
+              { id: 'profile', label: 'Shop Profile' },
+              { id: 'passbook', label: 'Earnings' },
+              { id: 'returns', label: 'Returns' },
+              { id: 'notifications', label: 'Notifications', badge: unreadNotifications },
+              { id: 'support', label: 'Support' },
+              { id: 'settings', label: 'Account Settings' },
+            ] as Array<{ id: SellerPortalView; label: string; badge?: number }>
+          ).map((item) => (
             <button
+              key={item.id}
               type="button"
-              onClick={() => setView('overview')}
+              onClick={() => setView(item.id)}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.6rem 1.15rem',
+                gap: '0.4rem',
+                padding: '0.5rem 0.85rem',
                 borderRadius: '8px',
                 border: 'none',
-                fontWeight: view === 'overview' ? 800 : 600,
-                fontSize: '0.9rem',
+                whiteSpace: 'nowrap',
+                fontWeight: view === item.id ? 800 : 600,
+                fontSize: '0.84rem',
                 cursor: 'pointer',
-                background: view === 'overview' ? '#4A0E4E' : 'transparent',
-                color: view === 'overview' ? '#ffffff' : '#475569',
+                background: view === item.id ? '#4A0E4E' : 'transparent',
+                color: view === item.id ? '#ffffff' : 'var(--text-muted, #475569)',
                 transition: 'all 0.15s ease',
               }}
             >
-              <span>🏠</span>
-              <span>Overview</span>
-            </button>
-
-            {/* Hub 2: Orders */}
-            <button
-              type="button"
-              onClick={() => setView('orders')}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.6rem 1.15rem',
-                borderRadius: '8px',
-                border: 'none',
-                fontWeight: view === 'orders' ? 800 : 600,
-                fontSize: '0.9rem',
-                cursor: 'pointer',
-                background: view === 'orders' ? '#4A0E4E' : 'transparent',
-                color: view === 'orders' ? '#ffffff' : '#475569',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <span>📦</span>
-              <span>Orders & Dispatch</span>
-              {Boolean(metrics?.newOrders) && (
-                <span style={{ background: '#d97706', color: '#ffffff', borderRadius: '999px', fontSize: '0.74rem', padding: '0.1rem 0.5rem', fontWeight: 800 }}>
-                  {metrics?.newOrders}
+              <span>{item.label}</span>
+              {Boolean(item.badge) && (
+                <span style={{ background: '#d97706', color: '#ffffff', borderRadius: '999px', fontSize: '0.7rem', padding: '0.08rem 0.45rem', fontWeight: 800 }}>
+                  {item.badge}
                 </span>
               )}
             </button>
-
-            {/* Hub 3: Products & Stock */}
-            <button
-              type="button"
-              onClick={() => setView('products')}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.6rem 1.15rem',
-                borderRadius: '8px',
-                border: 'none',
-                fontWeight: view === 'products' ? 800 : 600,
-                fontSize: '0.9rem',
-                cursor: 'pointer',
-                background: view === 'products' ? '#4A0E4E' : 'transparent',
-                color: view === 'products' ? '#ffffff' : '#475569',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <span>🛍️</span>
-              <span>Products & Stock</span>
-              {Boolean(metrics?.lowStockProducts) && (
-                <span style={{ background: '#ef4444', color: '#ffffff', borderRadius: '999px', fontSize: '0.74rem', padding: '0.1rem 0.5rem', fontWeight: 800 }}>
-                  {metrics?.lowStockProducts}
-                </span>
-              )}
-            </button>
-
-            {/* Hub 4: Bank Passbook */}
-            <button
-              type="button"
-              onClick={() => setView('passbook')}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.6rem 1.15rem',
-                borderRadius: '8px',
-                border: 'none',
-                fontWeight: view === 'passbook' ? 800 : 600,
-                fontSize: '0.9rem',
-                cursor: 'pointer',
-                background: view === 'passbook' ? '#4A0E4E' : 'transparent',
-                color: view === 'passbook' ? '#ffffff' : '#475569',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <span>💰</span>
-              <span>Bank Passbook & Earnings</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setView('profile')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0.5rem 0.95rem',
-              borderRadius: '8px',
-              border: '1px solid #cbd5e1',
-              background: view === 'profile' ? '#f1f5f9' : '#ffffff',
-              color: '#334155',
-              fontWeight: 700,
-              fontSize: '0.85rem',
-              cursor: 'pointer',
-            }}
-          >
-            <span>⚙️</span>
-            <span>Store Profile</span>
-          </button>
+          ))}
         </div>
       </nav>
 
@@ -535,7 +478,10 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
             <SellerStoreToggleBanner
               sellerName={shopName}
               storeOpen={storeOpen}
-              onToggle={(next) => toggleShopOpenStatus(shopName, next)}
+              onToggle={(next) => {
+                toggleShopOpenStatus(shopName, next);
+                void api.updateSellerAvailability(!next).catch(() => {});
+              }}
             />
             {/* Draft notice banner if exists */}
             {savedDraft && (savedDraft.name || savedDraft.price) && (
@@ -1229,6 +1175,35 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
               void dashboard.reload(false);
             }}
             onDraftSaved={setSavedDraft}
+          />
+        )}
+
+        {/* WORKSPACE 7: CATEGORIES */}
+        {view === 'categories' && (
+          <SellerCategoriesView
+            products={products.data?.data || []}
+            onSelectCategory={() => setView('products')}
+            onAddProduct={() => setView('new_product')}
+          />
+        )}
+
+        {/* WORKSPACE 8: INVENTORY */}
+        {view === 'inventory' && <SellerInventoryView />}
+
+        {/* WORKSPACE 9: RETURNS */}
+        {view === 'returns' && <SellerReturnsView />}
+
+        {/* WORKSPACE 10: NOTIFICATIONS */}
+        {view === 'notifications' && <SellerNotificationsView onUnreadChange={setUnreadNotifications} />}
+
+        {/* WORKSPACE 11: SUPPORT */}
+        {view === 'support' && <SellerSupportView />}
+
+        {/* WORKSPACE 12: ACCOUNT & SECURITY SETTINGS */}
+        {view === 'settings' && (
+          <SellerAccountSettingsView
+            userPhone={user?.phone}
+            userEmail={sellerRecord?.taxDetails?.email || user?.email}
           />
         )}
       </main>

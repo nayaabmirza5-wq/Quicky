@@ -1,4 +1,4 @@
-# eSakhi Backend API
+# Quicky Backend API
 
 This guide documents the API implemented in `backend/src/`. It is intended for developers integrating a client, extending the service, or running the backend locally. The source code and validation schemas are authoritative if this document and the implementation ever disagree.
 
@@ -834,7 +834,7 @@ Before the first settings update, `GET /admin/settings` succeeds with `data: nul
 
 ```json
 {
-  "businessName": "eSakhi",
+  "businessName": "Quicky",
   "city": "Damoh",
   "state": "Madhya Pradesh",
   "serviceableLocalities": [
@@ -949,7 +949,7 @@ Routes that query or update MongoDB can also return `503 DATABASE_UNAVAILABLE` w
 
 ## Postman
 
-Import the requests in `backend/postman/eSakhi Backend API/` or use the category-wise eSakhi collection available in the connected Postman workspace. Set `baseUrl` to the backend origin (for example `http://localhost:5000`), not the `/api/v1` prefix. Keep the cookie jar enabled for OTP refresh/logout. Set `accessToken` after verifying an OTP before calling protected routes.
+Import the requests in `backend/postman/Quicky Backend API/` or use the category-wise Quicky collection available in the connected Postman workspace. Set `baseUrl` to the backend origin (for example `http://localhost:5000`), not the `/api/v1` prefix. Keep the cookie jar enabled for OTP refresh/logout. Set `accessToken` after verifying an OTP before calling protected routes.
 
 The category-wise collection includes response tests for each request's documented status-code set and the standard success/error JSON envelope. Those checks do not replace integration testing of database mutations. Use placeholder values in shared collections. Do not save real OTPs, access tokens, customer data, or database credentials in collection variables or committed environment files.
 

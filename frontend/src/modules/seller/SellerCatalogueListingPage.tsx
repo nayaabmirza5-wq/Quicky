@@ -906,18 +906,13 @@ export function SellerCatalogueListingPage({
     setUploadingImage(true);
     setErrorMessage('');
     try {
-      const res = await api.uploadProductImage(file);
-      if (res.imageUrl) {
-        setImageUrls((prev) => [...prev, res.imageUrl]);
+      const res = await api.uploadSellerProductImage(file);
+      const uploadedUrl = (res as any).imageUrl || (res as any).url;
+      if (uploadedUrl) {
+        setImageUrls((prev) => [...prev, uploadedUrl]);
       }
-    } catch {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          setImageUrls((prev) => [...prev, reader.result as string]);
-        }
-      };
-      reader.readAsDataURL(file);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Image upload failed. Please upload a valid JPG/PNG/WebP image.');
     } finally {
       setUploadingImage(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1614,7 +1609,7 @@ export function SellerCatalogueListingPage({
                   value={imageUrlInput}
                   onChange={(e) => setImageUrlInput(e.target.value)}
                   placeholder="Or paste an image link (https://...) here"
-                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900"
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400"
                 />
                 <button
                   type="button"
@@ -2351,11 +2346,10 @@ export function SellerCatalogueListingPage({
                     {title || `${productType} (${primaryRow.label})`}
                   </div>
 
-                  {/* Rating Stars Mock */}
+                  {/* Stock & Listing Status */}
                   <div className="flex items-center gap-1.5 text-xs">
-                    <span className="text-amber-500 font-extrabold">★ 4.8</span>
-                    <span className="text-[11px] text-slate-400">· 120+ ratings</span>
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded ml-auto">
+                    <span className="text-[11px] font-semibold text-slate-500">New Quicky Listing</span>
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded ml-auto">
                       In Stock
                     </span>
                   </div>

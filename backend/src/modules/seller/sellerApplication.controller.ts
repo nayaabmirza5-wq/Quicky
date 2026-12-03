@@ -110,7 +110,7 @@ export const submitSellerApplication: RequestHandler = async (req, res) => {
       assignedCity: seller.assignedCity,
       status: 'active',
     },
-    message: 'Welcome to eSakhi! Your seller account is active and verified.',
+    message: 'Welcome to Quicky! Your seller account is active and verified.',
   }, 201);
 };
 

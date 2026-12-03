@@ -347,7 +347,7 @@ export const getCityAdminProfile: RequestHandler = async (req, res) => {
       verified: Boolean(user.bankAccount?.verified),
     },
     compensation: {
-      payer: user.payerText || 'Super Admin / eSakhi Platform',
+      payer: user.payerText || 'Super Admin / Quicky Platform',
       rateText: user.compensationRate || '5% commission on all completed city orders',
       grossSalesPaise,
       totalCommissionEarnedPaise,
@@ -490,7 +490,7 @@ export const createCityAdminSeller: RequestHandler = async (req, res) => {
               hasGst: false,
               panNumber: 'ABCDE1234F',
               businessName: sellerDisplayName,
-              email: user.email || 'seller@esakhi.org',
+              email: user.email || 'seller@quicky.org',
             },
             pickupAddress: {
               streetAddress: address || 'Main Market Hub',

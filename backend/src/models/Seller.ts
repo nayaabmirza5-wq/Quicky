@@ -76,6 +76,66 @@ export interface ISeller extends Document {
     weeklyOffDays?: string[];
     isClosedOverride?: boolean;
   };
+
+  // Shop Branding Images
+  shopImages?: {
+    logoUrl?: string;
+    coverUrl?: string;
+    galleryUrls?: string[];
+  };
+
+  // Pending Bank / GST compliance change awaiting City Admin approval
+  pendingComplianceChange?: {
+    status: "pending" | "approved" | "rejected";
+    requestedAt: Date;
+    reviewedAt?: Date;
+    reviewedBy?: mongoose.Types.ObjectId;
+    reviewNote?: string;
+    gstin?: string;
+    enrolmentId?: string;
+    fssaiNumber?: string;
+    bankDetails?: {
+      accountHolderName: string;
+      bankName: string;
+      accountNumberEncrypted?: string;
+      accountNumberLast4?: string;
+      ifscCode: string;
+      accountType: "SAVINGS" | "CURRENT";
+      upiId?: string;
+    };
+  };
+
+  // Account deletion / deactivation request (City Admin reviewed; history preserved)
+  deletionRequest?: {
+    status: "none" | "pending" | "approved" | "rejected";
+    reason?: string;
+    requestedAt?: Date;
+    reviewedAt?: Date;
+    reviewedBy?: mongoose.Types.ObjectId;
+    reviewNote?: string;
+  };
+
+  // Seller-authorized temporary City Admin access (OTP/PIN, max 24h)
+  temporaryAdminAccess?: {
+    status: "none" | "requested" | "active" | "revoked" | "expired";
+    requestedBy?: mongoose.Types.ObjectId;
+    requestedAt?: Date;
+    otpHash?: string;
+    otpExpiresAt?: Date;
+    grantedTo?: mongoose.Types.ObjectId;
+    scope?: string[];
+    durationHours?: number;
+    grantedAt?: Date;
+    expiresAt?: Date;
+    revokedAt?: Date;
+  };
+
+  // Shop rating & failure penalty tracking
+  rating?: {
+    average: number;
+    count: number;
+    penaltyDeductions: number;
+  };
 }
 
 const SellerSchema = new Schema<ISeller>(
@@ -145,6 +205,56 @@ const SellerSchema = new Schema<ISeller>(
       },
       weeklyOffDays: { type: [String], default: [] },
       isClosedOverride: { type: Boolean, default: false },
+    },
+    shopImages: {
+      logoUrl: { type: String, trim: true },
+      coverUrl: { type: String, trim: true },
+      galleryUrls: { type: [String], default: [] },
+    },
+    pendingComplianceChange: {
+      status: { type: String, enum: ["pending", "approved", "rejected"] },
+      requestedAt: Date,
+      reviewedAt: Date,
+      reviewedBy: { type: Schema.Types.ObjectId, ref: "User" },
+      reviewNote: { type: String, trim: true, maxlength: 500 },
+      gstin: { type: String, uppercase: true, trim: true },
+      enrolmentId: { type: String, uppercase: true, trim: true },
+      fssaiNumber: { type: String, trim: true },
+      bankDetails: {
+        accountHolderName: String,
+        bankName: String,
+        accountNumberEncrypted: { type: String, select: false },
+        accountNumberLast4: String,
+        ifscCode: { type: String, uppercase: true, trim: true },
+        accountType: { type: String, enum: ["SAVINGS", "CURRENT"] },
+        upiId: String,
+      },
+    },
+    deletionRequest: {
+      status: { type: String, enum: ["none", "pending", "approved", "rejected"], default: "none" },
+      reason: { type: String, trim: true, maxlength: 1000 },
+      requestedAt: Date,
+      reviewedAt: Date,
+      reviewedBy: { type: Schema.Types.ObjectId, ref: "User" },
+      reviewNote: { type: String, trim: true, maxlength: 500 },
+    },
+    temporaryAdminAccess: {
+      status: { type: String, enum: ["none", "requested", "active", "revoked", "expired"], default: "none" },
+      requestedBy: { type: Schema.Types.ObjectId, ref: "User" },
+      requestedAt: Date,
+      otpHash: { type: String, select: false },
+      otpExpiresAt: Date,
+      grantedTo: { type: Schema.Types.ObjectId, ref: "User" },
+      scope: { type: [String], default: [] },
+      durationHours: Number,
+      grantedAt: Date,
+      expiresAt: Date,
+      revokedAt: Date,
+    },
+    rating: {
+      average: { type: Number, min: 0, max: 5, default: 5 },
+      count: { type: Number, min: 0, default: 0 },
+      penaltyDeductions: { type: Number, min: 0, default: 0 },
     },
   },
   { timestamps: true }

@@ -285,7 +285,7 @@ export const MASTER_PRODUCT_CATALOG: MasterCatalogProduct[] = [
     defaultShelfLifeMonths: 36,
     imageUrl: 'https://images.unsplash.com/photo-1583391733956-3750e0ff4e8b?w=500&auto=format&fit=crop&q=80',
     description: '100% breathable pure hand-spun Khadi cotton stitched with traditional Mandarin collar and side pockets.',
-    brand: 'eSakhi Artisan Craft',
+    brand: 'Quicky Artisan Craft',
   },
   {
     masterSku: 'SKU-FASH-COTTON-SOCKS-PACK3',

@@ -47,7 +47,7 @@ app.get('/', (_req, res) => {
   res.status(200).json({
     success: true,
     data: {
-      name: 'eSakhi API',
+      name: 'Quicky API',
       apiBase: '/api/v1',
       health: '/health',
       readiness: '/ready',
@@ -201,7 +201,7 @@ api.get('/', (_req, res) => {
   res.status(200).json({
     success: true,
     data: {
-      message: 'eSakhi API v1',
+      message: 'Quicky API v1',
       endpoints: ['/auth', '/products', '/categories', '/service-area', '/orders', '/delivery-partners', '/seller-applications', '/admin', '/super-admin'],
       health: '/health',
     },

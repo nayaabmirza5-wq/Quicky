@@ -44,7 +44,7 @@ export async function enableOrderPushNotifications(
 
   stopListening?.();
   stopListening = onMessage(messaging, async (payload) => {
-    const title = payload.notification?.title ?? 'eSakhi order update';
+    const title = payload.notification?.title ?? 'Quicky order update';
     const options: NotificationOptions = {
       body: payload.notification?.body ?? 'Your order has a new update.',
       data: payload.data,
