@@ -16,6 +16,10 @@ import { QuickyStatusBadge } from './QuickyPrimitives';
 
 const FAQS = [
   {
+    q: 'How can I sign in to my Quicky account?',
+    a: 'Quicky uses OTP-only sign-in (no passwords). New customers sign in with their mobile number via OTP and complete their mandatory profile (full name, verified mobile number, and verified email address). Once your email is verified in your profile, you can log in using either your registered mobile number or your verified email via OTP—both access the exact same account, cart, and order history.',
+  },
+  {
     q: 'How does combined multi-shop delivery work on Quicky?',
     a: 'Add products from different open neighborhood shops into one Quicky cart. A single verified local delivery partner collects from each shop and brings everything to your doorstep in one combined delivery.',
   },
@@ -29,11 +33,11 @@ const FAQS = [
   },
   {
     q: 'How do returns and refunds work?',
-    a: 'Open your delivered order under My Orders and submit a return request with photos. Our City Admin reviews the request, arranges reverse pickup when approved, and processes refunds to your saved Bank/UPI account.',
+    a: 'Eligible delivered items can be requested for return within 2 days of delivery (separate per seller, full quantity per product line). Returns go through two-stage authentication: (1) City Admin compares your uploaded photos & details against the seller’s original pre-packing photos, and (2) the Delivery Partner physically verifies the product at your doorstep before collection. Each product allows up to 5 online return attempts; after 5 unsuccessful attempts, returns must be made manually at the original shop. Once the seller confirms Received and City Admin completes final verification, Super Admin processes your refund (target: T+2 days). Seller-fault returns get a 100% full refund; customer-fault returns deduct the pickup fee (₹10 up to 3 km + ₹5/started km) and ₹5 Quicky commission.',
   },
   {
-    q: 'Why is there a 4-digit handover code on prepaid orders?',
-    a: 'For prepaid online orders, Quicky generates a 4-digit Secure Delivery Handover Code so your package is handed over only to you. Cash on Delivery and Doorstep UPI orders settle payment upon arrival.',
+    q: 'How does delivery OTP work on prepaid orders?',
+    a: 'For prepaid online orders, Quicky sends a Delivery OTP to your registered mobile number via SMS or message. Share that OTP with your delivery partner at your doorstep. Cash on Delivery and Doorstep UPI orders settle payment upon arrival.',
   },
 ];
 

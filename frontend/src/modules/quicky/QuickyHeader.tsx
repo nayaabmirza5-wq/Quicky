@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Bell, ChevronDown, Globe, HelpCircle, MapPin, Menu, Package, Search, ShoppingCart, Store, User as UserIcon, X } from 'lucide-react';
+import { Bell, ChevronDown, Globe, HelpCircle, MapPin, Menu, Package, Search, ShoppingCart, Store, Truck, User as UserIcon, X } from 'lucide-react';
 import { useAuth } from '../../AuthContext';
 import { useBazaar } from '../bazaar/BazaarContext';
 import { QuickyLogo } from './QuickyLogo';
@@ -23,9 +23,11 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
 
   const [query, setQuery] = useState(() => searchParams.get('q') || '');
   const [moreOpen, setMoreOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [localityOpen, setLocalityOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
+  const mobileMoreRef = useRef<HTMLDivElement>(null);
   const localityRef = useRef<HTMLDivElement>(null);
 
   const activeCategory = searchParams.get('quickyCategory') || '';
@@ -36,11 +38,13 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
 
   useEffect(() => {
     setMobileMenuOpen(false);
+    setMobileMoreOpen(false);
   }, [location.pathname, location.search]);
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
       if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
+      if (mobileMoreRef.current && !mobileMoreRef.current.contains(e.target as Node)) setMobileMoreOpen(false);
       if (localityRef.current && !localityRef.current.contains(e.target as Node)) setLocalityOpen(false);
     }
     document.addEventListener('mousedown', handleOutsideClick);
@@ -70,17 +74,6 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
   };
 
   const isEntireCity = searchScope === 'entire_damoh';
-  const accountDestination = !user
-    ? '/sign-in'
-    : user.role === 'super_admin'
-      ? '/super-admin'
-      : user.role === 'city_admin'
-        ? '/city-admin'
-        : user.role === 'seller'
-          ? '/seller'
-          : user.role === 'delivery_partner'
-            ? '/delivery-partner'
-            : '/account';
 
   return (
     <header className="q-header" role="banner">
@@ -102,18 +95,42 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
             </Link>
           </div>
 
-          {/* Desktop Inline Categories */}
-          <nav className="q-nav-desktop" aria-label="Primary categories">
-            {QUICKY_PRIMARY_CATEGORIES.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                className={`q-nav-link ${activeCategory === cat.id ? 'active' : ''}`}
-                onClick={() => handleCategoryClick(cat.id)}
+          {/* Desktop Inline Navigation (Matches UI/UX Design Page 2) */}
+          <nav className="q-nav-desktop" aria-label="Primary navigation">
+            <Link
+              to="/shop"
+              className={`q-nav-link ${location.pathname === '/shop' && !activeCategory ? 'active' : ''}`}
+            >
+              Shop
+            </Link>
+            <Link
+              to="/about"
+              className={`q-nav-link ${location.pathname === '/about' ? 'active' : ''}`}
+            >
+              Our story
+            </Link>
+            <Link
+              to="/orders"
+              className={`q-nav-link ${location.pathname.startsWith('/orders') ? 'active' : ''}`}
+            >
+              My orders
+            </Link>
+            {user?.role === 'delivery_partner' && (
+              <Link
+                to="/delivery-partner"
+                className={`q-nav-link ${location.pathname.startsWith('/delivery-partner') ? 'active' : ''}`}
               >
-                {cat.label}
-              </button>
-            ))}
+                Delivery portal
+              </Link>
+            )}
+            {user?.role === 'seller' && (
+              <Link
+                to="/seller"
+                className={`q-nav-link ${location.pathname.startsWith('/seller') ? 'active' : ''}`}
+              >
+                Seller dashboard
+              </Link>
+            )}
             <div ref={moreRef} style={{ position: 'relative' }}>
               <button
                 type="button"
@@ -242,7 +259,7 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
 
             {user ? (
               <Link
-                to={accountDestination}
+                to="/account"
                 className="q-icon-btn"
                 aria-label="My Profile"
                 title={user.name || 'My Profile'}
@@ -252,9 +269,19 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
                   color: 'var(--q-purple)',
                   fontWeight: 800,
                   fontSize: '0.82rem',
+                  overflow: 'hidden',
+                  padding: 0,
                 }}
               >
-                {(user.name?.trim()?.[0] || 'U').toUpperCase()}
+                {user.profilePhotoUrl ? (
+                  <img
+                    src={user.profilePhotoUrl}
+                    alt={user.name || 'My Profile'}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  />
+                ) : (
+                  (user.name?.trim()?.[0] || 'U').toUpperCase()
+                )}
               </Link>
             ) : (
               <Link
@@ -283,28 +310,76 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
           />
         </form>
 
-        {/* Mobile Category Pills */}
-        <div className="q-mobile-cats" role="navigation" aria-label="Categories">
-          {QUICKY_PRIMARY_CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              className={`q-cat-chip ${activeCategory === cat.id ? 'active' : ''}`}
-              onClick={() => handleCategoryClick(cat.id)}
+        {/* Mobile Navigation Strip (Matches Small-Device UI/UX Mockup) */}
+        <div ref={mobileMoreRef} style={{ position: 'relative' }}>
+          <nav className="q-mobile-cats q-mobile-nav-row" aria-label="Mobile navigation">
+            <Link
+              to="/shop"
+              className={`q-mobile-nav-link ${location.pathname === '/shop' && !activeCategory ? 'active' : ''}`}
             >
-              {cat.label}
-            </button>
-          ))}
-          {QUICKY_MORE_CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              className={`q-cat-chip ${activeCategory === cat.id ? 'active' : ''}`}
-              onClick={() => handleCategoryClick(cat.id)}
+              Shop
+            </Link>
+            <Link
+              to="/about"
+              className={`q-mobile-nav-link ${location.pathname === '/about' ? 'active' : ''}`}
             >
-              {cat.label}
+              Our story
+            </Link>
+            <Link
+              to="/orders"
+              className={`q-mobile-nav-link ${location.pathname.startsWith('/orders') ? 'active' : ''}`}
+            >
+              My orders
+            </Link>
+            {user?.role === 'delivery_partner' && (
+              <Link
+                to="/delivery-partner"
+                className="q-mobile-nav-link q-mobile-nav-pill"
+              >
+                Delivery portal
+              </Link>
+            )}
+            {user?.role === 'seller' && (
+              <Link
+                to="/seller"
+                className="q-mobile-nav-link q-mobile-nav-pill"
+              >
+                Seller dashboard
+              </Link>
+            )}
+            <button
+              type="button"
+              className={`q-mobile-nav-link ${QUICKY_MORE_CATEGORIES.some((c) => c.id === activeCategory) ? 'active' : ''}`}
+              aria-expanded={mobileMoreOpen}
+              aria-haspopup="menu"
+              onClick={() => setMobileMoreOpen((v) => !v)}
+            >
+              More <ChevronDown size={13} aria-hidden="true" />
             </button>
-          ))}
+          </nav>
+
+          {mobileMoreOpen && (
+            <div
+              className="q-dropdown-menu"
+              role="menu"
+              style={{ right: 0, left: 'auto', top: 'calc(100% + 4px)' }}
+            >
+              {QUICKY_MORE_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="menuitem"
+                  className="q-dropdown-item"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleCategoryClick(cat.id);
+                  }}
+                >
+                  <span>{cat.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Mobile / Tablet Expandable Navigation Drawer (§3) */}
@@ -370,14 +445,29 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
               <Link to="/orders" className="q-dropdown-item" style={{ textDecoration: 'none' }}>
                 <Package size={15} /> My Orders &amp; Tracking
               </Link>
+              {user?.role === 'delivery_partner' && (
+                <Link
+                  to="/delivery-partner"
+                  className="q-dropdown-item"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Truck size={15} /> Delivery Portal
+                </Link>
+              )}
+              {user?.role === 'seller' && (
+                <Link
+                  to="/seller"
+                  className="q-dropdown-item"
+                  style={{ textDecoration: 'none', color: 'var(--q-purple)' }}
+                >
+                  <Store size={15} /> Seller Dashboard
+                </Link>
+              )}
               <Link to="/notifications" className="q-dropdown-item" style={{ textDecoration: 'none' }}>
                 <Bell size={15} /> Notifications
               </Link>
               <Link to="/help" className="q-dropdown-item" style={{ textDecoration: 'none' }}>
                 <HelpCircle size={15} /> Help, FAQs &amp; Support
-              </Link>
-              <Link to="/seller/apply" className="q-dropdown-item" style={{ textDecoration: 'none', color: 'var(--q-purple)' }}>
-                <Store size={15} /> Local Shopkeeper? Sell on Quicky
               </Link>
             </div>
           </nav>

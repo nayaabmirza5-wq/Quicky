@@ -17,7 +17,7 @@
     />
     <script>
       (() => {
-        const choice = localStorage.getItem('quicky-theme') || localStorage.getItem('esakhi-theme');
+        const choice = localStorage.getItem('quicky-theme');
         const theme = choice === 'dark' ? 'dark' : 'light';
         document.documentElement.dataset.theme = theme;
       })();

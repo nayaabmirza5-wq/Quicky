@@ -1,7 +1,7 @@
 import { createContext, Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ApiError, api, onSessionRefresh, refreshSession, resolveProductImageUrl, setAccessToken } from './api';
+import { ApiError, api, getAccessToken, onSessionRefresh, refreshSession, resolveProductImageUrl, setAccessToken } from './api';
 import type { AuditLogEntry, CityAdminDeliveryPartner, CityAdminOrder, CityAdminProduct, DeliveryPricingConfig, Locality, Order, Product, Settings, SuperAdminOrder, User } from './types';
 import { autoRegisterPushNotifications } from './pushNotifications';
 import type { ForegroundPushMessage } from './pushNotifications';
@@ -155,17 +155,11 @@ function App(): ReactNode {
   const reloadUser = useCallback(async () => {
     const me = await api.me();
     setUser(me);
-    if (me?.id) {
-      try { localStorage.setItem('esakhi.session.userId', me.id); } catch { /* ignore */ }
-    }
   }, []);
 
   const setSession = useCallback((nextUser: User, token: string) => {
     setAccessToken(token);
     setUser(nextUser);
-    if (nextUser?.id) {
-      try { localStorage.setItem('esakhi.session.userId', nextUser.id); } catch { /* ignore */ }
-    }
   }, []);
 
   const signOut = useCallback(async () => {
@@ -174,7 +168,6 @@ function App(): ReactNode {
     } finally {
       setAccessToken(null);
       setUser(null);
-      try { localStorage.removeItem('esakhi.session.userId'); } catch { /* ignore */ }
     }
   }, []);
 
@@ -252,15 +245,22 @@ function App(): ReactNode {
     let active = true;
 
     const syncCurrentSession = async () => {
+      // Keep each browser tab bound to its own sessionStorage token before falling back to the shared refresh cookie
+      if (getAccessToken()) {
+        try {
+          const me = await api.me();
+          if (active) setUser(me);
+          if (active) setReady(true);
+          return;
+        } catch {
+          setAccessToken(null);
+        }
+      }
+
       if (await refreshSession()) {
         try {
           const me = await api.me();
-          if (active) {
-            setUser(me);
-            if (me?.id) {
-              try { localStorage.setItem('esakhi.session.userId', me.id); } catch { /* ignore */ }
-            }
-          }
+          if (active) setUser(me);
         } catch {
           setAccessToken(null);
           if (active) setUser(null);
@@ -286,17 +286,9 @@ function App(): ReactNode {
       });
     });
 
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === 'esakhi.session.userId') {
-        void syncCurrentSession();
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-
     return () => {
       active = false;
       unsubscribeRefresh();
-      window.removeEventListener('storage', handleStorage);
     };
   }, []);
 
@@ -4879,7 +4871,7 @@ function DeliveryPartnerGate({ children }: { children: ReactNode }): ReactNode {
   const { user, ready } = useAuth();
   const location = useLocation();
   if (!ready) return <div className="page-container"><Loading label="Checking your session…" /></div>;
-  if (!user) return <div className="page-container narrow"><PageIntro eyebrow="Delivery portal" title="Please sign in" description="Sign in with your delivery partner account to view assigned orders." /><Link to="/sign-in" state={{ from: location.pathname }} className="button">Sign in</Link></div>;
+  if (!user) return <Navigate to="/sign-in" state={{ from: location.pathname }} replace />;
   if (user.role !== 'delivery_partner') return <div className="page-container narrow"><Notice tone="error">This portal is available only to delivery partners.</Notice></div>;
   return children;
 }

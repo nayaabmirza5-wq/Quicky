@@ -928,15 +928,7 @@ export function AddressBook({
       )}
 
       {addresses.length === 0 && !adding && (
-        <div
-          style={{
-            padding: '1.75rem 1.25rem',
-            textAlign: 'center',
-            borderRadius: 16,
-            border: '1px dashed var(--q-border-strong)',
-            background: 'var(--q-surface-muted)',
-          }}
-        >
+        <div className="q-addr-empty-box">
           <MapPin size={26} style={{ color: 'var(--q-purple)', margin: '0 auto 0.5rem' }} />
           <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: 'var(--q-text-heading)' }}>
             No Saved Delivery Address

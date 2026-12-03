@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   Building2,
+  Camera,
   CheckCircle2,
   ChevronDown,
   Headphones,
@@ -15,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   Store,
+  Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../../api';
@@ -32,6 +34,42 @@ interface ProfileLocationState {
   checkoutState?: unknown;
 }
 
+async function compressProfilePhoto(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a valid image file (JPG, PNG, or WebP).');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Please choose an image smaller than 5 MB.');
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.readAsDataURL(file);
+  });
+  return new Promise<string>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 640;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const width = Math.max(1, Math.round(img.width * scale));
+      const height = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', 0.84));
+    };
+    img.onerror = () => reject(new Error('Unable to process the selected image.'));
+    img.src = dataUrl;
+  });
+}
+
 export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding?: boolean } = {}) {
   const { user, ready, reloadUser, signOut } = useAuth();
   const navigate = useNavigate();
@@ -41,12 +79,24 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
 
   const addressCardRef = useRef<HTMLElement | null>(null);
   const bankCardRef = useRef<HTMLElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const onboardingPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [serviceArea, setServiceArea] = useState<ServiceArea | null>(null);
   const [recentOrder, setRecentOrder] = useState<Order | null>(null);
   const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [photoPreviewOpen, setPhotoPreviewOpen] = useState(false);
   const [switchingAddressId, setSwitchingAddressId] = useState('');
+
+  useEffect(() => {
+    if (!photoPreviewOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPhotoPreviewOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [photoPreviewOpen]);
 
   // Profile details edit
   const [editingProfile, setEditingProfile] = useState(Boolean(navState?.onboarding));
@@ -65,6 +115,13 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
   const [phoneOtp, setPhoneOtp] = useState('');
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneMsg, setPhoneMsg] = useState('');
+
+  // OTP-verified email linking
+  const [verifyingEmail, setVerifyingEmail] = useState(false);
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailOtp, setEmailOtp] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailMsg, setEmailMsg] = useState('');
 
   // Refund Bank / UPI Details
   const [bankForm, setBankForm] = useState({
@@ -220,6 +277,50 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
       setError(displayQuickyError(err));
     } finally {
       setPhoneBusy(false);
+    }
+  };
+
+  const handleSendEmailVerifyOtp = async () => {
+    setError('');
+    setEmailMsg('');
+    const cleanEmail = profileEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Enter a valid email address first.');
+      return;
+    }
+    setEmailBusy(true);
+    try {
+      const res = await api.requestEmailLinkOtp(cleanEmail);
+      setEmailOtpSent(true);
+      setEmailMsg(res.message || `Verification OTP sent to ${cleanEmail}.`);
+    } catch (err) {
+      setError(displayQuickyError(err));
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleConfirmEmailVerify = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setEmailMsg('');
+    const cleanEmail = profileEmail.trim().toLowerCase();
+    if (!/^\d{6}$/.test(emailOtp.trim())) {
+      setError('Enter the 6-digit OTP sent to your email address.');
+      return;
+    }
+    setEmailBusy(true);
+    try {
+      await api.verifyEmailLinkOtp(cleanEmail, emailOtp.trim());
+      await reloadUser();
+      setVerifyingEmail(false);
+      setEmailOtpSent(false);
+      setEmailOtp('');
+      setProfileMsg(`Email verified and linked (${cleanEmail}). You can now also sign in with Email OTP.`);
+    } catch (err) {
+      setError(displayQuickyError(err));
+    } finally {
+      setEmailBusy(false);
     }
   };
 
@@ -404,15 +505,52 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
             </div>
 
             <div className="q-field">
-              <label className="q-field-label" htmlFor="onboard-photo">Profile Photo URL (optional)</label>
-              <input
-                id="onboard-photo"
-                className="q-input"
-                type="url"
-                value={profilePhotoUrl}
-                onChange={(e) => setProfilePhotoUrl(e.target.value)}
-                placeholder="https://example.com/photo.jpg"
-              />
+              <label className="q-field-label">Profile Photo (optional)</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <div className="q-profile-avatar" style={{ width: 52, height: 52, flexShrink: 0 }}>
+                  {profilePhotoUrl ? (
+                    <img src={profilePhotoUrl} alt="Profile preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    (profileName || user.name || 'Q').slice(0, 1).toUpperCase()
+                  )}
+                </div>
+                <input
+                  ref={onboardingPhotoInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={async (e: ChangeEvent<HTMLInputElement>) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setError('');
+                    try {
+                      setProfilePhotoUrl(await compressProfilePhoto(file));
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Unable to upload photo.');
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="q-btn q-btn-secondary q-btn-sm"
+                  onClick={() => onboardingPhotoInputRef.current?.click()}
+                >
+                  <Camera size={14} />
+                  <span>{profilePhotoUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                </button>
+                {profilePhotoUrl && (
+                  <button
+                    type="button"
+                    className="q-btn q-btn-ghost q-btn-sm"
+                    style={{ color: 'var(--q-error)' }}
+                    onClick={() => setProfilePhotoUrl('')}
+                  >
+                    <Trash2 size={14} />
+                    <span>Remove</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <button type="submit" className="q-btn q-btn-primary q-btn-lg q-btn-full" disabled={savingProfile}>
@@ -438,9 +576,9 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
   const initials = (user.name || user.email || 'Q').slice(0, 1).toUpperCase();
   const defaultAddr = addresses.find((a) => a.isDefault) ?? addresses[0];
   const recentOrderItemCount = recentOrder?.items?.reduce((sum, item) => sum + (item.quantity || 1), 0) ?? 0;
-  const recentOrderTitle = recentOrder?.items?.[0]?.productName || recentOrder?.orderReference || 'Recent Order';
+  const recentOrderTitle = 'My Orders';
   const recentOrderSubtitle = recentOrder
-    ? `Total: ${formatINR(recentOrder.totalPaise)} • ${String(recentOrderItemCount || 1).padStart(2, '0')} ${recentOrderItemCount === 1 ? 'item' : 'items'}${recentOrder.fulfilmentStatus ? `, ${recentOrder.fulfilmentStatus.replace(/_/g, ' ')}` : ''}`
+    ? `${recentOrder.items?.[0]?.productName || recentOrder.orderReference} • ${formatINR(recentOrder.totalPaise)} • ${String(recentOrderItemCount || 1).padStart(2, '0')} ${recentOrderItemCount === 1 ? 'item' : 'items'}${recentOrder.fulfilmentStatus ? `, ${recentOrder.fulfilmentStatus.replace(/_/g, ' ')}` : ''}`
     : 'No orders placed yet';
 
   const bankSummary = existingBank
@@ -475,13 +613,22 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
           {/* Avatar + Name + Phone + Verified User pill */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', minWidth: 0 }}>
-              <div className="q-profile-avatar">
-                {user.profilePhotoUrl ? (
-                  <img src={user.profilePhotoUrl} alt={user.name || 'Profile'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                ) : (
-                  initials
-                )}
-              </div>
+              {user.profilePhotoUrl ? (
+                <button
+                  type="button"
+                  className="q-profile-avatar"
+                  aria-label="View profile photo"
+                  title="Tap to view larger photo"
+                  onClick={() => setPhotoPreviewOpen(true)}
+                  style={{ padding: 0, cursor: 'zoom-in', flexShrink: 0 }}
+                >
+                  <img src={user.profilePhotoUrl} alt={user.name || 'Profile'} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                </button>
+              ) : (
+                <div className="q-profile-avatar">
+                  {initials}
+                </div>
+              )}
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                   <strong style={{ fontSize: '1.05rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -532,7 +679,28 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
                   />
                 </div>
                 <div className="q-field">
-                  <label className="q-field-label" htmlFor="edit-profile-email">Email Address *</label>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+                    <label className="q-field-label" htmlFor="edit-profile-email">Email Address *</label>
+                    {user.emailVerified && user.email?.toLowerCase() === profileEmail.trim().toLowerCase() ? (
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--q-success)' }}>
+                        Verified
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="q-btn q-btn-ghost q-btn-sm"
+                        style={{ padding: '0.1rem 0.35rem', fontSize: '0.72rem', color: 'var(--q-purple)', fontWeight: 700 }}
+                        onClick={() => {
+                          setVerifyingEmail((v) => !v);
+                          setEmailOtpSent(false);
+                          setEmailOtp('');
+                          setEmailMsg('');
+                        }}
+                      >
+                        {verifyingEmail ? 'Close Email OTP' : 'Verify with OTP'}
+                      </button>
+                    )}
+                  </div>
                   <input
                     id="edit-profile-email"
                     className="q-profile-compact-input"
@@ -571,15 +739,52 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
                 </div>
               </div>
               <div className="q-field">
-                <label className="q-field-label" htmlFor="edit-profile-photo">Profile Photo URL (optional)</label>
-                <input
-                  id="edit-profile-photo"
-                  className="q-profile-compact-input"
-                  type="url"
-                  value={profilePhotoUrl}
-                  onChange={(e) => setProfilePhotoUrl(e.target.value)}
-                  placeholder="https://example.com/photo.jpg"
-                />
+                <label className="q-field-label">Profile Photo (optional)</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', flexWrap: 'wrap' }}>
+                  <div className="q-profile-avatar" style={{ width: 44, height: 44, flexShrink: 0, fontSize: '0.95rem' }}>
+                    {profilePhotoUrl ? (
+                      <img src={profilePhotoUrl} alt="Profile preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      initials
+                    )}
+                  </div>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={async (e: ChangeEvent<HTMLInputElement>) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setError('');
+                      try {
+                        setProfilePhotoUrl(await compressProfilePhoto(file));
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Unable to upload photo.');
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="q-btn q-btn-secondary q-btn-sm"
+                    onClick={() => photoInputRef.current?.click()}
+                  >
+                    <Camera size={14} />
+                    <span>{profilePhotoUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                  </button>
+                  {profilePhotoUrl && (
+                    <button
+                      type="button"
+                      className="q-btn q-btn-ghost q-btn-sm"
+                      style={{ color: 'var(--q-error)' }}
+                      onClick={() => setProfilePhotoUrl('')}
+                    >
+                      <Trash2 size={14} />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
                 <button type="submit" className="q-btn q-btn-primary q-btn-sm" disabled={savingProfile}>
@@ -603,6 +808,47 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
                   </button>
                 )}
               </div>
+            </form>
+          )}
+
+          {verifyingEmail && (
+            <form
+              onSubmit={(e) => void handleConfirmEmailVerify(e)}
+              style={{ display: 'grid', gap: '0.6rem', padding: '0.8rem', borderRadius: 12, background: 'var(--q-surface-muted)', border: '1px solid var(--q-border)' }}
+            >
+              <strong style={{ fontSize: '0.82rem' }}>Verify &amp; Link Email Address (Enables Email OTP Sign-In)</strong>
+              {emailMsg && <span style={{ fontSize: '0.76rem', color: 'var(--q-success)' }}>{emailMsg}</span>}
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  className="q-profile-compact-input"
+                  style={{ flex: 1, minWidth: 180 }}
+                  type="email"
+                  placeholder="name@example.com"
+                  value={profileEmail}
+                  onChange={(e) => setProfileEmail(e.target.value)}
+                  required
+                />
+                <button type="button" className="q-btn q-btn-secondary q-btn-sm" disabled={emailBusy} onClick={() => void handleSendEmailVerifyOtp()}>
+                  {emailOtpSent ? 'Resend OTP' : 'Send OTP'}
+                </button>
+              </div>
+              {emailOtpSent && (
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <input
+                    className="q-profile-compact-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="Enter 6-digit email OTP"
+                    value={emailOtp}
+                    onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, ''))}
+                    required
+                  />
+                  <button type="submit" className="q-btn q-btn-primary q-btn-sm" disabled={emailBusy}>
+                    {emailBusy ? 'Verifying…' : 'Verify & Link'}
+                  </button>
+                </div>
+              )}
             </form>
           )}
 
@@ -924,43 +1170,66 @@ export function QuickyProfilePage({ forceOnboarding = false }: { forceOnboarding
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Manage Delivery Addresses"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1000,
-            background: 'rgba(14, 10, 27, 0.65)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-          }}
+          aria-label="Add a New Delivery Address"
+          className="q-modal-backdrop"
           onClick={() => setAddressModalOpen(false)}
         >
-          <div
-            className="q-card"
-            style={{ width: '100%', maxWidth: 680, maxHeight: '88vh', overflowY: 'auto', padding: '1.35rem' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-              <h2 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800 }}>Manage Delivery Addresses</h2>
-              <button
-                type="button"
-                aria-label="Close address manager"
-                onClick={() => setAddressModalOpen(false)}
-                style={{ border: 'none', background: 'transparent', color: 'var(--q-text-muted)', cursor: 'pointer', padding: 4 }}
-              >
-                <X size={18} />
-              </button>
-            </div>
+          <div className="q-modal-panel" onClick={(e) => e.stopPropagation()}>
             <AddressBook
               addresses={addresses}
               serviceLocalities={serviceArea?.serviceableLocalities ?? []}
               customerName={user.name || ''}
               customerPhone={user.phoneE164 || user.phone || ''}
+              initialMode="add"
+              embeddedInModal
+              onCloseModal={() => setAddressModalOpen(false)}
               onChanged={async () => {
                 const updated = await api.addresses();
                 setAddresses(updated);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Enlarged Profile Photo Lightbox */}
+      {photoPreviewOpen && user.profilePhotoUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Profile Photo Preview"
+          className="q-modal-backdrop"
+          onClick={() => setPhotoPreviewOpen(false)}
+        >
+          <div
+            className="q-modal-panel"
+            style={{ maxWidth: 460, padding: '1rem 1.1rem', textAlign: 'center' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.75rem' }}>
+              <strong style={{ fontSize: '0.95rem', color: 'var(--q-text-heading)' }}>
+                {user.name || 'Profile Photo'}
+              </strong>
+              <button
+                type="button"
+                aria-label="Close photo preview"
+                onClick={() => setPhotoPreviewOpen(false)}
+                className="q-addr-icon-btn"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <img
+              src={user.profilePhotoUrl}
+              alt={user.name || 'Profile photo'}
+              style={{
+                width: '100%',
+                maxHeight: '70vh',
+                objectFit: 'contain',
+                borderRadius: 14,
+                display: 'block',
+                margin: '0 auto',
+                background: '#0F0B1D',
               }}
             />
           </div>

@@ -27,7 +27,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).catch(5000).default(5000),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).catch(1).default(1),
   MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//, 'Set MONGODB_URI in backend/.env.'),
-  CLIENT_ORIGINS: z.string().default('http://localhost:5173,https://esakhi-six.vercel.app'),
+  CLIENT_ORIGINS: z.string().default('http://localhost:5173'),
   GEOCODER_BASE_URL: z.string().url().catch('https://photon.komoot.io').default('https://photon.komoot.io'),
   JWT_ACCESS_SECRET: z.string().regex(/^[a-fA-F0-9]{128}$/, 'Use 64 random bytes encoded as 128 hex characters.'),
   JWT_REFRESH_SECRET: z.string().regex(/^[a-fA-F0-9]{128}$/, 'Use a different 64 random bytes encoded as 128 hex characters.'),
@@ -66,7 +66,7 @@ for (const origin of configuredCorsOrigins) {
   }
 }
 if (corsOrigins.length === 0) {
-  corsOrigins.push('https://esakhi-six.vercel.app', 'http://localhost:5173');
+  corsOrigins.push('http://localhost:5173');
 }
 
 // Never fail startup on OTP settings: fall back to the development provider unless MSG91 is fully configured.

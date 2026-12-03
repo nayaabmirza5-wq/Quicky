@@ -156,6 +156,32 @@ export const createOrderController: RequestHandler = async (req, res) => {
   sendData(res, { order: toCustomerOrder({ ...order.toObject(), sellerPickup }), paymentInstructions }, created ? 201 : 200);
 };
 
+async function attachOrderItemMedia<T extends { items?: Array<Record<string, unknown>> }>(order: T): Promise<T> {
+  const items = order.items;
+  if (!Array.isArray(items) || items.length === 0) return order;
+  const productIds = [
+    ...new Set(
+      items
+        .map((it) => (it.productId ? String(it.productId) : ''))
+        .filter((id) => mongoose.Types.ObjectId.isValid(id)),
+    ),
+  ];
+  if (productIds.length === 0) return order;
+  const products = await Product.find({ _id: { $in: productIds } }).select('imageUrls slug').lean();
+  const productMap = new Map(products.map((p) => [String(p._id), p]));
+  return {
+    ...order,
+    items: items.map((it) => {
+      const prod = it.productId ? productMap.get(String(it.productId)) : undefined;
+      return {
+        ...it,
+        imageUrl: (typeof it.imageUrl === 'string' && it.imageUrl) ? it.imageUrl : (prod?.imageUrls?.[0] ?? null),
+        slug: (typeof it.slug === 'string' && it.slug) ? it.slug : (prod?.slug ?? null),
+      };
+    }),
+  };
+}
+
 export const listMyOrders: RequestHandler = async (req, res) => {
   const query = orderPaginationQuerySchema.parse(req.query);
   const customerId = authenticatedUserId(req);
@@ -165,8 +191,11 @@ export const listMyOrders: RequestHandler = async (req, res) => {
     Order.countDocuments({ customerId }),
   ]);
   const enriched = await Promise.all(orders.map(async (order) => {
-    const sellerPickup = await resolveOrderSellerPickup(order);
-    return toCustomerOrder({ ...order, sellerPickup });
+    const [sellerPickup, withMedia] = await Promise.all([
+      resolveOrderSellerPickup(order),
+      attachOrderItemMedia(order as unknown as { items?: Array<Record<string, unknown>> }),
+    ]);
+    return toCustomerOrder({ ...withMedia, sellerPickup });
   }));
   sendPage(res, enriched, query.page, query.limit, total);
 };
@@ -176,14 +205,15 @@ export const getMyOrder: RequestHandler = async (req, res) => {
   const order = await Order.findOne({ _id: id, customerId: authenticatedUserId(req) })
     .select('-internalNotes -paymentEvents -idempotencyKey -cancellationRequest.reviewedBy -cancellationRequest.adminNote').lean();
   if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found.');
-  const [settings, sellerPickup] = await Promise.all([
+  const [settings, sellerPickup, withMedia] = await Promise.all([
     order.fulfilmentMethod === 'pickup'
       ? Settings.findOne({ key: 'global' }).select('pickupInstructions').lean()
       : Promise.resolve(null),
     resolveOrderSellerPickup(order),
+    attachOrderItemMedia(order as unknown as { items?: Array<Record<string, unknown>> }),
   ]);
   sendData(res, {
-    ...toCustomerOrder({ ...order, sellerPickup }),
+    ...toCustomerOrder({ ...withMedia, sellerPickup }),
     ...(settings?.pickupInstructions ? { pickupInstructions: settings.pickupInstructions } : {}),
   });
 };
@@ -424,9 +454,9 @@ export const submitCustomerReturnRequest: RequestHandler = async (req, res) => {
     ? new Date(deliveredHistoryEntry.changedAt)
     : new Date(order.updatedAt ?? order.createdAt);
   const elapsedMs = Date.now() - deliveredAt.getTime();
-  const fourDaysMs = 4 * 24 * 60 * 60 * 1000;
+  const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
 
-  if (elapsedMs > fourDaysMs) {
+  if (elapsedMs > twoDaysMs) {
     throw new AppError(
       409,
       'RETURN_WINDOW_EXPIRED',
@@ -904,8 +934,29 @@ export const updatePartnerAvailability: RequestHandler = async (req, res) => {
   const partner = await User.findById(partnerId);
   if (!partner) throw new AppError(404, 'NOT_FOUND', 'Delivery partner profile not found.');
 
-  // Condition 2: Check unremitted cash before going offline
+  // Condition 1 & 2: Block going offline during active deliveries (keeps GPS live) or with unremitted cash
   if (input.isOnline === false || input.availabilityStatus === 'offline') {
+    const activeDeliveriesCount = await Order.countDocuments({
+      'deliveryPartner.userId': partnerId,
+      fulfilmentStatus: {
+        $in: [
+          'delivery_partner_assigned',
+          'out_for_pickup',
+          'picked_up',
+          'out_for_delivery',
+          'return_partner_assigned',
+          'return_picked_up',
+        ],
+      },
+    });
+    if (activeDeliveriesCount > 0) {
+      throw new AppError(
+        409,
+        'ACTIVE_DELIVERY_IN_PROGRESS',
+        `Cannot go offline while you have ${activeDeliveriesCount} active ${activeDeliveriesCount === 1 ? 'delivery' : 'deliveries'} in progress. Complete your delivery first so live GPS tracking stays active.`,
+      );
+    }
+
     const unrem = await Order.find({
       'deliveryPartner.userId': partnerId,
       fulfilmentStatus: { $in: ['delivered', 'completed'] },
@@ -1707,6 +1758,205 @@ export const broadcastPartnerOrderLocation: RequestHandler = async (req, res) =>
   });
 };
 
+export const unassignPartnerOrder: RequestHandler = async (req, res) => {
+  const { id } = orderIdParamsSchema.parse(req.params);
+  const { reason } = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+  const partnerId = authenticatedUserId(req);
+
+  const order = await Order.findOne({ _id: id, 'deliveryPartner.userId': partnerId });
+  if (!order) {
+    throw new AppError(404, 'NOT_FOUND', 'Order assignment not found for this delivery partner.');
+  }
+  if (!['delivery_partner_assigned', 'out_for_pickup'].includes(order.fulfilmentStatus)) {
+    throw new AppError(
+      409,
+      'UNASSIGN_NOT_ALLOWED',
+      'Orders can only be unassigned before pickup. For emergencies after pickup, use the Emergency button to alert City Admin.',
+    );
+  }
+
+  const now = new Date();
+  await Order.updateOne(
+    { _id: order._id },
+    {
+      $set: { fulfilmentStatus: 'ready_for_pickup' },
+      $unset: { deliveryPartner: 1 },
+      $push: {
+        statusHistory: {
+          status: 'ready_for_pickup',
+          changedBy: new mongoose.Types.ObjectId(partnerId),
+          note: `Partner unassigned before pickup${reason ? `: ${reason}` : ''}`,
+          changedAt: now,
+        },
+      },
+    },
+  );
+
+  await User.updateOne({ _id: partnerId }, { $set: { availabilityStatus: 'available' } });
+
+  await AuditLog.create({
+    actorId: partnerId,
+    action: 'delivery.partner_unassigned',
+    resourceType: 'order',
+    resourceId: String(order._id),
+    metadata: { orderReference: order.orderReference, reason: reason || 'Partner requested unassign' },
+  });
+
+  // Trigger automatic reassignment to another free, available, eligible partner
+  void autoAssignOrderById(String(order._id)).catch(() => {});
+
+  sendData(res, {
+    orderId: String(order._id),
+    orderReference: order.orderReference,
+    fulfilmentStatus: 'ready_for_pickup',
+    message: 'Assignment released and queued for automatic reassignment to another available partner.',
+  });
+};
+
+export const reportPartnerPickupFailure: RequestHandler = async (req, res) => {
+  const { id } = orderIdParamsSchema.parse(req.params);
+  const input = z.object({
+    reason: z.string().trim().min(3).max(400).default('Seller unable to hand over confirmed product.'),
+    affectedShopName: z.string().trim().max(160).optional(),
+    affectedProductName: z.string().trim().max(200).optional(),
+  }).parse(req.body ?? {});
+
+  const partnerId = authenticatedUserId(req);
+  const order = await Order.findOne({ _id: id, 'deliveryPartner.userId': partnerId });
+  if (!order) {
+    throw new AppError(404, 'NOT_FOUND', 'Order assignment not found for this delivery partner.');
+  }
+
+  // Idempotent: already cancelled due to pickup failure
+  if (order.fulfilmentStatus === 'cancelled') {
+    sendData(res, {
+      orderId: String(order._id),
+      orderReference: order.orderReference,
+      fulfilmentStatus: 'cancelled',
+      idempotent: true,
+      message: 'This order was already cancelled due to pickup verification failure.',
+    });
+    return;
+  }
+
+  if (!['delivery_partner_assigned', 'out_for_pickup'].includes(order.fulfilmentStatus)) {
+    throw new AppError(409, 'INVALID_STATUS_TRANSITION', 'Pickup verification failure can only be reported before pickup is completed.');
+  }
+
+  const now = new Date();
+  const isPrepaid = order.paymentStatus === 'confirmed' && order.paymentMethod !== 'cash';
+  const noteParts = [
+    `Pickup verification failed: ${input.reason}`,
+    input.affectedShopName ? `Shop: ${input.affectedShopName}` : '',
+    input.affectedProductName ? `Product: ${input.affectedProductName}` : '',
+  ].filter(Boolean);
+
+  await Order.updateOne(
+    { _id: order._id },
+    {
+      $set: {
+        fulfilmentStatus: 'cancelled',
+        ...(isPrepaid ? { paymentStatus: 'refund_pending' } : {}),
+      },
+      $push: {
+        statusHistory: {
+          status: 'cancelled',
+          changedBy: new mongoose.Types.ObjectId(partnerId),
+          note: noteParts.join(' · '),
+          changedAt: now,
+        },
+      },
+    },
+  );
+
+  await User.updateOne({ _id: partnerId }, { $set: { availabilityStatus: 'available' } });
+
+  await AuditLog.create({
+    actorId: partnerId,
+    action: 'delivery.pickup_verification_failed',
+    resourceType: 'order',
+    resourceId: String(order._id),
+    metadata: {
+      orderReference: order.orderReference,
+      reason: input.reason,
+      affectedShopName: input.affectedShopName,
+      affectedProductName: input.affectedProductName,
+      isPrepaid,
+      refundInitiated: isPrepaid,
+      partnerPayoutPaise: resolveOrderPartnerPayoutPaise(order.toObject()),
+    },
+  });
+
+  if (order.customerId) {
+    await CustomerNotification.create({
+      userId: order.customerId,
+      category: 'cancellation_refund',
+      title: `Order #${order.orderReference} Cancelled (Unable to Deliver)`,
+      body: isPrepaid
+        ? 'The seller was unable to hand over the confirmed product to our delivery partner. Your refund process has been initiated.'
+        : 'The seller was unable to hand over the confirmed product to our delivery partner. No payment will be collected for this cancelled order.',
+      orderId: order._id,
+      orderReference: order.orderReference,
+    }).catch(() => {});
+  }
+
+  sendData(res, {
+    orderId: String(order._id),
+    orderReference: order.orderReference,
+    fulfilmentStatus: 'cancelled',
+    refundInitiated: isPrepaid,
+    message: isPrepaid
+      ? 'Parent order cancelled due to pickup failure. Prepaid refund initiated and City Admin alerted.'
+      : 'Parent order cancelled due to pickup failure. No payment will be collected and City Admin alerted.',
+  });
+};
+
+export const reportPartnerEmergency: RequestHandler = async (req, res) => {
+  const { id } = orderIdParamsSchema.parse(req.params);
+  const { note } = z.object({ note: z.string().trim().min(3).max(400).default('Delivery partner triggered SOS emergency escalation.') }).parse(req.body ?? {});
+  const partnerId = authenticatedUserId(req);
+
+  const order = await Order.findOne({ _id: id, 'deliveryPartner.userId': partnerId });
+  if (!order) {
+    throw new AppError(404, 'NOT_FOUND', 'Order assignment not found for this delivery partner.');
+  }
+
+  const now = new Date();
+  await Order.updateOne(
+    { _id: order._id },
+    {
+      $push: {
+        statusHistory: {
+          status: order.fulfilmentStatus,
+          changedBy: new mongoose.Types.ObjectId(partnerId),
+          note: `[EMERGENCY ALERT] ${note}`,
+          changedAt: now,
+        },
+      },
+    },
+  );
+
+  await AuditLog.create({
+    actorId: partnerId,
+    action: 'delivery.emergency_alert',
+    resourceType: 'order',
+    resourceId: String(order._id),
+    metadata: {
+      orderReference: order.orderReference,
+      fulfilmentStatus: order.fulfilmentStatus,
+      note,
+      reportedAt: now.toISOString(),
+    },
+  });
+
+  sendData(res, {
+    orderId: String(order._id),
+    orderReference: order.orderReference,
+    escalatedAt: now.toISOString(),
+    message: 'Emergency alert sent to City Admin Dashboard. Please call City Admin immediately.',
+  });
+};
+
 export const reviewPayment: RequestHandler = async (req, res) => {
   const { id } = orderIdParamsSchema.parse(req.params);
   const input = paymentReviewSchema.parse(req.body);
@@ -1837,6 +2087,7 @@ function escapeRegex(value: string): string {
 
 function toCustomerOrder(order: object): Record<string, unknown> {
   const customerOrder = { ...order } as Record<string, unknown>;
+  delete customerOrder.deliveryOtp;
   delete customerOrder.internalNotes;
   delete customerOrder.paymentEvents;
   delete customerOrder.idempotencyKey;

@@ -52,7 +52,7 @@ async function reserveItem(
   item: Checkout['items'][number],
   actorId: string,
   session: ClientSession,
-): Promise<{ productName: string; sellerId: string | null; unitPricePaise: number; variantAttributes: Map<string, string>; sku?: string; hsnCode?: string; gstRate?: number }> {
+): Promise<{ productName: string; imageUrl?: string; sellerId: string | null; unitPricePaise: number; variantAttributes: Map<string, string>; sku?: string; hsnCode?: string; gstRate?: number }> {
   const product = await Product.findOne({
     _id: item.productId,
     isActive: true,
@@ -90,8 +90,10 @@ async function reserveItem(
       actorId,
     }], { session });
     const resolvedSku = variant.sku || product.masterSku || undefined;
+    const primaryImageUrl = product.imageUrls?.[0] || undefined;
     return {
       productName: product.name,
+      ...(primaryImageUrl ? { imageUrl: primaryImageUrl } : {}),
       sellerId: product.sellerId ? product.sellerId.toString() : null,
       unitPricePaise: product.pricePaise,
       variantAttributes: variant.attributes,
@@ -114,8 +116,10 @@ async function reserveItem(
     reason: 'Order stock reservation',
     actorId,
   }], { session });
+  const primaryImageUrl = product.imageUrls?.[0] || undefined;
   return {
     productName: product.name,
+    ...(primaryImageUrl ? { imageUrl: primaryImageUrl } : {}),
     sellerId: product.sellerId ? product.sellerId.toString() : null,
     unitPricePaise: product.pricePaise,
     variantAttributes: new Map(),
@@ -140,19 +144,24 @@ export async function createOrder(actorId: string, input: Checkout): Promise<{ o
       if (!customer || customer.status !== 'active') {
         throw new AppError(403, 'ACCOUNT_DISABLED', 'This account is unavailable.');
       }
+      const resolvedCustomerPhone = (customer.phoneE164 || customer.phone || '').trim();
       if (customer.role === 'customer') {
         const trimmedName = (customer.name || '').trim();
         const hasRealName = Boolean(trimmedName && !/^User \d{4}$/.test(trimmedName));
         const hasValidEmail = Boolean(customer.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email.trim()));
-        if (!hasRealName || !customer.phoneE164 || !hasValidEmail) {
+        const missing: string[] = [];
+        if (!hasRealName) missing.push('full name');
+        if (!resolvedCustomerPhone) missing.push('verified mobile number');
+        if (!hasValidEmail) missing.push('email address');
+        if (missing.length > 0) {
           throw new AppError(
             409,
             'PROFILE_INCOMPLETE',
-            'Please complete your mandatory profile details (full name, verified mobile number, and email address) before purchasing.',
+            `Please complete your mandatory profile details (${missing.join(', ')}) before purchasing.`,
           );
         }
       }
-      if (customer.phoneE164 !== input.customerPhone) {
+      if (resolvedCustomerPhone !== input.customerPhone) {
         throw new AppError(400, 'PHONE_MISMATCH', 'The order contact must match the verified account phone number.');
       }
       if (input.fulfilmentMethod === 'pickup' && !settings.pickupEnabled) {
@@ -192,6 +201,7 @@ export async function createOrder(actorId: string, input: Checkout): Promise<{ o
         variantId?: string;
         sku?: string;
         productName: string;
+        imageUrl?: string;
         variantAttributes: Map<string, string>;
         unitPricePaise: number;
         quantity: number;
@@ -221,6 +231,7 @@ export async function createOrder(actorId: string, input: Checkout): Promise<{ o
           ...(item.variantId ? { variantId: item.variantId } : {}),
           ...(reserved.sku ? { sku: reserved.sku } : {}),
           productName: reserved.productName,
+          ...(reserved.imageUrl ? { imageUrl: reserved.imageUrl } : {}),
           variantAttributes: reserved.variantAttributes,
           unitPricePaise: reserved.unitPricePaise,
           quantity: item.quantity,

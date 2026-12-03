@@ -11,6 +11,7 @@ import {
   listSavedAddressesController,
   listSavedProductsController,
   meController,
+  requestEmailLinkOtpController,
   reverseAddressController,
   refreshController,
   requestOtpController,
@@ -21,6 +22,7 @@ import {
   updateNotificationPrefsController,
   updateProfileController,
   updateSavedAddressController,
+  verifyEmailLinkOtpController,
   verifyOtpController,
 } from './auth.controller.js';
 import { requireAuth } from '../../middleware/requireAuth.js';
@@ -75,6 +77,8 @@ authRoutes.post('/logout', logoutController);
 authRoutes.get('/me', requireAuth, meController);
 authRoutes.patch('/me', requireAuth, updateProfileController);
 authRoutes.post('/me/phone/verify-change', requireAuth, otpLimiter, changePhoneController);
+authRoutes.post('/me/email/request-otp', requireAuth, otpLimiter, requestEmailLinkOtpController);
+authRoutes.post('/me/email/verify-link', requireAuth, otpLimiter, verifyEmailLinkOtpController);
 authRoutes.get('/me/notifications/prefs', requireAuth, getNotificationPrefsController);
 authRoutes.patch('/me/notifications/prefs', requireAuth, updateNotificationPrefsController);
 authRoutes.get('/me/saved-products', requireAuth, listSavedProductsController);
