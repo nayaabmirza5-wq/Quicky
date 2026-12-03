@@ -20,6 +20,8 @@ import { ServiceZoneChangeRequest } from './serviceZoneChangeRequest.model.js';
 import { DeliveryPartnerApplication } from './deliveryPartnerApplication.model.js';
 import { SupportTicket } from '../support/supportTicket.model.js';
 import { PayoutRecord } from '../superAdmin/payoutRecord.model.js';
+import { DailyClosingReport } from './dailyClosingReport.model.js';
+import { buildDistrictOrderScope } from './cityAdminActivity.controller.js';
 
 const orderQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -31,9 +33,15 @@ const orderQuerySchema = z.object({
   unassignedOnly: z.enum(['true', 'false']).optional(),
   sellerId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   deliveryPartnerId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
-  from: z.iso.datetime({ offset: true }).optional(),
-  to: z.iso.datetime({ offset: true }).optional(),
+  from: z.string().trim().optional(),
+  to: z.string().trim().optional(),
 }).strict().superRefine((query, context) => {
+  if (query.from && Number.isNaN(new Date(query.from).getTime())) {
+    context.addIssue({ code: 'custom', path: ['from'], message: 'Invalid `from` date.' });
+  }
+  if (query.to && Number.isNaN(new Date(query.to).getTime())) {
+    context.addIssue({ code: 'custom', path: ['to'], message: 'Invalid `to` date.' });
+  }
   if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
     context.addIssue({ code: 'custom', path: ['from'], message: '`from` must be earlier than or equal to `to`.' });
   }
@@ -85,15 +93,17 @@ function cityFilter(city: string): RegExp {
 
 export const getCityAdminDashboard: RequestHandler = async (req, res) => {
   const city = cityScope(req);
-  const scope = { 'address.city': cityFilter(city) };
+  const { scopeFilter: scope, sellerIds, sellerShopNames } = await buildDistrictOrderScope(city);
   const today = startOfCityDay();
   const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
   const chartStart = new Date(today);
   chartStart.setUTCDate(chartStart.getUTCDate() - 6);
   const [
     todayOrders,
+    totalOrders,
     awaitingAssignment,
     sellerApplicationsToReview,
+    pendingProductApprovals,
     outForDelivery,
     deliveredToday,
     ordersNeedingAction,
@@ -106,45 +116,67 @@ export const getCityAdminDashboard: RequestHandler = async (req, res) => {
     activePartnersCount,
     partnerApplicationsCount,
     openSupportTicketsCount,
+    waitingForAllSellersCount,
   ] = await Promise.all([
-    Order.countDocuments({ ...scope, createdAt: { $gte: today, $lt: tomorrow } }),
+    Order.countDocuments({ $and: [scope, { createdAt: { $gte: today, $lt: tomorrow } }] }),
+    Order.countDocuments(scope),
     Order.countDocuments({
-      ...scope,
-      fulfilmentMethod: 'delivery',
-      fulfilmentStatus: { $in: ['ready_for_pickup', 'delivery_failed'] },
-      'deliveryPartner.name': { $exists: false },
+      $and: [
+        scope,
+        {
+          fulfilmentMethod: 'delivery',
+          fulfilmentStatus: { $in: ['ready_for_pickup', 'delivery_failed'] },
+          'deliveryPartner.name': { $exists: false },
+        },
+      ],
     }),
     SellerApplication.countDocuments({ city: cityFilter(city), status: 'pending' }),
-    Order.countDocuments({ ...scope, fulfilmentStatus: { $in: ['out_for_pickup', 'picked_up', 'out_for_delivery', 'return_picked_up'] } }),
+    Product.countDocuments({
+      ...(sellerIds.length > 0 ? { sellerId: { $in: sellerIds } } : {}),
+      isArchived: false,
+      approvalStatus: 'pending',
+    }),
+    Order.countDocuments({ $and: [scope, { fulfilmentStatus: { $in: ['out_for_pickup', 'picked_up', 'out_for_delivery', 'return_picked_up'] } }] }),
     Order.aggregate([
-      { $match: { ...scope, fulfilmentStatus: { $in: ['delivered', 'completed'] } } },
-      { $project: { currentStatus: { $arrayElemAt: ['$statusHistory', -1] } } },
-      { $match: { 'currentStatus.changedAt': { $gte: today, $lt: tomorrow } } },
+      { $match: { $and: [scope, { fulfilmentStatus: { $in: ['delivered', 'completed'] } }] } },
+      { $project: { currentStatus: { $arrayElemAt: ['$statusHistory', -1] }, updatedAt: 1 } },
+      {
+        $match: {
+          $or: [
+            { 'currentStatus.changedAt': { $gte: today, $lt: tomorrow } },
+            { updatedAt: { $gte: today, $lt: tomorrow } },
+          ],
+        },
+      },
       { $count: 'total' },
     ]),
     Order.countDocuments({
-      ...scope,
-      fulfilmentStatus: {
-        $in: [
-          'placed',
-          'order_confirmed',
-          'accepted',
-          'preparing',
-          'ready_for_pickup',
-          'return_requested',
-          'return_accepted',
-          'return_delivered_to_seller',
-        ],
-      },
+      $and: [
+        scope,
+        {
+          fulfilmentStatus: {
+            $in: [
+              'placed',
+              'order_confirmed',
+              'accepted',
+              'preparing',
+              'ready_for_pickup',
+              'return_requested',
+              'return_accepted',
+              'return_delivered_to_seller',
+            ],
+          },
+        },
+      ],
     }),
-    Order.countDocuments({ ...scope, paymentStatus: 'pending_verification' }),
+    Order.countDocuments({ $and: [scope, { paymentStatus: 'pending_verification' }] }),
     Order.aggregate([
-      { $match: { ...scope } },
+      { $match: scope },
       { $group: { _id: '$fulfilmentStatus', count: { $sum: 1 } } },
       { $sort: { _id: 1 } },
     ]),
     Order.aggregate([
-      { $match: { ...scope, createdAt: { $gte: chartStart, $lt: tomorrow } } },
+      { $match: { $and: [scope, { createdAt: { $gte: chartStart, $lt: tomorrow } }] } },
       {
         $group: {
           _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: cityTimeZone } },
@@ -155,23 +187,37 @@ export const getCityAdminDashboard: RequestHandler = async (req, res) => {
     ]),
     Order.find(scope)
       .sort({ createdAt: -1 })
-      .limit(10)
-      .select('orderReference customerName customerPhoneE164 items.productId items.sellerId items.productName items.quantity subtotalPaise deliveryFeePaise totalPaise paymentMethod paymentStatus fulfilmentMethod fulfilmentStatus deliveryPartner.userId deliveryPartner.name deliveryPartner.phoneE164 deliveryPartner.distanceKm deliveryPartner.assignedAt address sellerPickup preDispatchInspection returnRequest statusHistory deliveryStatus deliveryExceptions adminResolution doorstepPayment createdAt')
+      .limit(12)
+      .select('orderReference customerName customerPhoneE164 items subtotalPaise deliveryFeePaise totalPaise paymentMethod paymentStatus fulfilmentMethod fulfilmentStatus deliveryPartner address sellerPickup subOrders pickupStops preDispatchInspection returnRequest statusHistory deliveryStatus deliveryExceptions adminResolution doorstepPayment createdAt')
       .lean(),
     Order.find({
-      ...scope,
-      fulfilmentMethod: 'delivery',
-      fulfilmentStatus: { $in: ['ready_for_pickup', 'delivery_failed'] },
-      'deliveryPartner.name': { $exists: false },
+      $and: [
+        scope,
+        {
+          fulfilmentMethod: 'delivery',
+          fulfilmentStatus: { $in: ['ready_for_pickup', 'delivery_failed'] },
+          'deliveryPartner.name': { $exists: false },
+        },
+      ],
     })
       .sort({ createdAt: -1 })
       .limit(10)
-      .select('orderReference address.locality fulfilmentStatus createdAt')
+      .select('orderReference address.locality fulfilmentStatus subOrders createdAt')
       .lean(),
     findCitySellers(city),
     User.countDocuments({ role: 'delivery_partner', assignedCity: cityFilter(city), status: 'active' }),
     DeliveryPartnerApplication.countDocuments({ city: cityFilter(city), status: 'pending' }),
     SupportTicket.countDocuments({ city: cityFilter(city), status: { $in: ['open', 'under_review'] } }),
+    Order.countDocuments({
+      $and: [
+        scope,
+        {
+          fulfilmentStatus: { $in: ['placed', 'order_confirmed', 'accepted', 'preparing'] },
+          'subOrders.1': { $exists: true },
+          'subOrders.prepStatus': 'ready_for_pickup',
+        },
+      ],
+    }),
   ]);
   const dailyCounts = new Map(dailyOrders.map(({ _id, count }) => [_id, count]));
   const ordersOverTime = Array.from({ length: 7 }, (_, index) => {
@@ -190,8 +236,16 @@ export const getCityAdminDashboard: RequestHandler = async (req, res) => {
     })
     .slice(0, 5);
 
+  const statusCountMap = new Map(ordersByStatus.map(({ _id, count }) => [String(_id), Number(count) || 0]));
+  const sumStatuses = (...keys: string[]) => keys.reduce((acc, k) => acc + (statusCountMap.get(k) || 0), 0);
+
   const citySellers = (citySellersResult as any[]) || [];
-  const sellerNames = new Map(citySellers.map((seller) => [String(seller._id), seller.name || seller.phoneE164 || 'Seller']));
+  const sellerNames = new Map<string, string>(sellerShopNames);
+  for (const seller of citySellers) {
+    const sid = String(seller._id);
+    if (!sellerNames.has(sid)) sellerNames.set(sid, seller.name || seller.phoneE164 || 'Seller');
+  }
+
   const enrichedRecentOrders = await Promise.all(
     recentOrders.map(async (order) => {
       const sellerPickup = await resolveOrderSellerPickup(order);
@@ -211,11 +265,23 @@ export const getCityAdminDashboard: RequestHandler = async (req, res) => {
     generatedAt: new Date().toISOString(),
     metrics: {
       todayOrders,
+      totalOrders,
       awaitingAssignment,
-      totalSellers: (citySellersResult as any[])?.length || 0,
-      sellerApplicationsToReview: (citySellersResult as any[])?.length || 0,
+      totalSellers: citySellers.length,
+      sellerApplicationsToReview,
+      pendingProductApprovals,
+      pendingSellerConfirmation: sumStatuses('placed', 'order_confirmed'),
+      ordersPreparing: sumStatuses('accepted', 'preparing'),
+      waitingForAllSellers: waitingForAllSellersCount,
+      allSellersReady: sumStatuses('ready_for_pickup'),
+      partnerAssigned: sumStatuses('delivery_partner_assigned'),
       outForDelivery,
       deliveredToday: deliveredToday[0]?.total ?? 0,
+      deliveredTotal: sumStatuses('delivered', 'completed'),
+      cancelledOrders: sumStatuses('cancelled'),
+      failedOrders: sumStatuses('delivery_failed'),
+      pendingReturnRequests: sumStatuses('return_requested', 'return_accepted', 'return_partner_assigned', 'return_picked_up', 'return_delivered_to_seller'),
+      pendingRefundApprovals: sumStatuses('ready_for_refund'),
       ordersNeedingAction,
       paymentsToReview,
       activeDeliveryPartners: activePartnersCount,
@@ -442,14 +508,60 @@ async function findCitySellers(city: string) {
 const createCityAdminSellerSchema = z.object({
   name: z.string().trim().min(2).max(100),
   phone: z.string().trim().transform((val) => val.startsWith('+') ? val : `+91${val}`).pipe(z.string().regex(/^\+91[6-9]\d{9}$/, 'Must be a valid 10-digit Indian mobile number.')),
+  email: z.string().trim().email().optional(),
   shgName: z.string().trim().max(100).optional(),
   category: z.string().trim().max(100).optional(),
   address: z.string().trim().max(250).optional(),
+  taxDetails: z.object({
+    hasGst: z.boolean().optional(),
+    gstin: z.string().trim().max(30).optional(),
+    hasEnrolmentId: z.boolean().optional(),
+    enrolmentId: z.string().trim().max(30).optional(),
+    panNumber: z.string().trim().max(20).optional(),
+    businessName: z.string().trim().max(120).optional(),
+    email: z.string().trim().max(120).optional(),
+  }).optional(),
+  pickupAddress: z.object({
+    addressType: z.enum(['shop', 'warehouse', 'home']).optional(),
+    streetAddress: z.string().trim().max(250).optional(),
+    locality: z.string().trim().max(120).optional(),
+    city: z.string().trim().max(80).optional(),
+    state: z.string().trim().max(80).optional(),
+    pincode: z.string().trim().max(12).optional(),
+    landmark: z.string().trim().max(150).optional(),
+    latitude: z.number().optional(),
+    longitude: z.number().optional(),
+  }).optional(),
+  bankDetails: z.object({
+    accountHolderName: z.string().trim().max(120).optional(),
+    bankName: z.string().trim().max(120).optional(),
+    accountNumber: z.string().trim().max(40).optional(),
+    ifscCode: z.string().trim().max(20).optional(),
+    accountType: z.enum(['SAVINGS', 'CURRENT']).optional(),
+  }).optional(),
+  supplierDetails: z.object({
+    shgName: z.string().trim().max(120).optional(),
+    storeDisplayName: z.string().trim().max(120).optional(),
+    storeDescription: z.string().trim().max(600).optional(),
+    shgLeaderName: z.string().trim().max(120).optional(),
+    numberOfMembers: z.number().int().min(1).max(500).optional(),
+    category: z.string().trim().max(60).optional(),
+    isFoodSeller: z.boolean().optional(),
+    fssaiNumber: z.string().trim().max(30).optional(),
+    district: z.string().trim().max(80).optional(),
+  }).optional(),
+  operatingHours: z.object({
+    openTime: z.string().trim().max(10).optional(),
+    closeTime: z.string().trim().max(10).optional(),
+    weeklyOffDays: z.array(z.string().trim().max(20)).optional(),
+    isClosedOverride: z.boolean().optional(),
+  }).optional(),
 }).strict();
 
 export const createCityAdminSeller: RequestHandler = async (req, res) => {
   const city = cityScope(req);
-  const { name, phone, shgName, category, address } = createCityAdminSellerSchema.parse(req.body);
+  const parsed = createCityAdminSellerSchema.parse(req.body);
+  const { name, phone, email, shgName, category, address, taxDetails, pickupAddress, bankDetails, supplierDetails, operatingHours } = parsed;
   const actorId = authenticatedUserId(req);
 
   const session = await mongoose.startSession();
@@ -467,54 +579,73 @@ export const createCityAdminSeller: RequestHandler = async (req, res) => {
         throw new AppError(409, 'CITY_ASSIGNMENT_CONFLICT', 'This seller account is already assigned to another city.');
       }
 
+      const sellerEmail = email || taxDetails?.email;
       const user = await User.findOneAndUpdate(
         { phoneE164: phone },
         {
-          $set: { role: 'seller', status: 'active', assignedCity: city },
+          $set: {
+            role: 'seller',
+            status: 'active',
+            assignedCity: city,
+            ...(sellerEmail ? { email: sellerEmail } : {}),
+          },
           $setOnInsert: { phoneE164: phone, name },
         },
         { upsert: true, new: true, session, runValidators: true, setDefaultsOnInsert: true },
       );
       if (!user) throw new AppError(500, 'INTERNAL_ERROR', 'The seller account could not be provisioned.');
 
-      const sellerDisplayName = shgName || name;
+      const sellerDisplayName = supplierDetails?.storeDisplayName || supplierDetails?.shgName || shgName || name;
+      const resolvedAddress = pickupAddress?.streetAddress || address || 'Main Market Hub';
       await Seller.findOneAndUpdate(
         { userId: user._id },
         {
-          $setOnInsert: {
-            userId: user._id,
+          $set: {
             status: 'ACTIVE',
-            stepCompleted: 4,
+            stepCompleted: 5,
             isOnboardingComplete: true,
             taxDetails: {
-              hasGst: false,
-              panNumber: 'ABCDE1234F',
-              businessName: sellerDisplayName,
-              email: user.email || 'seller@quicky.org',
+              hasGst: taxDetails?.hasGst ?? false,
+              ...(taxDetails?.gstin ? { gstin: taxDetails.gstin } : {}),
+              ...(taxDetails?.hasEnrolmentId ? { hasEnrolmentId: taxDetails.hasEnrolmentId } : {}),
+              ...(taxDetails?.enrolmentId ? { enrolmentId: taxDetails.enrolmentId } : {}),
+              panNumber: taxDetails?.panNumber || 'ABCDE1234F',
+              businessName: taxDetails?.businessName || sellerDisplayName,
+              email: sellerEmail || user.email || 'seller@quicky.local',
             },
             pickupAddress: {
-              streetAddress: address || 'Main Market Hub',
-              locality: city,
-              city,
-              state: 'Madhya Pradesh',
-              pincode: '470661',
+              streetAddress: resolvedAddress,
+              locality: pickupAddress?.locality || city,
+              city: pickupAddress?.city || city,
+              state: pickupAddress?.state || 'Madhya Pradesh',
+              pincode: pickupAddress?.pincode || '470661',
+              ...(pickupAddress?.landmark ? { landmark: pickupAddress.landmark } : {}),
+              ...(pickupAddress?.latitude !== undefined ? { latitude: pickupAddress.latitude } : {}),
+              ...(pickupAddress?.longitude !== undefined ? { longitude: pickupAddress.longitude } : {}),
             },
             bankDetails: {
-              accountHolderName: name,
-              bankName: 'State Bank of India (SBI)',
-              accountNumber: '48219012345',
-              ifscCode: 'SBIN0000364',
-              accountType: 'SAVINGS',
+              accountHolderName: bankDetails?.accountHolderName || name,
+              bankName: bankDetails?.bankName || 'Verified Bank',
+              accountNumber: bankDetails?.accountNumber || '0000000000',
+              ifscCode: bankDetails?.ifscCode || 'SBIN0000364',
+              accountType: bankDetails?.accountType || 'SAVINGS',
             },
             supplierDetails: {
-              shgCode: 'MP-DMH-1042',
-              shgName: sellerDisplayName,
-              shgLeaderName: name,
-              numberOfMembers: 10,
-              category: category || 'HANDICRAFT',
-              district: city,
-              isFoodSeller: false,
+              shgCode: `QK-${city.slice(0, 3).toUpperCase()}-${randomInt(1000, 9999)}`,
+              shgName: supplierDetails?.shgName || sellerDisplayName,
+              storeDisplayName: sellerDisplayName,
+              ...(supplierDetails?.storeDescription ? { storeDescription: supplierDetails.storeDescription } : {}),
+              shgLeaderName: supplierDetails?.shgLeaderName || name,
+              numberOfMembers: supplierDetails?.numberOfMembers ?? 1,
+              category: supplierDetails?.category || category || 'HANDICRAFT',
+              district: supplierDetails?.district || city,
+              isFoodSeller: supplierDetails?.isFoodSeller ?? false,
+              ...(supplierDetails?.fssaiNumber ? { fssaiNumber: supplierDetails.fssaiNumber } : {}),
             },
+            ...(operatingHours ? { operatingHours } : {}),
+          },
+          $setOnInsert: {
+            userId: user._id,
           },
         },
         { upsert: true, new: true, session },
@@ -539,14 +670,14 @@ export const createCityAdminSeller: RequestHandler = async (req, res) => {
           $setOnInsert: {
             shgName: sellerDisplayName,
             representative: name,
-            registeredAddress: address || `Main Market Hub, ${city}`,
+            registeredAddress: `${resolvedAddress}, ${city}`,
             primaryCategoryId: 'art-crafts',
             primaryCategoryName: 'Art & Handicrafts',
             primarySubcategoryId: 'handicrafts',
             primarySubcategoryName: 'Handicrafts',
             primaryProductType: 'Artisan Crafts',
             primaryClassificationStatus: 'classified',
-            fssaiStatus: 'not_required',
+            fssaiStatus: supplierDetails?.fssaiNumber ? 'verified' : 'not_required',
           },
         },
         { upsert: true, new: true, session },
@@ -982,20 +1113,29 @@ function startOfCityDay(now = new Date()): Date {
 export const listCityAdminOrders: RequestHandler = async (req, res) => {
   const city = cityScope(req);
   const query = orderQuerySchema.parse(req.query);
-  const filter: Record<string, unknown> = {
-    'address.city': cityFilter(city),
-    ...(query.fulfilmentStatus ? { fulfilmentStatus: query.fulfilmentStatus } : {}),
-    ...(query.deliveryStatus ? { deliveryStatus: query.deliveryStatus } : {}),
-    ...(query.paymentStatus ? { paymentStatus: query.paymentStatus } : {}),
-    ...(query.sellerId ? { 'items.sellerId': new mongoose.Types.ObjectId(query.sellerId) } : {}),
-    ...(query.deliveryPartnerId ? { 'deliveryPartner.userId': new mongoose.Types.ObjectId(query.deliveryPartnerId) } : {}),
-    ...(query.from || query.to ? { createdAt: {
-      ...(query.from ? { $gte: new Date(query.from) } : {}),
-      ...(query.to ? { $lte: new Date(query.to) } : {}),
-    } } : {}),
-  };
+  const { scopeFilter, sellerShopNames } = await buildDistrictOrderScope(city);
+
+  const andClauses: Array<Record<string, unknown>> = [scopeFilter];
+  if (query.fulfilmentStatus) andClauses.push({ fulfilmentStatus: query.fulfilmentStatus });
+  if (query.deliveryStatus) andClauses.push({ deliveryStatus: query.deliveryStatus });
+  if (query.paymentStatus) andClauses.push({ paymentStatus: query.paymentStatus });
+  if (query.sellerId) {
+    const sId = new mongoose.Types.ObjectId(query.sellerId);
+    andClauses.push({ $or: [{ 'items.sellerId': sId }, { 'subOrders.sellerId': sId }, { 'sellerPickup.sellerId': sId }] });
+  }
+  if (query.deliveryPartnerId) {
+    andClauses.push({ 'deliveryPartner.userId': new mongoose.Types.ObjectId(query.deliveryPartnerId) });
+  }
+  if (query.from || query.to) {
+    andClauses.push({
+      createdAt: {
+        ...(query.from ? { $gte: new Date(query.from) } : {}),
+        ...(query.to ? { $lte: new Date(query.to.length === 10 ? `${query.to}T23:59:59.999Z` : query.to) } : {}),
+      },
+    });
+  }
   if (query.unassignedOnly === 'true') {
-    Object.assign(filter, {
+    andClauses.push({
       fulfilmentMethod: 'delivery',
       fulfilmentStatus: query.fulfilmentStatus ? query.fulfilmentStatus : { $in: activeAssignmentStatuses },
       'deliveryPartner.name': { $exists: false },
@@ -1003,33 +1143,63 @@ export const listCityAdminOrders: RequestHandler = async (req, res) => {
   }
   if (query.q) {
     const search = escapeRegExp(query.q);
-    filter.$or = [
-      { orderReference: { $regex: search, $options: 'i' } },
-      { customerName: { $regex: search, $options: 'i' } },
-    ];
+    const matchingSellerIds = Array.from(sellerShopNames.entries())
+      .filter(([, name]) => new RegExp(search, 'i').test(name))
+      .map(([id]) => new mongoose.Types.ObjectId(id));
+    andClauses.push({
+      $or: [
+        { orderReference: { $regex: search, $options: 'i' } },
+        { customerName: { $regex: search, $options: 'i' } },
+        { customerPhoneE164: { $regex: search, $options: 'i' } },
+        { 'subOrders.sellerName': { $regex: search, $options: 'i' } },
+        { 'deliveryPartner.name': { $regex: search, $options: 'i' } },
+        ...(matchingSellerIds.length > 0 ? [{ 'items.sellerId': { $in: matchingSellerIds } }] : []),
+      ],
+    });
   }
-  // Auto-confirm any online orders previously left in pending verification
-  await Order.updateMany(
-    { paymentMethod: { $ne: 'cash' }, paymentStatus: 'pending_verification' },
-    { $set: { paymentStatus: 'confirmed' } }
-  );
+
+  const filter: Record<string, unknown> = andClauses.length === 1 ? andClauses[0]! : { $and: andClauses };
+
   const [orders, total, citySellers] = await Promise.all([
     Order.find(filter)
       .sort({ createdAt: -1 })
       .skip((query.page - 1) * query.limit)
       .limit(query.limit)
-      .select('orderReference customerName customerPhoneE164 items.productId items.sellerId items.productName items.quantity subtotalPaise deliveryFeePaise totalPaise paymentMethod paymentStatus fulfilmentMethod fulfilmentStatus deliveryPartner.userId deliveryPartner.name deliveryPartner.phoneE164 deliveryPartner.distanceKm deliveryPartner.assignedAt address sellerPickup preDispatchInspection returnRequest statusHistory deliveryStatus deliveryExceptions adminResolution doorstepPayment createdAt')
+      .select('orderReference customerName customerPhoneE164 items subtotalPaise deliveryFeePaise totalPaise paymentMethod paymentStatus fulfilmentMethod fulfilmentStatus deliveryPartner address sellerPickup subOrders pickupStops preDispatchInspection returnRequest statusHistory deliveryStatus deliveryExceptions adminResolution doorstepPayment createdAt')
       .lean(),
     Order.countDocuments(filter),
     findCitySellers(city),
   ]);
-  const sellerNames = new Map(citySellers.map((seller) => [String(seller._id), seller.name || seller.phoneE164 || 'Seller']));
+  const sellerNames = new Map<string, string>(sellerShopNames);
+  for (const seller of citySellers) {
+    const sid = String(seller._id);
+    if (!sellerNames.has(sid)) sellerNames.set(sid, seller.name || seller.phoneE164 || 'Seller');
+  }
+
+  const productIds = Array.from(
+    new Set(
+      orders.flatMap((o) =>
+        (o.items || [])
+          .filter((it: any) => !it.imageUrl && it.productId)
+          .map((it: any) => String(it.productId)),
+      ),
+    ),
+  );
+  const products = productIds.length
+    ? await Product.find({ _id: { $in: productIds } }).select('_id imageUrls').lean()
+    : [];
+  const productImageMap = new Map(products.map((p) => [String(p._id), p.imageUrls?.[0] || '']));
+
   const enriched = await Promise.all(orders.map(async (order) => {
     const sellerPickup = await resolveOrderSellerPickup(order);
     return {
       ...order,
       sellerPickup,
-      items: order.items.map((item) => ({ ...item, sellerName: item.sellerId ? sellerNames.get(item.sellerId.toString()) || sellerPickup.sellerName || 'Seller' : undefined })),
+      items: (order.items || []).map((item: any) => ({
+        ...item,
+        imageUrl: item.imageUrl || (item.productId ? productImageMap.get(String(item.productId)) : undefined) || undefined,
+        sellerName: item.sellerId ? sellerNames.get(item.sellerId.toString()) || sellerPickup.sellerName || 'Seller' : sellerPickup.sellerName,
+      })),
     };
   }));
   sendPage(res, enriched, query.page, query.limit, total);
@@ -1241,4 +1411,306 @@ export const settleCityAdminCashRemittance: RequestHandler = async (req, res) =>
     voucherId: String(voucher._id),
     settledAt: now,
   });
+};
+
+const dailyClosingSubmitSchema = z.object({
+  notes: z.string().trim().max(2000).optional(),
+}).strict();
+
+async function buildDistrictDailySnapshot(city: string) {
+  const scope = { 'address.city': cityFilter(city) };
+  const today = startOfCityDay();
+  const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+  const dateFilter = { createdAt: { $gte: today, $lt: tomorrow } };
+
+  const [
+    totalOrders,
+    deliveredOrders,
+    pendingOrders,
+    cancelledOrders,
+    failedDeliveries,
+    returnRequests,
+    codOrders,
+    remittancesToday,
+    openTickets,
+  ] = await Promise.all([
+    Order.countDocuments({ ...scope, ...dateFilter }),
+    Order.countDocuments({ ...scope, ...dateFilter, fulfilmentStatus: { $in: ['delivered', 'completed'] } }),
+    Order.countDocuments({ ...scope, fulfilmentStatus: { $in: [...activeAssignmentStatuses] } }),
+    Order.countDocuments({ ...scope, ...dateFilter, fulfilmentStatus: 'cancelled' }),
+    Order.countDocuments({ ...scope, fulfilmentStatus: 'delivery_failed' }),
+    Order.countDocuments({ ...scope, fulfilmentStatus: { $in: ['return_requested', 'return_accepted', 'return_partner_assigned', 'return_picked_up', 'return_delivered_to_seller'] } }),
+    Order.find({ ...scope, ...dateFilter, $or: [{ paymentMethod: 'cash' }, { 'doorstepPayment.mode': 'cash' }], fulfilmentStatus: { $in: ['delivered', 'completed'] } }).select('totalPaise').lean(),
+    CashRemittance.find({ city: cityFilter(city), settledAt: { $gte: today, $lt: tomorrow } }).select('amountPaise').lean(),
+    SupportTicket.countDocuments({ city: cityFilter(city), status: { $in: ['open', 'under_review'] } }),
+  ]);
+
+  const codCollectedPaise = codOrders.reduce((acc, o) => acc + (o.totalPaise || 0), 0);
+  const hubRemittedPaise = remittancesToday.reduce((acc, r) => acc + (r.amountPaise || 0), 0);
+  const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const reportDate = istNow.toISOString().slice(0, 10);
+
+  return {
+    reportDate,
+    summary: {
+      totalOrders,
+      deliveredOrders,
+      pendingOrders,
+      cancelledOrders,
+      failedDeliveries,
+      returnRequests,
+      codCollectedPaise,
+      hubRemittedPaise,
+      openTickets,
+    },
+  };
+}
+
+export const getCityAdminDailyClosing: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const [live, history] = await Promise.all([
+    buildDistrictDailySnapshot(city),
+    DailyClosingReport.find({ city: cityFilter(city) }).sort({ submittedAt: -1 }).limit(30).lean(),
+  ]);
+  sendData(res, { city, ...live, history });
+};
+
+export const submitCityAdminDailyClosing: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const adminId = authenticatedUserId(req);
+  const input = dailyClosingSubmitSchema.parse(req.body ?? {});
+  const adminUser = await User.findById(adminId).select('name').lean();
+  const live = await buildDistrictDailySnapshot(city);
+
+  const report = await DailyClosingReport.create({
+    city,
+    reportDate: live.reportDate,
+    submittedBy: adminId,
+    submittedByName: adminUser?.name || 'City Admin',
+    summary: live.summary,
+    notes: input.notes || '',
+    submittedAt: new Date(),
+  });
+
+  await AuditLog.create([{
+    actorType: 'user',
+    actorId: adminId,
+    action: 'DAILY_CLOSING_REPORT_SUBMITTED',
+    resourceType: 'daily_closing_report',
+    resourceId: String(report._id),
+    metadata: { city, reportDate: live.reportDate, totalOrders: live.summary.totalOrders },
+  }]);
+
+  sendData(res, report, 201);
+};
+
+export const listCityAdminAuditLogs: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const cityAdmins = await User.find({ role: 'city_admin', assignedCity: cityFilter(city) }).select('_id name').lean();
+  const adminMap = new Map(cityAdmins.map((u) => [String(u._id), u.name || 'City Admin']));
+  const adminIds = cityAdmins.map((u) => u._id);
+
+  const logs = await AuditLog.find({ actorId: { $in: adminIds } })
+    .sort({ createdAt: -1 })
+    .limit(60)
+    .lean();
+
+  sendData(
+    res,
+    logs.map((entry) => ({
+      _id: String(entry._id),
+      action: entry.action,
+      resourceType: entry.resourceType,
+      resourceId: entry.resourceId,
+      actorName: entry.actorId ? (adminMap.get(String(entry.actorId)) ?? 'City Admin') : 'System',
+      metadata: entry.metadata ?? {},
+      createdAt: entry.createdAt,
+    })),
+  );
+};
+
+// Private City Admin Performance & Remuneration (₹100/day + joining-date monthly cycle + 1-5★ incentive)
+export const getCityAdminRemuneration: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const adminId = authenticatedUserId(req);
+  const admin = await User.findById(adminId).select('name phoneE164 assignedCity createdAt status').lean();
+  if (!admin) throw new AppError(404, 'NOT_FOUND', 'City Admin profile not found.');
+
+  const joiningDate = admin.createdAt ? new Date(admin.createdAt) : new Date();
+  const now = new Date();
+  const joinDay = joiningDate.getUTCDate();
+
+  // Compute current monthly cycle anchored to joining-date anniversary
+  let cycleStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), Math.min(joinDay, 28)));
+  if (cycleStart > now) {
+    cycleStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, Math.min(joinDay, 28)));
+  }
+  const cycleEnd = new Date(Date.UTC(cycleStart.getUTCFullYear(), cycleStart.getUTCMonth() + 1, cycleStart.getUTCDate()));
+  const elapsedDays = Math.max(1, Math.min(31, Math.floor((now.getTime() - cycleStart.getTime()) / (24 * 60 * 60 * 1000)) + 1));
+
+  const dailyRateRupees = 100;
+  const fixedMonthlyRupees = elapsedDays * dailyRateRupees;
+
+  const [dailyReportsCount, auditActionsCount, payouts] = await Promise.all([
+    DailyClosingReport.countDocuments({ submittedBy: adminId, submittedAt: { $gte: cycleStart, $lte: now } }),
+    AuditLog.countDocuments({ actorId: adminId, createdAt: { $gte: cycleStart, $lte: now } }),
+    PayoutRecord.find({ beneficiaryId: adminId, beneficiaryType: 'city_admin' }).sort({ createdAt: -1 }).limit(24).lean(),
+  ]);
+
+  // Incentive percentage lookup (PRD confirmed: 1-2★ = 0%, 3★ = 2%, 4★ = 4%, 5★ = 5%)
+  const incentivePctForRating = (stars: number | null): number => {
+    if (!stars || stars <= 2) return 0;
+    if (stars === 3) return 2;
+    if (stars === 4) return 4;
+    return 5;
+  };
+
+  // Current cycle rating remains pending until finalized & locked by Super Admin
+  const ratingStars: number | null = null;
+  const incentivePercent = incentivePctForRating(ratingStars);
+  const incentiveRupees = Number(((fixedMonthlyRupees * incentivePercent) / 100).toFixed(2));
+  const totalApprovedRupees = Number((fixedMonthlyRupees + incentiveRupees).toFixed(2));
+
+  sendData(res, {
+    city,
+    adminName: admin.name || 'City Admin',
+    joiningDate,
+    cycleStart,
+    cycleEnd,
+    dailyRateRupees,
+    eligibleDays: elapsedDays,
+    fixedMonthlyRupees,
+    ratingStars,
+    ratingLocked: false,
+    incentivePercent,
+    incentiveRupees,
+    totalApprovedRupees,
+    paymentStatus: 'pending',
+    performance: {
+      dailyReportsSubmitted: dailyReportsCount,
+      operationalActionsLogged: auditActionsCount,
+    },
+    payoutHistory: payouts.map((p) => ({
+      _id: String(p._id),
+      amountPaise: p.netPaidPaise,
+      paymentMethod: p.paymentMethod,
+      transactionReference: p.utrReference || 'Pending',
+      status: p.status,
+      paidAt: p.disbursedAt || p.createdAt,
+    })),
+  });
+};
+
+// Priority-based District Notification Centre
+export const listCityAdminNotifications: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const scope = { 'address.city': cityFilter(city) };
+
+  const [
+    failedDeliveries,
+    unassignedReady,
+    pendingReturns,
+    pendingPartnerApps,
+    pendingSellerApps,
+    pendingProducts,
+    openTickets,
+  ] = await Promise.all([
+    Order.find({ ...scope, fulfilmentStatus: 'delivery_failed' }).select('_id orderReference customerName updatedAt').sort({ updatedAt: -1 }).limit(10).lean(),
+    Order.find({ ...scope, fulfilmentMethod: 'delivery', fulfilmentStatus: 'ready_for_pickup', 'deliveryPartner.name': { $exists: false } }).select('_id orderReference customerName createdAt').sort({ createdAt: -1 }).limit(10).lean(),
+    Order.find({ ...scope, fulfilmentStatus: { $in: ['return_requested', 'return_delivered_to_seller'] } }).select('_id orderReference fulfilmentStatus updatedAt').sort({ updatedAt: -1 }).limit(10).lean(),
+    DeliveryPartnerApplication.find({ city: cityFilter(city), status: { $in: ['pending', 'needs_info'] } }).select('_id name phoneE164 createdAt').sort({ createdAt: -1 }).limit(10).lean(),
+    SellerApplication.find({ city: cityFilter(city), status: 'pending' }).select('_id shgName representative createdAt').sort({ createdAt: -1 }).limit(10).lean(),
+    Product.find({ approvalStatus: 'pending' }).select('_id name createdAt').sort({ createdAt: -1 }).limit(10).lean(),
+    SupportTicket.find({ city: cityFilter(city), status: { $in: ['open', 'under_review'] } }).select('_id ticketReference subject priority createdAt').sort({ createdAt: -1 }).limit(10).lean(),
+  ]);
+
+  const items: Array<{
+    id: string;
+    priority: 'critical' | 'high' | 'medium';
+    category: string;
+    title: string;
+    detail: string;
+    link: string;
+    createdAt: Date;
+  }> = [];
+
+  for (const o of failedDeliveries) {
+    items.push({
+      id: `failed-${o._id}`,
+      priority: 'critical',
+      category: 'Delivery Failure',
+      title: `Delivery failed for #${o.orderReference}`,
+      detail: `Customer: ${o.customerName} — requires City Admin resolution or RTO tracking.`,
+      link: `/city-admin/orders/${o._id}`,
+      createdAt: o.updatedAt ?? new Date(),
+    });
+  }
+  for (const o of unassignedReady) {
+    items.push({
+      id: `unassigned-${o._id}`,
+      priority: 'high',
+      category: 'Assignment Needed',
+      title: `Order #${o.orderReference} ready for pickup`,
+      detail: `Awaiting Delivery Partner assignment for ${o.customerName}.`,
+      link: `/city-admin/orders/${o._id}`,
+      createdAt: o.createdAt ?? new Date(),
+    });
+  }
+  for (const o of pendingReturns) {
+    items.push({
+      id: `return-${o._id}`,
+      priority: 'high',
+      category: 'Return & Refund',
+      title: `Return review needed on #${o.orderReference}`,
+      detail: `Status: ${o.fulfilmentStatus.replaceAll('_', ' ')} — review fault & verification.`,
+      link: `/city-admin/orders/${o._id}`,
+      createdAt: o.updatedAt ?? new Date(),
+    });
+  }
+  for (const t of openTickets) {
+    items.push({
+      id: `ticket-${t._id}`,
+      priority: t.priority === 'critical' || t.priority === 'high' ? 'high' : 'medium',
+      category: 'Support / Escalation',
+      title: `Ticket ${t.ticketReference}: ${t.subject}`,
+      detail: `Priority: ${t.priority.toUpperCase()}`,
+      link: '/city-admin',
+      createdAt: t.createdAt ?? new Date(),
+    });
+  }
+  for (const app of pendingPartnerApps) {
+    items.push({
+      id: `dp-app-${app._id}`,
+      priority: 'medium',
+      category: 'Delivery Partner',
+      title: `Partner verification pending: ${app.name}`,
+      detail: `Mobile: ${app.phoneE164} — review documents & hub induction.`,
+      link: '/city-admin/delivery-partners',
+      createdAt: app.createdAt ?? new Date(),
+    });
+  }
+  for (const app of pendingSellerApps) {
+    items.push({
+      id: `seller-app-${app._id}`,
+      priority: 'medium',
+      category: 'Seller Approval',
+      title: `Seller application pending: ${app.shgName || app.representative}`,
+      detail: `Representative: ${app.representative}`,
+      link: '/city-admin/sellers',
+      createdAt: app.createdAt ?? new Date(),
+    });
+  }
+  for (const p of pendingProducts) {
+    items.push({
+      id: `product-${p._id}`,
+      priority: 'medium',
+      category: 'Product Approval',
+      title: `Product awaiting approval: ${p.name}`,
+      detail: 'Inspect photos, price, and stock before publishing.',
+      link: '/city-admin/products',
+      createdAt: p.createdAt ?? new Date(),
+    });
+  }
+
+  sendData(res, { city, totalUnread: items.length, items });
 };

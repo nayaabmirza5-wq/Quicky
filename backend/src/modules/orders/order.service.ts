@@ -146,8 +146,16 @@ export async function createOrder(actorId: string, input: Checkout): Promise<{ o
       }
       const resolvedCustomerPhone = (customer.phoneE164 || customer.phone || '').trim();
       if (customer.role === 'customer') {
-        const trimmedName = (customer.name || '').trim();
-        const hasRealName = Boolean(trimmedName && !/^User \d{4}$/.test(trimmedName));
+        const isRealName = (val?: string | null) => {
+          const t = (val || '').trim();
+          return Boolean(t && !/^User \d{4}$/.test(t));
+        };
+        const candidateName = [customer.name, input.customerName, input.address?.name].find(isRealName)?.trim() || '';
+        if (candidateName && !isRealName(customer.name)) {
+          customer.name = candidateName;
+          await customer.save({ session });
+        }
+        const hasRealName = isRealName(customer.name);
         const hasValidEmail = Boolean(customer.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email.trim()));
         const missing: string[] = [];
         if (!hasRealName) missing.push('full name');

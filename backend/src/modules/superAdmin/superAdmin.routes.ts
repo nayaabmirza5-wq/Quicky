@@ -31,6 +31,14 @@ import {
   getSuperAdminPartnerSettlements,
   recordSuperAdminDisbursement,
 } from './settlementPayout.controller.js';
+import {
+  listSuperAdminCashSettlements,
+  verifySuperAdminCashSettlement,
+} from '../cityAdmin/cashSettlement.controller.js';
+import {
+  downloadOrderDocumentPdfController,
+  listOrderDocumentsController,
+} from '../orders/orderReceipt.controller.js';
 
 export const superAdminRoutes = Router();
 
@@ -42,9 +50,13 @@ superAdminRoutes.get('/settlements/sellers', getSuperAdminSellerSettlements);
 superAdminRoutes.get('/settlements/delivery-partners', getSuperAdminPartnerSettlements);
 superAdminRoutes.post('/settlements/disburse', recordSuperAdminDisbursement);
 superAdminRoutes.post('/payouts/record-disbursement', recordSuperAdminDisbursement);
+superAdminRoutes.get('/cash-settlements', listSuperAdminCashSettlements);
+superAdminRoutes.patch('/cash-settlements/:settlementId/verify', verifySuperAdminCashSettlement);
 superAdminRoutes.get('/support-tickets', listSuperAdminSupportTickets);
 superAdminRoutes.patch('/support-tickets/:ticketId/resolve', resolveSuperAdminSupportTicket);
 superAdminRoutes.get('/orders', listSuperAdminOrders);
+superAdminRoutes.get('/orders/:orderId/documents', listOrderDocumentsController);
+superAdminRoutes.get('/orders/:orderId/documents/:docId/pdf', downloadOrderDocumentPdfController);
 superAdminRoutes.post('/orders/:orderId/process-refund', processSuperAdminOrderRefund);
 superAdminRoutes.patch('/penalties/:penaltyId/settle', settleSuperAdminPenalty);
 superAdminRoutes.get('/cities', listSuperAdminCities);

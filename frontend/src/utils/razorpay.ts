@@ -142,7 +142,7 @@ export async function launchRazorpayPayment(params: LaunchRazorpayParams): Promi
         email: customerEmail || '',
       },
       notes: {
-        eSakhiOrderId: orderId,
+        QuickyOrderId: orderId,
         orderReference,
       },
       theme: {

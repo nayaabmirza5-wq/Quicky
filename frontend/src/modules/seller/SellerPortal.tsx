@@ -291,20 +291,18 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
           <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
             <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', textDecoration: 'none', color: '#ffffff' }}>
               <QuickyLogo theme="dark" height={34} />
-              <span
+              <div
                 style={{
-                  fontSize: '0.68rem',
-                  fontWeight: 800,
-                  letterSpacing: '0.09em',
-                  textTransform: 'uppercase',
-                  padding: '0.22rem 0.55rem',
-                  borderRadius: '6px',
-                  background: 'rgba(255, 255, 255, 0.16)',
-                  border: '1px solid rgba(255, 255, 255, 0.28)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  lineHeight: 1.1,
                 }}
               >
-                Seller Portal
-              </span>
+                <strong style={{ fontSize: '1.2rem', letterSpacing: '-0.02em' }}>Quicky</strong>
+                <small style={{ fontSize: '0.68rem', letterSpacing: '0.09em', textTransform: 'uppercase', opacity: 0.85 }}>
+                  Artisan &amp; Seller Portal
+                </small>
+              </div>
             </Link>
 
             <div style={{ width: '1px', height: '32px', background: 'rgba(255, 255, 255, 0.25)' }} />

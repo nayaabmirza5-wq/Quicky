@@ -317,6 +317,7 @@ export interface PartnerProfile {
   _id: string;
   name: string;
   phoneE164: string;
+  email?: string;
   assignedCity: string;
   serviceableLocalities: string[];
   isOnline: boolean;
@@ -332,6 +333,32 @@ export interface PartnerProfile {
     longitude: number;
     updatedAt?: string;
   };
+  onboardingDetails?: {
+    verificationStatus: string;
+    dateOfBirth: string;
+    gender: string;
+    selfieUrl: string;
+    residentialAddress: string;
+    state: string;
+    pincode: string;
+    identityDocType: string;
+    identityDocNumberMasked: string;
+    addressProofType: string;
+    vehicleType: string;
+    vehicleRcNumber: string;
+    dlNumber: string;
+    dlExpiryDate: string;
+    bankDetails: {
+      accountHolderName: string;
+      bankName: string;
+      accountNumberMasked: string;
+      ifscCode: string;
+      isVerified: boolean;
+    };
+    emergencyContactName: string;
+    emergencyContactRel: string;
+    emergencyContactPhone: string;
+  } | null;
 }
 
 export interface SellerPickupSnapshot {
@@ -704,6 +731,12 @@ export interface Order {
   address?: OrderAddressSnapshot;
   sellerPickup?: SellerPickupSnapshot;
   pickupStops?: PickupStop[];
+  subOrders?: Array<{
+    _id?: string;
+    sellerName: string;
+    itemCount: number;
+    prepStatus: string;
+  }>;
   cityAdminDetails?: {
     id?: string;
     _id?: string;

@@ -142,21 +142,31 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
   if (loading) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
-        Loading Damoh Hub Cash Inward Ledger…
+      <div className="city-admin-page">
+        <div className="city-admin-empty" style={{ padding: '2rem' }}>
+          Loading Hub Cash Inward Ledger…
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={{ marginTop: '1rem' }}>
+    <div className="city-admin-page">
+      <div className="city-admin-page-heading">
+        <div>
+          <p className="city-admin-eyebrow">{(data?.city || 'Damoh').toUpperCase()} CITY OPERATIONS</p>
+          <h1>Cash Remittance Desk</h1>
+          <p>Monitor &amp; settle cash collected by delivery partners for Cash on Delivery orders.</p>
+        </div>
+      </div>
+
       {/* Top Banner & KPI Strip */}
       <div
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
           gap: '1rem',
-          marginBottom: '1.5rem',
+          marginBottom: '1.25rem',
         }}
       >
         <div
@@ -165,10 +175,10 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
             color: '#ffffff',
             padding: '1.25rem',
             borderRadius: '14px',
-            boxShadow: '0 4px 12px rgba(22, 163, 74, 0.2)',
+            boxShadow: '0 4px 14px rgba(22, 163, 74, 0.25)',
           }}
         >
-          <small style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#bbf7d0', fontWeight: 800 }}>
+          <small style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#bbf7d0', fontWeight: 800 }}>
             Total Cash in Road Transit
           </small>
           <div style={{ fontSize: '1.85rem', fontWeight: 900, margin: '0.25rem 0' }}>
@@ -181,78 +191,70 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
         <div
           style={{
-            background: '#ffffff',
-            border: '2px solid #fecaca',
+            background: 'var(--ca-surface)',
+            border: '1.5px solid var(--ca-red-border)',
             padding: '1.25rem',
             borderRadius: '14px',
           }}
         >
-          <small style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#dc2626', fontWeight: 800 }}>
+          <small style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--ca-red-text)', fontWeight: 800 }}>
             Mandatory COD Floating Threshold
           </small>
-          <div style={{ fontSize: '1.85rem', fontWeight: 900, color: '#dc2626', margin: '0.25rem 0' }}>
+          <div style={{ fontSize: '1.85rem', fontWeight: 900, color: 'var(--ca-red)', margin: '0.25rem 0' }}>
             ₹2,000.00
           </div>
-          <small style={{ fontSize: '0.74rem', color: '#7f1d1d' }}>
+          <small style={{ fontSize: '0.74rem', color: 'var(--ca-muted)' }}>
             Auto-suspends new COD assignments if exceeded
           </small>
         </div>
 
         <div
           style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
+            background: 'var(--ca-surface)',
+            border: '1px solid var(--ca-border)',
             padding: '1.25rem',
             borderRadius: '14px',
           }}
         >
-          <small style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', fontWeight: 800 }}>
+          <small style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--ca-muted)', fontWeight: 800 }}>
             Couriers with Cash in Hand
           </small>
-          <div style={{ fontSize: '1.85rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
+          <div style={{ fontSize: '1.85rem', fontWeight: 900, color: 'var(--ca-text)', margin: '0.25rem 0' }}>
             {data?.partners.filter((p) => p.unremittedCashPaise > 0).length || 0}
           </div>
-          <small style={{ fontSize: '0.74rem', color: '#94a3b8' }}>
+          <small style={{ fontSize: '0.74rem', color: 'var(--ca-muted)' }}>
             Out of {data?.partners.length || 0} approved couriers
           </small>
         </div>
       </div>
 
       {error && (
-        <div style={{ padding: '0.85rem', background: '#fee2e2', border: '1px solid #f87171', color: '#991b1b', borderRadius: '10px', marginBottom: '1rem' }}>
+        <div style={{ padding: '0.85rem', background: 'var(--ca-red-soft)', border: '1px solid var(--ca-red-border)', color: 'var(--ca-red-text)', borderRadius: '10px', marginBottom: '1rem' }}>
           {error}
         </div>
       )}
 
       {successMsg && (
-        <div style={{ padding: '0.85rem', background: '#dcfce7', border: '1px solid #86efac', color: '#166534', borderRadius: '10px', marginBottom: '1rem', fontWeight: 700 }}>
+        <div style={{ padding: '0.85rem', background: 'var(--ca-green-soft)', border: '1px solid var(--ca-green-border)', color: 'var(--ca-green-text)', borderRadius: '10px', marginBottom: '1rem', fontWeight: 700 }}>
           {successMsg}
         </div>
       )}
 
       {/* Partners Cash Reconciliation Table */}
-      <div className="city-admin-panel" style={{ padding: '1.25rem', borderRadius: '14px', background: '#ffffff', marginBottom: '1.5rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+      <div className="city-admin-panel" style={{ padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', gap: '0.75rem', flexWrap: 'wrap' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#0f172a' }}>
-              Rider Cash Remittance & Handshake Queue
+            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--ca-text)' }}>
+              Rider Cash Remittance &amp; Handshake Queue
             </h3>
-            <p style={{ margin: '0.2rem 0 0', fontSize: '0.78rem', color: '#64748b' }}>
-              Verify physical banknotes handed over at the Damoh Hub desk using the rider’s 4-digit PIN.
+            <p style={{ margin: '0.2rem 0 0', fontSize: '0.78rem', color: 'var(--ca-muted)' }}>
+              Verify physical banknotes handed over at the {data?.city || 'Damoh'} Hub desk using the rider&apos;s 4-digit PIN.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void loadSummary()}
-            style={{
-              background: '#f1f5f9',
-              border: '1px solid #cbd5e1',
-              padding: '0.45rem 0.85rem',
-              borderRadius: '8px',
-              fontSize: '0.8rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
+            className="city-admin-secondary-button"
           >
             Refresh ⟳
           </button>
@@ -274,7 +276,7 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
               </thead>
               <tbody>
                 {data.partners.map((p) => (
-                  <tr key={p.partnerId} style={{ backgroundColor: p.exceedsThreshold ? '#fff7ed' : 'transparent' }}>
+                  <tr key={p.partnerId} style={{ backgroundColor: p.exceedsThreshold ? 'var(--ca-amber-soft)' : 'transparent' }}>
                     <td>
                       <strong>{p.name}</strong>
                     </td>
@@ -288,8 +290,9 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                           borderRadius: '6px',
                           fontSize: '0.72rem',
                           fontWeight: 700,
-                          backgroundColor: p.isOnline ? '#dcfce7' : '#f1f5f9',
-                          color: p.isOnline ? '#166534' : '#64748b',
+                          backgroundColor: p.isOnline ? 'var(--ca-green-soft)' : 'var(--ca-surface-subtle)',
+                          color: p.isOnline ? 'var(--ca-green-text)' : 'var(--ca-muted)',
+                          border: `1px solid ${p.isOnline ? 'var(--ca-green-border)' : 'var(--ca-border)'}`,
                         }}
                       >
                         {p.isOnline ? '🟢 Online' : '🔴 Offline'}
@@ -299,7 +302,7 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                       <strong
                         style={{
                           fontSize: '1rem',
-                          color: p.unremittedCashPaise > 0 ? (p.exceedsThreshold ? '#dc2626' : '#15803d') : '#64748b',
+                          color: p.unremittedCashPaise > 0 ? (p.exceedsThreshold ? 'var(--ca-red)' : 'var(--ca-green-text)') : 'var(--ca-muted)',
                         }}
                       >
                         ₹{p.unremittedCashRupees}
@@ -310,9 +313,9 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                       {p.exceedsThreshold ? (
                         <span
                           style={{
-                            background: '#fee2e2',
-                            color: '#991b1b',
-                            border: '1px solid #fca5a5',
+                            background: 'var(--ca-red-soft)',
+                            color: 'var(--ca-red-text)',
+                            border: '1px solid var(--ca-red-border)',
                             padding: '0.25rem 0.6rem',
                             borderRadius: '6px',
                             fontSize: '0.72rem',
@@ -324,8 +327,9 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                       ) : p.unremittedCashPaise > 0 ? (
                         <span
                           style={{
-                            background: '#eff6ff',
-                            color: '#1e40af',
+                            background: 'var(--ca-blue-soft)',
+                            color: 'var(--ca-blue-text)',
+                            border: '1px solid var(--ca-blue-border)',
                             padding: '0.25rem 0.6rem',
                             borderRadius: '6px',
                             fontSize: '0.72rem',
@@ -335,7 +339,7 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                           ✓ Within Floating Limit
                         </span>
                       ) : (
-                        <span style={{ color: '#16a34a', fontSize: '0.75rem', fontWeight: 700 }}>
+                        <span style={{ color: 'var(--ca-green-text)', fontSize: '0.75rem', fontWeight: 700 }}>
                           ✓ Fully Remitted (₹0.00)
                         </span>
                       )}
@@ -345,18 +349,15 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                         type="button"
                         disabled={p.unremittedCashPaise === 0}
                         onClick={() => openSettleModal(p)}
+                        className={p.unremittedCashPaise > 0 ? 'city-admin-gradient-button' : 'city-admin-secondary-button'}
                         style={{
-                          background: p.unremittedCashPaise > 0 ? '#15803d' : '#e2e8f0',
-                          color: p.unremittedCashPaise > 0 ? '#ffffff' : '#94a3b8',
-                          border: 'none',
-                          padding: '0.45rem 0.85rem',
-                          borderRadius: '8px',
-                          fontWeight: 800,
-                          fontSize: '0.78rem',
-                          cursor: p.unremittedCashPaise > 0 ? 'pointer' : 'not-allowed',
+                          minHeight: 32,
+                          padding: '0.35rem 0.85rem',
+                          fontSize: '0.76rem',
+                          opacity: p.unremittedCashPaise > 0 ? 1 : 0.55,
                         }}
                       >
-                        Accept & Settle Cash
+                        Accept &amp; Settle Cash
                       </button>
                     </td>
                   </tr>
@@ -365,7 +366,7 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
             </table>
           </div>
         ) : (
-          <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+          <div className="city-admin-empty">
             No delivery partners found in {data?.city || 'this city'}.
           </div>
         )}
@@ -373,27 +374,17 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
       {/* Settle Modal */}
       {selectedPartner && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(4px)',
-            zIndex: 99999,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-          }}
-        >
+        <div className="city-admin-modal-backdrop">
           <div
             style={{
-              background: '#ffffff',
+              background: 'var(--ca-surface)',
+              color: 'var(--ca-text)',
+              border: '1px solid var(--ca-border-strong)',
               borderRadius: '20px',
               maxWidth: '480px',
               width: '100%',
               overflow: 'hidden',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.45)',
             }}
           >
             <div
@@ -408,9 +399,9 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
             >
               <div>
                 <span style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#bbf7d0', fontWeight: 800 }}>
-                  Damoh Hub Cash Inward
+                  {data?.city || 'Damoh'} Hub Cash Inward
                 </span>
-                <h3 style={{ margin: '0.2rem 0 0', fontSize: '1.25rem', fontWeight: 900 }}>
+                <h3 style={{ margin: '0.2rem 0 0', fontSize: '1.2rem', fontWeight: 900 }}>
                   Settle Cash for {selectedPartner.name}
                 </h3>
               </div>
@@ -434,21 +425,21 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
             <form onSubmit={handleSettleSubmit} style={{ padding: '1.5rem' }}>
               {settleError && (
-                <div style={{ padding: '0.75rem', background: '#fee2e2', border: '1px solid #f87171', color: '#991b1b', borderRadius: '8px', fontSize: '0.82rem', marginBottom: '1rem' }}>
+                <div style={{ padding: '0.75rem', background: 'var(--ca-red-soft)', border: '1px solid var(--ca-red-border)', color: 'var(--ca-red-text)', borderRadius: '8px', fontSize: '0.82rem', marginBottom: '1rem' }}>
                   {settleError}
                 </div>
               )}
 
               {/* Order breakdown */}
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '0.85rem', marginBottom: '1.25rem' }}>
-                <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
+              <div style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: '10px', padding: '0.85rem', marginBottom: '1.25rem' }}>
+                <span style={{ fontSize: '0.74rem', color: 'var(--ca-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
                   Unremitted Delivered Orders ({selectedPartner.orders.length})
                 </span>
                 <div style={{ marginTop: '0.4rem', maxHeight: '110px', overflowY: 'auto' }}>
                   {selectedPartner.orders.map((o) => (
-                    <div key={o.orderId} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', padding: '0.25rem 0', borderBottom: '1px dashed #e2e8f0' }}>
-                      <span style={{ color: '#0f172a', fontWeight: 600 }}>#{o.orderReference} ({o.customerName})</span>
-                      <strong style={{ color: '#15803d' }}>₹{o.totalRupees}</strong>
+                    <div key={o.orderId} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', padding: '0.25rem 0', borderBottom: '1px dashed var(--ca-border)' }}>
+                      <span style={{ color: 'var(--ca-text)', fontWeight: 600 }}>#{o.orderReference} ({o.customerName})</span>
+                      <strong style={{ color: 'var(--ca-green-text)' }}>₹{o.totalRupees}</strong>
                     </div>
                   ))}
                 </div>
@@ -456,7 +447,7 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
               {/* Physical Cash Count Input */}
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#0f172a', marginBottom: '0.35rem' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--ca-text)', marginBottom: '0.35rem' }}>
                   Physical Banknotes Counted on Desk (₹)
                 </label>
                 <input
@@ -469,10 +460,8 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                     width: '100%',
                     padding: '0.75rem',
                     borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
                     fontSize: '1.1rem',
                     fontWeight: 800,
-                    color: '#0f172a',
                     boxSizing: 'border-box',
                   }}
                 />
@@ -480,8 +469,8 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
               {/* Segmented 4-Digit Handshake PIN Entry Pad */}
               <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.5rem' }}>
-                  Rider's 4-Digit Handshake PIN (From Live Screen) *
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: 'var(--ca-text)', marginBottom: '0.5rem' }}>
+                  Rider&apos;s 4-Digit Handshake PIN (From Live Screen) *
                 </label>
                 <div
                   style={{
@@ -510,16 +499,15 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                         fontSize: '1.75rem',
                         fontWeight: 900,
                         fontFamily: 'monospace',
-                        color: '#0f172a',
-                        background: digit ? '#f0fdf4' : '#ffffff',
+                        color: 'var(--ca-text)',
+                        background: digit ? 'var(--ca-green-soft)' : 'var(--ca-input-bg)',
                         border: digit
-                          ? '2px solid #16a34a'
+                          ? '2px solid var(--ca-green)'
                           : settleError
-                            ? '2px solid #ef4444'
-                            : '2px solid #cbd5e1',
+                            ? '2px solid var(--ca-red)'
+                            : '2px solid var(--ca-border-strong)',
                         borderRadius: '12px',
                         outline: 'none',
-                        boxShadow: digit ? '0 2px 8px rgba(22, 163, 74, 0.15)' : 'none',
                         transition: 'all 0.15s ease',
                       }}
                     />
@@ -528,11 +516,11 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
                 <div style={{ textAlign: 'center', minHeight: '22px' }}>
                   {handshakePin.length === 4 ? (
-                    <span style={{ fontSize: '0.76rem', color: '#16a34a', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--ca-green-text)', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                       ✓ 4 Digits entered · Ready to verify handshake
                     </span>
                   ) : (
-                    <small style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                    <small style={{ fontSize: '0.74rem', color: 'var(--ca-muted)' }}>
                       Ask {selectedPartner.name} for the live PIN displayed on their phone screen. (PIN auto-rotates every 60s)
                     </small>
                   )}
@@ -541,20 +529,19 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
               {/* Notes */}
               <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#0f172a', marginBottom: '0.35rem' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--ca-text)', marginBottom: '0.35rem' }}>
                   Desk Verification Note (Optional)
                 </label>
                 <input
                   type="text"
                   maxLength={200}
-                  placeholder="Counted ₹1,470 in physical notes at Damoh desk"
+                  placeholder="Counted physical notes at Hub desk"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   style={{
                     width: '100%',
                     padding: '0.65rem',
                     borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
                     fontSize: '0.82rem',
                     boxSizing: 'border-box',
                   }}
@@ -566,34 +553,16 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                 <button
                   type="button"
                   onClick={closeSettleModal}
-                  style={{
-                    flex: 1,
-                    padding: '0.75rem',
-                    background: '#f1f5f9',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '8px',
-                    fontWeight: 700,
-                    fontSize: '0.85rem',
-                    cursor: 'pointer',
-                  }}
+                  className="city-admin-secondary-button"
+                  style={{ flex: 1, minHeight: 42 }}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  style={{
-                    flex: 2,
-                    padding: '0.75rem',
-                    background: '#15803d',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontWeight: 800,
-                    fontSize: '0.9rem',
-                    cursor: submitting ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 4px 12px rgba(21, 128, 61, 0.25)',
-                  }}
+                  className="city-admin-gradient-button"
+                  style={{ flex: 2, minHeight: 42 }}
                 >
                   {submitting ? 'Verifying PIN & Settling…' : 'Confirm Cash Inward & Reset Balance'}
                 </button>
@@ -605,9 +574,9 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
 
       {/* Recent Remittance Vouchers */}
       {Boolean(data?.recentVouchers?.length) && (
-        <div className="city-admin-panel" style={{ padding: '1.25rem', borderRadius: '14px', background: '#ffffff' }}>
-          <h4 style={{ margin: '0 0 0.85rem', fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>
-            Recent Municipal Remittance Vouchers
+        <div className="city-admin-panel" style={{ padding: '1.25rem', borderRadius: '14px' }}>
+          <h4 style={{ margin: '0 0 0.85rem', fontSize: '0.95rem', fontWeight: 800, color: 'var(--ca-text)' }}>
+            Recent Hub Remittance Vouchers
           </h4>
           <div className="city-admin-table-wrap">
             <table className="city-admin-table">
@@ -627,7 +596,7 @@ export const CityAdminCashRemittanceDesk: React.FC = () => {
                   <tr key={v._id}>
                     <td><strong>{v.receiptNumber}</strong></td>
                     <td>{v.riderName} ({v.riderPhone})</td>
-                    <td><strong style={{ color: '#16a34a' }}>₹{v.amountRupees}</strong></td>
+                    <td><strong style={{ color: 'var(--ca-green-text)' }}>₹{v.amountRupees}</strong></td>
                     <td>{v.orderCount} orders</td>
                     <td><code>{v.handshakePinUsed}</code></td>
                     <td>{v.settledByAdminName}</td>

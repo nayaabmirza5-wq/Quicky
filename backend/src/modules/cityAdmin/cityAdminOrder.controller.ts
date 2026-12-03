@@ -18,6 +18,9 @@ import {
   statusAfterDeliveryPartnerAssignment,
 } from '../orders/order.transitions.js';
 import { autoAssignBestPartnerForOrder, autoAssignOrderById } from '../orders/autoDispatch.worker.js';
+import { evaluateParentOrderReadiness } from '../orders/orderReadiness.js';
+import { buildDistrictOrderScope } from './cityAdminActivity.controller.js';
+import { Product } from '../catalog/product.model.js';
 
 const orderParamsSchema = z.object({ orderId: z.string().regex(/^[a-f\d]{24}$/i) });
 const assignPartnerSchema = z.object({
@@ -59,30 +62,148 @@ function localityMatches(localities: string[], locality: string): boolean {
 export const getCityAdminOrder: RequestHandler = async (req, res) => {
   const city = cityScope(req);
   const { orderId } = orderParamsSchema.parse(req.params);
-  const order = await Order.findOne({ _id: orderId, 'address.city': cityFilter(city) }).lean();
+  const { scopeFilter, sellerShopNames } = await buildDistrictOrderScope(city);
+  const order = await Order.findOne({ $and: [{ _id: orderId }, scopeFilter] }).lean();
   if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found in your assigned city.');
 
-  const sellerIds = [...new Set(order.items.map((item) => item.sellerId?.toString()).filter((id): id is string => Boolean(id)))];
-  const [sellers, sellerApps, sellerPickup] = await Promise.all([
-    sellerIds.length ? User.find({ _id: { $in: sellerIds }, role: 'seller' }).select('name phoneE164').lean() : Promise.resolve([]),
-    sellerIds.length ? SellerApplication.find({ sellerId: { $in: sellerIds }, status: 'approved' }).select('sellerId shgName representative').lean() : Promise.resolve([]),
+  const sellerIds = [
+    ...new Set(
+      [
+        ...order.items.map((item) => item.sellerId?.toString()),
+        ...(order.subOrders || []).map((s) => s.sellerId?.toString()),
+        order.sellerPickup?.sellerId?.toString(),
+      ].filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const productIds = [...new Set(order.items.map((it) => String(it.productId)).filter(Boolean))];
+  const historyActorIds = [
+    ...new Set(
+      (order.statusHistory || [])
+        .map((h) => (h.actorId ? String(h.actorId) : ''))
+        .filter((id) => mongoose.Types.ObjectId.isValid(id)),
+    ),
+  ];
+
+  const [sellers, sellerApps, sellerPickup, products, historyActors] = await Promise.all([
+    sellerIds.length ? User.find({ _id: { $in: sellerIds } }).select('name phoneE164').lean() : Promise.resolve([]),
+    sellerIds.length
+      ? SellerApplication.find({ sellerId: { $in: sellerIds }, status: 'approved' })
+          .select('sellerId shgName representative phoneE164 pickupAddress registeredAddress')
+          .lean()
+      : Promise.resolve([]),
     resolveOrderSellerPickup(order),
+    productIds.length ? Product.find({ _id: { $in: productIds } }).select('_id imageUrls variants').lean() : Promise.resolve([]),
+    historyActorIds.length ? User.find({ _id: { $in: historyActorIds } }).select('_id name role').lean() : Promise.resolve([]),
   ]);
-  const appNames = new Map(sellerApps.map((app) => [String(app.sellerId), app.shgName || app.representative]));
-  const sellerNames = new Map(sellers.map((seller) => [String(seller._id), seller.name || appNames.get(String(seller._id)) || seller.phoneE164 || 'Seller']));
+
+  const appBySeller = new Map(sellerApps.map((app) => [String(app.sellerId), app]));
+  const userBySeller = new Map(sellers.map((s) => [String(s._id), s]));
+  const productImgMap = new Map(products.map((p) => [String(p._id), p.imageUrls?.[0] || '']));
+  const actorMap = new Map(historyActors.map((a) => [String(a._id), a]));
+
+  const enrichedItems = order.items.map((item: any) => {
+    const sid = item.sellerId ? String(item.sellerId) : sellerPickup.sellerId || '';
+    const app = appBySeller.get(sid);
+    const u = userBySeller.get(sid);
+    const shopName = app?.shgName || sellerShopNames.get(sid) || u?.name || sellerPickup.sellerName || 'Seller';
+    const variantObj = item.variantAttributes instanceof Map ? Object.fromEntries(item.variantAttributes) : item.variantAttributes;
+    return {
+      ...item,
+      imageUrl: item.imageUrl || productImgMap.get(String(item.productId)) || undefined,
+      variantAttributes: variantObj,
+      sellerName: shopName,
+    };
+  });
+
+  // Build structured Seller-wise breakdown (whether subOrders[] was populated or single-seller)
+  const stopBySeller = new Map((order.pickupStops || []).map((st) => [st.sellerId ? String(st.sellerId) : '', st]));
+  const sellerBreakdown = (
+    order.subOrders && order.subOrders.length > 0
+      ? order.subOrders
+      : [
+          {
+            _id: order._id,
+            sellerId: order.sellerPickup?.sellerId || order.items[0]?.sellerId,
+            sellerName: sellerPickup.sellerName,
+            shopAddress: sellerPickup.address,
+            subtotalPaise: order.subtotalPaise,
+            itemCount: order.items.reduce((s, i) => s + i.quantity, 0),
+            prepStatus: ['ready_for_pickup', 'delivery_partner_assigned', 'out_for_pickup'].includes(order.fulfilmentStatus)
+              ? 'ready_for_pickup'
+              : ['picked_up', 'out_for_delivery', 'delivered', 'completed'].includes(order.fulfilmentStatus)
+                ? 'picked_up'
+                : order.fulfilmentStatus === 'cancelled'
+                  ? 'cancelled'
+                  : 'preparing',
+          },
+        ]
+  ).map((sub: any) => {
+    const sid = sub.sellerId ? String(sub.sellerId) : '';
+    const app = appBySeller.get(sid);
+    const u = userBySeller.get(sid);
+    const stop = stopBySeller.get(sid);
+    const myItems = enrichedItems.filter((it: any) =>
+      sid && it.sellerId ? String(it.sellerId) === sid : true,
+    );
+    return {
+      subOrderId: String(sub._id || sid || '1'),
+      sellerId: sid,
+      shopName: sub.sellerName || app?.shgName || sellerShopNames.get(sid) || u?.name || 'Local Shop',
+      sellerOwnerName: app?.representative || u?.name || sub.sellerName || 'Seller',
+      phoneE164: stop?.phoneE164 || app?.phoneE164 || u?.phoneE164 || sellerPickup.phoneE164 || undefined,
+      shopAddress: sub.shopAddress || stop?.address || (app as any)?.pickupAddress || sellerPickup.address || undefined,
+      prepStatus: sub.prepStatus || 'placed',
+      pickedUp: Boolean(stop?.pickedUp || sub.prepStatus === 'picked_up'),
+      pickedUpAt: stop?.pickedUpAt || sub.pickedUpAt || undefined,
+      subtotalPaise: myItems.reduce((sum: number, i: any) => sum + (i.lineTotalPaise || 0), 0) || sub.subtotalPaise || 0,
+      items: myItems,
+    };
+  });
+
+  // Build complete chronological Order Activity Timeline with previousStatus -> newStatus & actor
+  const rawHistory = [...(order.statusHistory || [])].sort(
+    (a, b) => new Date(a.changedAt).getTime() - new Date(b.changedAt).getTime(),
+  );
+  const activityTimeline = rawHistory.map((entry, idx) => {
+    const prev = idx > 0 ? rawHistory[idx - 1]?.status : 'none';
+    const actorIdStr = entry.actorId ? String(entry.actorId) : '';
+    const actor = actorMap.get(actorIdStr);
+    const shopLabel = sellerShopNames.get(actorIdStr);
+    const actorName =
+      entry.actorType === 'system'
+        ? 'Quicky Dispatch System'
+        : shopLabel || actor?.name || (actorIdStr === String(order.customerId) ? order.customerName : 'Authorized User');
+    const actorRole = entry.actorType === 'system' ? 'system' : actor?.role || 'user';
+    return {
+      index: idx + 1,
+      changedAt: entry.changedAt,
+      previousStatus: prev || 'none',
+      newStatus: entry.status,
+      actorName,
+      actorRole,
+      note: entry.note || `Order moved to ${entry.status.replaceAll('_', ' ')}.`,
+    };
+  });
+
+  const readiness = evaluateParentOrderReadiness(order as any);
+
   sendData(res, {
     ...order,
     sellerPickup,
-    items: order.items.map((item) => ({ ...item, sellerName: item.sellerId ? sellerNames.get(item.sellerId.toString()) || appNames.get(item.sellerId.toString()) || 'Seller' : 'Unassigned' })),
+    items: enrichedItems,
+    sellerBreakdown,
+    readiness,
+    activityTimeline,
   });
 };
 
 export const trackCityAdminOrderPartner: RequestHandler = async (req, res) => {
   const { orderId } = orderParamsSchema.parse(req.params);
-  const query: Record<string, unknown> = { _id: orderId };
+  let query: Record<string, unknown> = { _id: orderId };
   if (req.user?.role === 'city_admin') {
     const city = cityScope(req);
-    query['address.city'] = cityFilter(city);
+    const { scopeFilter } = await buildDistrictOrderScope(city);
+    query = { $and: [{ _id: orderId }, scopeFilter] };
   }
   const order = await Order.findOne(query).lean();
   if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found.');
@@ -236,10 +357,19 @@ export const assignCityAdminDeliveryPartner: RequestHandler = async (req, res) =
 
   try {
     updated = await session.withTransaction(async () => {
-      const order = await Order.findOne({ _id: orderId, 'address.city': cityFilter(city) }).session(session);
+      const { scopeFilter } = await buildDistrictOrderScope(city);
+      const order = await Order.findOne({ $and: [{ _id: orderId }, scopeFilter] }).session(session);
       if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found in your assigned city.');
       if (order.fulfilmentMethod !== 'delivery' || !canAssignDeliveryPartner(order.fulfilmentStatus, Boolean(order.deliveryPartner))) {
-        throw new AppError(409, 'DELIVERY_PARTNER_NOT_ALLOWED', 'Delivery partner can only be assigned once the seller marks the order as Ready for Pickup, or reassigned after a failed delivery.');
+        throw new AppError(409, 'DELIVERY_PARTNER_NOT_ALLOWED', 'Delivery partner can only be assigned once all sellers mark the order Ready for Pickup, or reassigned after a failed delivery.');
+      }
+      const readiness = evaluateParentOrderReadiness(order as any);
+      if (!readiness.allSellersReady) {
+        throw new AppError(
+          409,
+          'SELLERS_NOT_ALL_READY',
+          `Cannot assign a Delivery Partner yet: only ${readiness.readySellers} of ${readiness.totalSellers} participating sellers are Ready for Pickup. Wait until every seller is ready.`,
+        );
       }
       if (order.deliveryPartner && !reassignmentReason) {
         throw new AppError(400, 'REASSIGNMENT_REASON_REQUIRED', 'A reason is required to reassign a delivery partner.');
@@ -715,7 +845,8 @@ export const resolveCityAdminDeliveryFailure: RequestHandler = async (req, res) 
 
   try {
     updated = await session.withTransaction(async () => {
-      const order = await Order.findOne({ _id: orderId, 'address.city': cityFilter(city) }).session(session);
+      const { scopeFilter } = await buildDistrictOrderScope(city);
+      const order = await Order.findOne({ $and: [{ _id: orderId }, scopeFilter] }).session(session);
       if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found in your assigned city.');
 
       const resolvedAt = new Date();

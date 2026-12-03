@@ -474,6 +474,100 @@ export const api = {
     body: JSON.stringify(payload),
   }),
   cityAdminSupportTickets: () => request<SupportTicketItem[]>('/api/v1/city-admin/support-tickets'),
+  cityAdminDailyClosing: () =>
+    request<{
+      city: string;
+      reportDate: string;
+      summary: {
+        totalOrders: number;
+        deliveredOrders: number;
+        pendingOrders: number;
+        cancelledOrders: number;
+        failedDeliveries: number;
+        returnRequests: number;
+        codCollectedPaise: number;
+        hubRemittedPaise: number;
+        openTickets: number;
+      };
+      history: Array<{
+        _id: string;
+        reportDate: string;
+        submittedByName: string;
+        submittedAt: string;
+        notes: string;
+        summary: {
+          totalOrders: number;
+          deliveredOrders: number;
+          pendingOrders: number;
+          cancelledOrders: number;
+          failedDeliveries: number;
+          returnRequests: number;
+          codCollectedPaise: number;
+          hubRemittedPaise: number;
+          openTickets: number;
+        };
+      }>;
+    }>('/api/v1/city-admin/daily-closing'),
+  submitCityAdminDailyClosing: (notes?: string) =>
+    request('/api/v1/city-admin/daily-closing', {
+      method: 'POST',
+      body: JSON.stringify(notes ? { notes } : {}),
+    }),
+  cityAdminAuditLogs: () =>
+    request<
+      Array<{
+        _id: string;
+        action: string;
+        resourceType: string;
+        resourceId: string;
+        actorName: string;
+        metadata: Record<string, unknown>;
+        createdAt: string;
+      }>
+    >('/api/v1/city-admin/audit-logs'),
+  cityAdminRemuneration: () =>
+    request<{
+      city: string;
+      adminName: string;
+      joiningDate: string;
+      cycleStart: string;
+      cycleEnd: string;
+      dailyRateRupees: number;
+      eligibleDays: number;
+      fixedMonthlyRupees: number;
+      ratingStars: number | null;
+      ratingLocked: boolean;
+      incentivePercent: number;
+      incentiveRupees: number;
+      totalApprovedRupees: number;
+      paymentStatus: string;
+      performance: {
+        dailyReportsSubmitted: number;
+        operationalActionsLogged: number;
+      };
+      payoutHistory: Array<{
+        _id: string;
+        amountPaise: number;
+        paymentMethod: string;
+        transactionReference: string;
+        status: string;
+        paidAt: string;
+      }>;
+    }>('/api/v1/city-admin/remuneration'),
+  cityAdminNotifications: () =>
+    request<{
+      city: string;
+      totalUnread: number;
+      items: Array<{
+        id: string;
+        priority: 'critical' | 'high' | 'medium';
+        category: string;
+        title: string;
+        detail: string;
+        link: string;
+        createdAt: string;
+      }>;
+    }>('/api/v1/city-admin/notifications'),
   createCityAdminSupportTicket: (payload: {
     category: string;
     priority: string;
@@ -490,7 +584,19 @@ export const api = {
   cityAdminServiceZones: () => request<CityAdminServiceZones>('/api/v1/city-admin/service-zones'),
   requestCityAdminServiceZoneChange: (requestText: string) => request<{ id: string; city: string; status: string; createdAt: string }>('/api/v1/city-admin/service-zone-change-requests', { method: 'POST', body: JSON.stringify({ requestText }) }),
   cityAdminSellers: (query: URLSearchParams = new URLSearchParams()) => request<PageResult<CityAdminSeller>>(`/api/v1/city-admin/sellers${query.size ? `?${query}` : ''}`),
-  createCityAdminSeller: (payload: { name: string; phone: string; shgName?: string; category?: string; address?: string }) => request<{ message: string; seller: User }>('/api/v1/city-admin/sellers', { method: 'POST', body: JSON.stringify(payload) }),
+  createCityAdminSeller: (payload: {
+    name: string;
+    phone: string;
+    email?: string;
+    shgName?: string;
+    category?: string;
+    address?: string;
+    taxDetails?: Record<string, unknown>;
+    pickupAddress?: Record<string, unknown>;
+    bankDetails?: Record<string, unknown>;
+    supplierDetails?: Record<string, unknown>;
+    operatingHours?: Record<string, unknown>;
+  }) => request<{ message: string; seller: User }>('/api/v1/city-admin/sellers', { method: 'POST', body: JSON.stringify(payload) }),
   cityAdminProducts: (query: URLSearchParams = new URLSearchParams()) => request<PageResult<CityAdminProduct>>(`/api/v1/city-admin/products${query.size ? `?${query}` : ''}`),
   reviewCityAdminProduct: (productId: string, payload: { decision: 'approved' | 'rejected'; note?: string; categoryId?: string; subcategoryId?: string; productType?: string }) => request<{ productId: string; approvalStatus: 'approved' | 'rejected'; isActive: boolean }>(`/api/v1/city-admin/products/${encodeURIComponent(productId)}/review`, { method: 'PATCH', body: JSON.stringify(payload) }),
   flagCityAdminProduct: (productId: string, reason: string) => request<{ id: string; productId: string; status: string; createdAt: string }>(`/api/v1/city-admin/products/${encodeURIComponent(productId)}/flags`, { method: 'POST', body: JSON.stringify({ reason }) }),
@@ -525,6 +631,65 @@ export const api = {
     }
     return request<PageResult<CityAdminDeliveryPartner>>(`/api/v1/city-admin/delivery-partners?${params}`);
   },
+  registerCityAdminDeliveryPartner: (payload: Record<string, unknown>) =>
+    request<{ applicationId: string; partnerId?: string; status: string; message: string }>(
+      '/api/v1/city-admin/delivery-partners/register',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  cityAdminDeliveryPartnerDetails: (partnerId: string) =>
+    request<{
+      partner: {
+        _id: string;
+        name: string;
+        phoneE164: string;
+        email: string;
+        assignedCity: string;
+        serviceableLocalities: string[];
+        status: string;
+        isOnline: boolean;
+        availabilityStatus: string;
+        joinedAt?: string;
+      };
+      details: {
+        applicationId: string;
+        verificationStatus: string;
+        dateOfBirth: string;
+        gender: string;
+        selfieUrl: string;
+        residentialAddress: string;
+        state: string;
+        pincode: string;
+        identityDocType: string;
+        identityDocNumberMasked: string;
+        govIdUrl: string;
+        addressProofType: string;
+        addressProofUrl: string;
+        vehicleType: string;
+        vehicleRcNumber: string;
+        dlNumber: string;
+        dlExpiryDate: string;
+        dlFrontUrl: string;
+        vehicleRcUrl: string;
+        vehicleInsuranceUrl: string;
+        pollutionCertUrl: string;
+        bankDetails: {
+          accountHolderName: string;
+          bankName: string;
+          accountNumberMasked: string;
+          ifscCode: string;
+          isVerified: boolean;
+        };
+        emergencyContactName: string;
+        emergencyContactRel: string;
+        emergencyContactPhone: string;
+        reviewNote: string;
+      } | null;
+    }>(`/api/v1/city-admin/delivery-partners/${encodeURIComponent(partnerId)}/details`),
+  updateCityAdminDeliveryPartnerDetails: (partnerId: string, payload: Record<string, unknown>) =>
+    request<{ updated: boolean; message: string }>(
+      `/api/v1/city-admin/delivery-partners/${encodeURIComponent(partnerId)}/details`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
   updateCityAdminDeliveryPartnerStatus: (partnerId: string, status: 'active' | 'unavailable' | 'suspended' | 'deactivated', reason: string) =>
     request<{ partnerId: string; status: string; availabilityStatus: string; message: string }>(
       `/api/v1/city-admin/delivery-partners/${encodeURIComponent(partnerId)}/status`,
@@ -1125,7 +1290,344 @@ export const api = {
     }),
   }),
   adjustInventory: (id: string, payload: { quantityChange: number; reason: string; variantId?: string }) => request<unknown>(`/api/v1/admin/inventory/${encodeURIComponent(id)}/adjustments`, { method: 'POST', body: JSON.stringify(payload) }),
+  cityAdminCashSettlement: (date?: string) =>
+    request<CityAdminCashSettlementResponse>(
+      date ? `/api/v1/city-admin/cash-settlement?date=${encodeURIComponent(date)}` : '/api/v1/city-admin/cash-settlement',
+    ),
+  recordCityAdminCashCollection: (payload: {
+    amountRupees: number;
+    source: 'hub_cash_other' | 'seller_cash' | 'customer_hub_payment' | 'other_authorized';
+    relatedOrderRef?: string;
+    relatedPartyName?: string;
+    notes?: string;
+  }) =>
+    request<unknown>('/api/v1/city-admin/cash-settlement/collections', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  submitCityAdminBankDeposit: (payload: {
+    depositDate: string;
+    amountRupees: number;
+    bankAccountUsed: string;
+    method: string;
+    referenceNumber?: string;
+    proofUrl: string;
+    remarks?: string;
+    confirmedMatchesCash: true;
+    discrepancyExplanation?: string;
+  }) =>
+    request<CityAdminDailySettlementRecord>('/api/v1/city-admin/cash-settlement/bank-deposit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  submitCityAdminQuickyTransfer: (payload: {
+    transferDate: string;
+    settlementDate?: string;
+    amountRupees: number;
+    method: string;
+    utrNumber: string;
+    proofUrl: string;
+    remarks?: string;
+  }) =>
+    request<CityAdminDailySettlementRecord>('/api/v1/city-admin/cash-settlement/quicky-transfer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  superAdminCashSettlements: (params?: { status?: string; city?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.status) query.set('status', params.status);
+    if (params?.city) query.set('city', params.city);
+    const suffix = query.toString();
+    return request<SuperAdminCashSettlementsResponse>(
+      `/api/v1/super-admin/cash-settlements${suffix ? `?${suffix}` : ''}`,
+    );
+  },
+  verifySuperAdminCashSettlement: (
+    settlementId: string,
+    payload: {
+      target: 'deposit' | 'transfer';
+      decision: 'verified' | 'rejected' | 'correction_required';
+      note?: string;
+    },
+  ) =>
+    request<CityAdminDailySettlementRecord>(
+      `/api/v1/super-admin/cash-settlements/${encodeURIComponent(settlementId)}/verify`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    ),
+  orderDocuments: (orderId: string, scope: 'customer' | 'city_admin' | 'super_admin' = 'customer') => {
+    const prefix =
+      scope === 'city_admin'
+        ? '/api/v1/city-admin/orders'
+        : scope === 'super_admin'
+          ? '/api/v1/super-admin/orders'
+          : '/api/v1/orders';
+    return request<OrderDocumentsBundle>(`${prefix}/${encodeURIComponent(orderId)}/documents`);
+  },
+  downloadOrderDocumentPdf: async (
+    orderId: string,
+    docId: string,
+    filename: string,
+    scope: 'customer' | 'city_admin' | 'super_admin' = 'customer',
+    inline = false,
+  ): Promise<Blob> => {
+    const prefix =
+      scope === 'city_admin'
+        ? '/api/v1/city-admin/orders'
+        : scope === 'super_admin'
+          ? '/api/v1/super-admin/orders'
+          : '/api/v1/orders';
+    const token = getAccessToken();
+    const res = await fetch(
+      `${baseUrl}${prefix}/${encodeURIComponent(orderId)}/documents/${encodeURIComponent(docId)}/pdf${inline ? '' : '?download=1'}`,
+      {
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      },
+    );
+    if (!res.ok) {
+      throw new ApiError(res.status, 'PDF_ERROR', 'Unable to download receipt PDF.');
+    }
+    const blob = await res.blob();
+    if (!inline) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+    return blob;
+  },
 };
+
+export interface OrderDocumentItemSnapshot {
+  productName: string;
+  variantLabel?: string;
+  sku?: string;
+  hsnCode?: string;
+  quantity: number;
+  unitPricePaise: number;
+  discountPaise: number;
+  gstRate: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  lineTotalPaise: number;
+}
+
+export interface OrderDocumentSellerSnapshot {
+  sellerId: string;
+  subOrderId?: string;
+  shopName: string;
+  address?: string;
+  phone?: string;
+  hasGst: boolean;
+  gstin?: string;
+  enrolmentId?: string;
+  panNumber?: string;
+  taxStatusLabel: string;
+  documentNumber?: string;
+  documentType?: string;
+  subtotalPaise: number;
+  taxPaise: number;
+  items: OrderDocumentItemSnapshot[];
+}
+
+export interface OrderDocumentSnapshot {
+  documentNumber: string;
+  documentType: 'ORDER_RECEIPT' | 'PAYMENT_RECEIPT' | 'SELLER_TAX_INVOICE' | 'SELLER_BILL_OF_SUPPLY' | 'CREDIT_NOTE_REFUND';
+  documentTitle: string;
+  documentSubtitle: string;
+  issuedAt: string;
+  brand: {
+    name: string;
+    supportPhone?: string;
+    supportEmail?: string;
+    address?: string;
+  };
+  order: {
+    orderReference: string;
+    placedAt: string;
+    customerName: string;
+    customerPhone: string;
+    deliveryAddress: string;
+    fulfilmentMethod: string;
+    paymentMethod: string;
+    paymentStatus: string;
+    orderStatus: string;
+  };
+  seller?: OrderDocumentSellerSnapshot;
+  sellers?: OrderDocumentSellerSnapshot[];
+  summary: {
+    subtotalPaise: number;
+    totalDiscountPaise: number;
+    totalTaxPaise: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    igstPaise: number;
+    deliveryFeePaise: number;
+    deliverySlabLabel?: string;
+    otherChargesPaise: number;
+    totalPayablePaise: number;
+    amountPaidPaise: number;
+    outstandingPaise: number;
+  };
+  payment: {
+    methodLabel: string;
+    statusLabel: string;
+    isConfirmed: boolean;
+    transactionReference?: string;
+    paidAt?: string;
+    note: string;
+  };
+  refund?: {
+    type: string;
+    reason: string;
+    status: string;
+    refundAmountPaise: number;
+    deductionAmountPaise: number;
+    transactionReference?: string;
+    processedAt?: string;
+    affectedItems: OrderDocumentItemSnapshot[];
+  };
+  disclaimer: string;
+  taxComplianceNotes: string[];
+}
+
+export interface OrderDocumentRecord {
+  _id: string;
+  orderId: string;
+  parentOrderReference: string;
+  subOrderId?: string | null;
+  sellerId?: string | null;
+  documentNumber: string;
+  documentType: 'ORDER_RECEIPT' | 'PAYMENT_RECEIPT' | 'SELLER_TAX_INVOICE' | 'SELLER_BILL_OF_SUPPLY' | 'CREDIT_NOTE_REFUND';
+  documentTitle: string;
+  issuedAt: string;
+  snapshot: OrderDocumentSnapshot;
+  pdfSizeBytes?: number;
+}
+
+export interface OrderDocumentsBundle {
+  orderId: string;
+  orderReference: string;
+  paymentReceiptEligible: boolean;
+  paymentStatusNote: string;
+  taxComplianceNotes: string[];
+  documents: OrderDocumentRecord[];
+}
+
+export interface QuickyMainBankDetails {
+  accountHolderName: string;
+  bankName: string;
+  accountNumberMasked: string;
+  ifscCode: string;
+  instructions: string;
+  isConfigured: boolean;
+}
+
+export interface CityAdminCashRegisterEntry {
+  id: string;
+  ref: string;
+  collectedAt: string;
+  amountPaise: number;
+  source: string;
+  relatedOrderRef: string;
+  relatedPartyName: string;
+  notes: string;
+  recordedByName: string;
+}
+
+export interface CityAdminDailySettlementRecord {
+  _id: string;
+  city: string;
+  settlementDate: string;
+  cityAdminName: string;
+  openingBalancePaise: number;
+  cashCollectedPaise: number;
+  totalCashHeldPaise: number;
+  settlementStatus: string;
+  discrepancyPaise?: number;
+  discrepancyExplanation?: string;
+  discrepancyResolutionNote?: string;
+  deposit?: {
+    depositDate?: string;
+    amountPaise?: number;
+    bankAccountUsed?: string;
+    method?: string;
+    referenceNumber?: string;
+    proofUrl?: string;
+    remarks?: string;
+    confirmedMatchesCash?: boolean;
+    submittedAt?: string;
+    status?: string;
+    verifiedByName?: string;
+    verifiedAt?: string;
+    verificationNote?: string;
+  };
+  transfer?: {
+    transferDate?: string;
+    amountPaise?: number;
+    method?: string;
+    utrNumber?: string;
+    proofUrl?: string;
+    remarks?: string;
+    submittedAt?: string;
+    status?: string;
+    verifiedByName?: string;
+    verifiedAt?: string;
+    verificationNote?: string;
+  };
+  auditTrail?: Array<{
+    actorName: string;
+    actorRole: string;
+    action: string;
+    previousStatus?: string;
+    newStatus?: string;
+    amountPaise?: number;
+    referenceNumber?: string;
+    note?: string;
+    timestamp: string;
+  }>;
+  updatedAt?: string;
+}
+
+export interface CityAdminCashSettlementResponse {
+  city: string;
+  settlementDate: string;
+  settlementStatus: string;
+  balances: {
+    openingBalancePaise: number;
+    cashReceivedTodayPaise: number;
+    totalCashHeldPaise: number;
+    verifiedDepositPaise: number;
+    verifiedTransferPaise: number;
+    remainingCashInHandPaise: number;
+    outstandingQuickyPaise: number;
+    unreconciledPaise: number;
+  };
+  quickyMainAccount: QuickyMainBankDetails;
+  todaySettlement: CityAdminDailySettlementRecord | null;
+  register: CityAdminCashRegisterEntry[];
+  history: CityAdminDailySettlementRecord[];
+}
+
+export interface SuperAdminCashSettlementsResponse {
+  summary: {
+    totalCashAwaitingPaise: number;
+    depositsAwaitingVerification: number;
+    transfersAwaitingVerification: number;
+    completedSettlements: number;
+    discrepanciesCount: number;
+  };
+  settlements: CityAdminDailySettlementRecord[];
+  quickyMainAccount: QuickyMainBankDetails;
+}
 
 export interface FailedNotification {
   _id: string;

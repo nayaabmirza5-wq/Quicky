@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/requireAuth.js';
 import { requireRole } from '../../middleware/requireRole.js';
-import { createCityAdminSeller, createCityAdminServiceZoneChangeRequest, listCityAdminRemittanceSummary, settleCityAdminCashRemittance, flagCityAdminProduct, getCityAdminDashboard, getCityAdminProfile, getCityAdminServiceZones, listCityAdminOrders, listCityAdminProducts, listCityAdminSellers, reviewCityAdminProduct, updateCityAdminDeliveryPartnerStatus } from './cityAdmin.controller.js';
-import { listCityAdminDeliveryPartnerApplications, listCityAdminDeliveryPartners, reviewCityAdminDeliveryPartnerApplication } from './deliveryPartnerApplication.controller.js';
+import { createCityAdminSeller, createCityAdminServiceZoneChangeRequest, listCityAdminRemittanceSummary, settleCityAdminCashRemittance, flagCityAdminProduct, getCityAdminDashboard, getCityAdminProfile, getCityAdminServiceZones, listCityAdminOrders, listCityAdminProducts, listCityAdminSellers, reviewCityAdminProduct, updateCityAdminDeliveryPartnerStatus, getCityAdminDailyClosing, submitCityAdminDailyClosing, listCityAdminAuditLogs, getCityAdminRemuneration, listCityAdminNotifications } from './cityAdmin.controller.js';
+import { getCityAdminDeliveryPartnerDetails, listCityAdminDeliveryPartnerApplications, listCityAdminDeliveryPartners, registerCityAdminDeliveryPartner, reviewCityAdminDeliveryPartnerApplication, updateCityAdminDeliveryPartnerDetails } from './deliveryPartnerApplication.controller.js';
 import {
   arbitrateCityAdminReturnDispute,
   assignCityAdminDeliveryPartner,
@@ -18,16 +18,19 @@ import {
   createCityAdminSupportTicket,
 } from '../support/supportTicket.controller.js';
 import {
-  cityAdminConfirmSellerMobileChange,
-  cityAdminDirectRegisterSeller,
-  cityAdminInitiateSellerMobileChange,
-  cityAdminRequestTempAccess,
-  cityAdminReviewComplianceChange,
-  cityAdminReviewProduct,
-  cityAdminReviewSellerApplicationV2,
-  reportSellerHandoverFailure,
-  revokeTempAccess,
-} from '../seller/sellerExtended.controller.js';
+  getCityAdminCashSettlement,
+  recordCityAdminCashCollection,
+  submitCityAdminBankDeposit,
+  submitCityAdminQuickyTransfer,
+} from './cashSettlement.controller.js';
+import {
+  downloadOrderDocumentPdfController,
+  listOrderDocumentsController,
+} from '../orders/orderReceipt.controller.js';
+import {
+  listCityAdminProductChanges,
+  listCityAdminSellerActivity,
+} from './cityAdminActivity.controller.js';
 
 export const cityAdminRoutes = Router();
 
@@ -38,22 +41,24 @@ cityAdminRoutes.get('/service-zones', getCityAdminServiceZones);
 cityAdminRoutes.post('/service-zone-change-requests', createCityAdminServiceZoneChangeRequest);
 cityAdminRoutes.get('/sellers', listCityAdminSellers);
 cityAdminRoutes.post('/sellers', createCityAdminSeller);
-cityAdminRoutes.post('/sellers/direct-register', cityAdminDirectRegisterSeller);
-cityAdminRoutes.patch('/seller-applications/:applicationId/review-v2', cityAdminReviewSellerApplicationV2);
-cityAdminRoutes.post('/sellers/:sellerId/mobile-change/initiate', cityAdminInitiateSellerMobileChange);
-cityAdminRoutes.post('/sellers/:sellerId/mobile-change/confirm', cityAdminConfirmSellerMobileChange);
-cityAdminRoutes.patch('/sellers/:sellerId/compliance-change/review', cityAdminReviewComplianceChange);
-cityAdminRoutes.post('/sellers/:sellerId/temp-access/request', cityAdminRequestTempAccess);
-cityAdminRoutes.post('/sellers/:sellerId/temp-access/revoke', revokeTempAccess);
 cityAdminRoutes.get('/products', listCityAdminProducts);
+cityAdminRoutes.get('/product-changes', listCityAdminProductChanges);
+cityAdminRoutes.get('/seller-activity', listCityAdminSellerActivity);
 cityAdminRoutes.post('/products/:productId/flags', flagCityAdminProduct);
 cityAdminRoutes.patch('/products/:productId/review', reviewCityAdminProduct);
-cityAdminRoutes.patch('/products/:productId/review-v2', cityAdminReviewProduct);
-cityAdminRoutes.post('/orders/:orderId/handover/fail', reportSellerHandoverFailure);
 cityAdminRoutes.get('/delivery-partners', listCityAdminDeliveryPartners);
+cityAdminRoutes.post('/delivery-partners/register', registerCityAdminDeliveryPartner);
+cityAdminRoutes.get('/delivery-partners/:partnerId/details', getCityAdminDeliveryPartnerDetails);
+cityAdminRoutes.patch('/delivery-partners/:partnerId/details', updateCityAdminDeliveryPartnerDetails);
 cityAdminRoutes.patch('/delivery-partners/:partnerId/status', updateCityAdminDeliveryPartnerStatus);
 cityAdminRoutes.get('/remittance/summary', listCityAdminRemittanceSummary);
 cityAdminRoutes.post('/remittance/settle', settleCityAdminCashRemittance);
+
+// Daily Cash Collection, Bank Deposit & Quicky Main Account Transfer
+cityAdminRoutes.get('/cash-settlement', getCityAdminCashSettlement);
+cityAdminRoutes.post('/cash-settlement/collections', recordCityAdminCashCollection);
+cityAdminRoutes.post('/cash-settlement/bank-deposit', submitCityAdminBankDeposit);
+cityAdminRoutes.post('/cash-settlement/quicky-transfer', submitCityAdminQuickyTransfer);
 
 cityAdminRoutes.get('/delivery-partner-applications', listCityAdminDeliveryPartnerApplications);
 cityAdminRoutes.patch('/delivery-partner-applications/:applicationId/review', reviewCityAdminDeliveryPartnerApplication);
@@ -62,10 +67,19 @@ cityAdminRoutes.patch('/delivery-partner-applications/:applicationId/review', re
 cityAdminRoutes.get('/support-tickets', listCityAdminSupportTickets);
 cityAdminRoutes.post('/support-tickets', createCityAdminSupportTicket);
 
+// Daily closing reports, District audit logs, Private remuneration & Notification centre
+cityAdminRoutes.get('/daily-closing', getCityAdminDailyClosing);
+cityAdminRoutes.post('/daily-closing', submitCityAdminDailyClosing);
+cityAdminRoutes.get('/audit-logs', listCityAdminAuditLogs);
+cityAdminRoutes.get('/remuneration', getCityAdminRemuneration);
+cityAdminRoutes.get('/notifications', listCityAdminNotifications);
+
 // Static / collection order endpoints MUST precede parameterized :orderId
 cityAdminRoutes.get('/orders', listCityAdminOrders);
 cityAdminRoutes.get('/orders/escalations', listCityAdminFailedDeliveries);
 cityAdminRoutes.get('/orders/:orderId', getCityAdminOrder);
+cityAdminRoutes.get('/orders/:orderId/documents', listOrderDocumentsController);
+cityAdminRoutes.get('/orders/:orderId/documents/:docId/pdf', downloadOrderDocumentPdfController);
 cityAdminRoutes.put('/orders/:orderId/delivery-partner', assignCityAdminDeliveryPartner);
 cityAdminRoutes.post('/orders/:orderId/return-arbitration', arbitrateCityAdminReturnDispute);
 cityAdminRoutes.put('/orders/:orderId/reverse-partner', assignCityAdminReverseDeliveryPartner);

@@ -867,6 +867,32 @@ export const updateProduct: RequestHandler = async (req, res) => {
         foodComplianceStatus,
         ...(input.isActive === true ? { approvalStatus: 'approved' } : {}),
       };
+      const trackedFields = ['name', 'pricePaise', 'stock', 'isActive', 'categoryId', 'subcategoryId', 'description'] as const;
+      const fieldChanges: Array<{ field: string; previousValue: unknown; newValue: unknown }> = [];
+      for (const key of trackedFields) {
+        if ((changes as Record<string, unknown>)[key] !== undefined && (existing as any)[key] !== (changes as Record<string, unknown>)[key]) {
+          fieldChanges.push({
+            field: key,
+            previousValue: (existing as any)[key] ?? null,
+            newValue: (changes as Record<string, unknown>)[key],
+          });
+        }
+      }
+      if (input.imageUrls !== undefined && JSON.stringify(existing.imageUrls || []) !== JSON.stringify(input.imageUrls)) {
+        fieldChanges.push({
+          field: 'imageUrls',
+          previousValue: `${(existing.imageUrls || []).length} image(s)`,
+          newValue: `${input.imageUrls.length} image(s)`,
+        });
+      }
+      // Important product detail changes by a Seller require City Admin approval
+      const requiresReapproval =
+        req.user?.role === 'seller' &&
+        fieldChanges.some((c) => ['name', 'description', 'categoryId', 'subcategoryId', 'imageUrls'].includes(c.field));
+      if (requiresReapproval) {
+        (changes as Record<string, unknown>).approvalStatus = 'pending';
+      }
+
       existing.set(changes);
       await existing.save({ session });
       await AuditLog.create([{
@@ -874,7 +900,13 @@ export const updateProduct: RequestHandler = async (req, res) => {
         action: 'product.updated',
         resourceType: 'product',
         resourceId: String(existing.id),
-        metadata: { changedFields: Object.keys(changes) },
+        metadata: {
+          productName: existing.name,
+          sellerId: existing.sellerId ? String(existing.sellerId) : null,
+          changedFields: Object.keys(changes),
+          fieldChanges,
+          approvalStatus: existing.approvalStatus,
+        },
       }], { session });
       return existing;
     });

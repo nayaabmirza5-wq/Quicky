@@ -988,6 +988,11 @@ export const MeeshoSlipModal: React.FC<MeeshoSlipModalProps> = ({
 
       {/* Responsive & Print-specific CSS */}
       <style>{`
+        #meesho-printable-sheet th,
+        #meesho-printable-sheet td {
+          color: #000000 !important;
+          background: transparent !important;
+        }
         @media screen and (max-width: 680px) {
           .meesho-sheet {
             padding: 14px 10px !important;

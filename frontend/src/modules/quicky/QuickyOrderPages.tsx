@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { api, resolveProductImageUrl } from '../../api';
 import { useAuth } from '../../AuthContext';
-import { MeeshoSlipModal } from '../../components/MeeshoSlipModal';
+import { OrderReceiptsModal } from '../../components/OrderReceiptsModal';
 import { CustomerReturnAndCancelPanel } from '../../ReturnDisputeSystem';
 import type { Order } from '../../types';
 import { QuickyStatePanel, QuickyStatusBadge, type QuickyBadgeVariant } from './QuickyPrimitives';
@@ -71,6 +71,7 @@ export function QuickyOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<'all' | 'active' | 'delivered' | 'cancelled'>('all');
+  const [receiptOrderId, setReceiptOrderId] = useState<string | null>(null);
 
   const loadOrders = async () => {
     if (!user) return;
@@ -172,9 +173,13 @@ export function QuickyOrdersPage() {
         <QuickyStatePanel
           variant="empty"
           title="No orders in this view"
-          description="Place an order from your nearby local shops and track every step live right here."
-          actionLabel="Explore Nearby Shops"
-          onAction={() => navigate('/shop')}
+          description={
+            user.role === 'seller'
+              ? `You are currently signed in as Seller (${user.name || user.phoneE164}). Incoming shop orders are in your Seller Dashboard, and customer orders placed on another mobile number appear under that customer account.`
+              : 'Place an order from your nearby local shops and track every step live right here.'
+          }
+          actionLabel={user.role === 'seller' ? 'Open Seller Dashboard' : 'Explore Nearby Shops'}
+          onAction={() => navigate(user.role === 'seller' ? '/seller' : '/shop')}
         />
       ) : (
         <div style={{ display: 'grid', gap: '1rem' }}>
@@ -213,10 +218,22 @@ export function QuickyOrdersPage() {
                 <span style={{ fontSize: '0.82rem', color: 'var(--q-text-muted)' }}>
                   Payment: <strong>{order.paymentMethod.toUpperCase()}</strong> ({formatStatusLabel(order.paymentStatus)})
                 </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
                   <strong style={{ color: 'var(--q-price-accent)', fontSize: '1.05rem' }}>
                     {formatINR(order.totalPaise)}
                   </strong>
+                  <button
+                    type="button"
+                    className="q-btn q-btn-secondary q-btn-sm"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setReceiptOrderId(order._id);
+                    }}
+                  >
+                    <Printer size={13} />
+                    <span>Receipt / PDF</span>
+                  </button>
                   <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--q-purple)' }}>
                     Track Order →
                   </span>
@@ -225,6 +242,13 @@ export function QuickyOrdersPage() {
             </Link>
           ))}
         </div>
+      )}
+      {receiptOrderId && (
+        <OrderReceiptsModal
+          orderId={receiptOrderId}
+          scope="customer"
+          onClose={() => setReceiptOrderId(null)}
+        />
       )}
     </div>
   );
@@ -332,13 +356,10 @@ export function QuickyOrderDetailPage() {
   return (
     <div className="q-page-narrow">
       {showSlip && (
-        <MeeshoSlipModal
-          order={order}
+        <OrderReceiptsModal
+          orderId={order._id}
+          scope="customer"
           onClose={() => setShowSlip(false)}
-          sellerBusinessName={order.sellerPickup?.sellerName || 'Quicky Local Shop'}
-          sellerAddress={order.sellerPickup?.address}
-          sellerPhone={order.sellerPickup?.phoneE164}
-          sellerGstin={order.sellerPickup?.gstin}
         />
       )}
 
@@ -352,7 +373,7 @@ export function QuickyOrderDetailPage() {
         <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
           <button type="button" className="q-btn q-btn-secondary q-btn-sm" onClick={() => setShowSlip(true)}>
             <Printer size={14} />
-            <span>Print Invoice & Slip</span>
+            <span>Receipts &amp; Bills (PDF)</span>
           </button>
           <button type="button" className="q-btn q-btn-secondary q-btn-sm" onClick={handleCopyRef}>
             <ClipboardCopy size={14} />
@@ -460,6 +481,41 @@ export function QuickyOrderDetailPage() {
           </div>
         )}
       </section>
+
+      {/* Consolidated Multi-Seller Readiness Banner */}
+      {!isCancelled && order.subOrders && order.subOrders.length > 1 && (() => {
+        const totalSellers = order.subOrders.length;
+        const readySellers = order.subOrders.filter((s) => s.prepStatus === 'ready_for_pickup' || s.prepStatus === 'picked_up').length;
+        if (readySellers < totalSellers) {
+          return (
+            <section
+              className="q-card"
+              style={{
+                padding: '1rem 1.25rem',
+                marginBottom: '1.1rem',
+                borderColor: 'rgba(245, 158, 11, 0.4)',
+                background: 'rgba(245, 158, 11, 0.08)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--q-text-heading)' }}>
+                  Waiting for All Sellers ({readySellers}/{totalSellers} Shops Ready)
+                </div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--q-text-body)', marginTop: 2 }}>
+                  One Quicky Delivery Partner will be assigned to collect from all {totalSellers} shops together as soon as every seller finishes packing.
+                </div>
+              </div>
+              <QuickyStatusBadge variant="pending" label={`${readySellers}/${totalSellers} Ready`} />
+            </section>
+          );
+        }
+        return null;
+      })()}
 
       {/* 8-Stage Quicky Delivery Journey Stepper (Spec §5) */}
       {!isCancelled && (

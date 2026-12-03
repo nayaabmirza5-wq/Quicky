@@ -1,0 +1,725 @@
+/* ==========================================================================
+   Quicky City Admin Dashboard — Dual Light & Dark Theme System
+   Matches Quicky City Admin UI/UX Spec (Light & Dark Modes)
+   ========================================================================== */
+
+.city-admin-shell {
+  --ca-bg: #F8FAFC;
+  --ca-bg-image: none;
+  --ca-surface: #FFFFFF;
+  --ca-surface-subtle: #F8FAFC;
+  --ca-surface-hover: #F1F5F9;
+  --ca-border: #E2E8F0;
+  --ca-border-strong: #CBD5E1;
+  --ca-text: #0F172A;
+  --ca-text-soft: #334155;
+  --ca-muted: #64748B;
+  --ca-sidebar-bg: #171027;
+  --ca-sidebar-border: rgba(167, 146, 232, 0.16);
+  --ca-plum: #5B3FD9;
+  --ca-plum-hover: #4C31C4;
+  --ca-plum-soft: rgba(91, 63, 217, 0.1);
+  --ca-plum-dark: #171027;
+  --ca-gradient: linear-gradient(135deg, #6FDCE2 0%, #8EE3B6 55%, #E9E27B 100%);
+  --ca-active-nav: linear-gradient(135deg, #5B3FD9 0%, #7C5CE6 100%);
+  --ca-green: #16A34A;
+  --ca-green-soft: #ECFDF5;
+  --ca-green-border: #A7F3D0;
+  --ca-green-text: #15803D;
+  --ca-amber: #D97706;
+  --ca-amber-soft: #FFFBEB;
+  --ca-amber-border: #FDE68A;
+  --ca-amber-text: #B45309;
+  --ca-red: #DC2626;
+  --ca-red-soft: #FEF2F2;
+  --ca-red-border: #FECACA;
+  --ca-red-text: #B91C1C;
+  --ca-blue-soft: #EFF6FF;
+  --ca-blue-border: #BFDBFE;
+  --ca-blue-text: #1D4ED8;
+  --ca-input-bg: #FFFFFF;
+  --ca-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  color: var(--ca-text);
+  background-color: var(--ca-bg);
+  background-image: var(--ca-bg-image);
+  font-family: var(--q-font-sans, 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif);
+}
+
+:root[data-theme='dark'] .city-admin-shell {
+  --ca-bg: #171027;
+  --ca-bg-image: radial-gradient(ellipse 75% 80% at 15% 20%, rgba(91, 63, 217, 0.22) 0%, transparent 65%);
+  --ca-surface: #302044;
+  --ca-surface-subtle: #24183A;
+  --ca-surface-hover: #3A2752;
+  --ca-border: rgba(167, 146, 232, 0.22);
+  --ca-border-strong: rgba(167, 146, 232, 0.36);
+  --ca-text: #FFFFFF;
+  --ca-text-soft: #E9E2FA;
+  --ca-muted: #B8A9D9;
+  --ca-sidebar-bg: #130C22;
+  --ca-sidebar-border: rgba(167, 146, 232, 0.18);
+  --ca-plum: #8B6FF0;
+  --ca-plum-hover: #7C5CE6;
+  --ca-plum-soft: rgba(139, 111, 240, 0.16);
+  --ca-plum-dark: #120C20;
+  --ca-green: #22C55E;
+  --ca-green-soft: rgba(22, 163, 74, 0.15);
+  --ca-green-border: rgba(74, 222, 128, 0.34);
+  --ca-green-text: #4ADE80;
+  --ca-amber: #F59E0B;
+  --ca-amber-soft: rgba(245, 158, 11, 0.15);
+  --ca-amber-border: rgba(251, 191, 36, 0.36);
+  --ca-amber-text: #FCD34D;
+  --ca-red: #EF4444;
+  --ca-red-soft: rgba(239, 68, 68, 0.16);
+  --ca-red-border: rgba(248, 113, 113, 0.38);
+  --ca-red-text: #FCA5A5;
+  --ca-blue-soft: rgba(59, 130, 246, 0.16);
+  --ca-blue-border: rgba(96, 165, 250, 0.36);
+  --ca-blue-text: #93C5FD;
+  --ca-input-bg: rgba(14, 10, 26, 0.88);
+  --ca-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+}
+
+/* Sidebar */
+.city-admin-sidebar {
+  background: var(--ca-sidebar-bg) !important;
+  border-right: 1px solid var(--ca-sidebar-border);
+  padding: 16px 12px 12px !important;
+}
+
+.city-admin-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 6px 14px !important;
+  text-decoration: none;
+}
+
+.city-admin-brand-sub {
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #B8A9D9;
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+
+.city-admin-assigned-city {
+  border: 1px solid rgba(167, 146, 232, 0.18) !important;
+  background: rgba(167, 146, 232, 0.08) !important;
+  border-radius: 10px !important;
+  margin-bottom: 12px !important;
+}
+
+.city-admin-nav-group > a {
+  min-height: 34px !important;
+  padding: 7px 10px !important;
+  border-radius: 8px !important;
+  font-size: 0.78rem !important;
+  color: #CFC6E6 !important;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.city-admin-nav-group > a:hover {
+  background: rgba(167, 146, 232, 0.12) !important;
+  color: #FFFFFF !important;
+}
+
+.city-admin-nav-group > a.active {
+  background: var(--ca-active-nav) !important;
+  color: #FFFFFF !important;
+  font-weight: 700 !important;
+  box-shadow: 0 4px 14px rgba(91, 63, 217, 0.36);
+}
+
+.city-admin-nav-label {
+  color: #8F82B0 !important;
+  font-size: 0.62rem !important;
+  margin: 8px 10px 4px !important;
+}
+
+/* Topbar */
+.city-admin-topbar {
+  min-height: 56px !important;
+  background: var(--ca-surface) !important;
+  border-bottom: 1px solid var(--ca-border) !important;
+  backdrop-filter: blur(12px);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+
+.city-admin-menu-toggle {
+  background: var(--ca-surface-subtle) !important;
+  border-color: var(--ca-border-strong) !important;
+  color: var(--ca-text) !important;
+}
+
+.city-admin-search {
+  background: var(--ca-input-bg) !important;
+  border: 1px solid var(--ca-border) !important;
+  border-radius: 9px !important;
+  height: 36px !important;
+  padding: 0 12px !important;
+  color: var(--ca-muted) !important;
+}
+
+.city-admin-search input {
+  color: var(--ca-text) !important;
+  font-size: 0.8rem !important;
+}
+
+.city-admin-search input::placeholder {
+  color: var(--ca-muted) !important;
+}
+
+.city-admin-search kbd {
+  border-color: var(--ca-border) !important;
+  color: var(--ca-muted) !important;
+}
+
+.city-admin-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--ca-green-soft);
+  border: 1px solid var(--ca-green-border);
+  color: var(--ca-green-text);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Page Headings */
+.city-admin-page-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.city-admin-eyebrow {
+  margin: 0 0 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ca-plum);
+}
+
+.city-admin-page-heading h1 {
+  margin: 0 0 4px;
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ca-text);
+}
+
+.city-admin-page-heading p:not(.city-admin-eyebrow) {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ca-muted);
+}
+
+.city-admin-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Buttons */
+.city-admin-primary-button {
+  background: var(--ca-active-nav) !important;
+  border: 1px solid transparent !important;
+  color: #FFFFFF !important;
+  border-radius: 9px !important;
+  font-weight: 700 !important;
+  box-shadow: 0 4px 12px rgba(91, 63, 217, 0.28);
+  cursor: pointer;
+}
+
+.city-admin-primary-button:hover {
+  filter: brightness(1.07);
+}
+
+.city-admin-gradient-button {
+  min-height: 36px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--ca-gradient);
+  color: #171027 !important;
+  border: none;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(111, 220, 226, 0.25);
+  transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.city-admin-gradient-button:hover:not(:disabled) {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+}
+
+.city-admin-secondary-button {
+  background: var(--ca-surface) !important;
+  border: 1px solid var(--ca-border-strong) !important;
+  color: var(--ca-text) !important;
+  border-radius: 9px !important;
+  cursor: pointer;
+}
+
+.city-admin-secondary-button:hover:not(:disabled) {
+  background: var(--ca-surface-hover) !important;
+}
+
+/* Metrics & Panels */
+.city-admin-metrics {
+  gap: 12px !important;
+  margin-bottom: 16px;
+}
+
+.city-admin-metric {
+  background: var(--ca-surface) !important;
+  border: 1px solid var(--ca-border) !important;
+  border-radius: 12px !important;
+  padding: 14px 16px !important;
+  box-shadow: var(--ca-shadow) !important;
+}
+
+.city-admin-metric > div {
+  color: var(--ca-muted) !important;
+  font-size: 0.72rem !important;
+  font-weight: 600;
+}
+
+.city-admin-metric .super-admin-icon {
+  background: var(--ca-plum-soft) !important;
+  color: var(--ca-plum) !important;
+  border-radius: 8px !important;
+}
+
+.city-admin-metric > strong {
+  color: var(--ca-text) !important;
+  font-size: 1.35rem !important;
+  margin-top: 6px !important;
+}
+
+.city-admin-panel {
+  background: var(--ca-surface) !important;
+  border: 1px solid var(--ca-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--ca-shadow) !important;
+  color: var(--ca-text);
+}
+
+.city-admin-panel-heading {
+  padding: 14px 18px 10px !important;
+  border-bottom: 1px solid var(--ca-border);
+}
+
+.city-admin-panel-heading h2 {
+  color: var(--ca-text) !important;
+  font-size: 0.96rem !important;
+}
+
+.city-admin-panel-heading p {
+  color: var(--ca-muted) !important;
+  font-size: 0.76rem !important;
+}
+
+.city-admin-panel-heading > a {
+  color: var(--ca-plum) !important;
+  font-size: 0.78rem !important;
+}
+
+.city-admin-period {
+  background: var(--ca-surface-subtle);
+  border-color: var(--ca-border) !important;
+  color: var(--ca-muted) !important;
+  font-size: 0.72rem !important;
+  padding: 4px 10px !important;
+  border-radius: 8px !important;
+}
+
+/* Charts & Donut in Dark Mode */
+:root[data-theme='dark'] .city-admin-shell .super-admin-donut::before {
+  background: #161028 !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .super-admin-donut strong,
+:root[data-theme='dark'] .city-admin-shell .super-admin-status-legend strong {
+  color: var(--ca-text) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .super-admin-donut span,
+:root[data-theme='dark'] .city-admin-shell .super-admin-status-legend {
+  color: var(--ca-muted) !important;
+}
+
+/* Tables */
+.city-admin-table th {
+  background: var(--ca-surface-subtle) !important;
+  border-bottom: 1px solid var(--ca-border) !important;
+  color: var(--ca-muted) !important;
+}
+
+.city-admin-table td {
+  border-bottom: 1px solid var(--ca-border) !important;
+  color: var(--ca-text-soft) !important;
+}
+
+.city-admin-table tr:hover td {
+  background: var(--ca-surface-hover) !important;
+}
+
+.city-admin-table td strong {
+  color: var(--ca-text) !important;
+}
+
+.city-admin-table td small {
+  color: var(--ca-muted) !important;
+}
+
+.city-admin-table td > a {
+  color: var(--ca-plum) !important;
+}
+
+/* Exceptions & Queue Summary */
+.city-admin-exception {
+  border-bottom-color: var(--ca-border) !important;
+}
+
+.city-admin-exception strong {
+  color: var(--ca-text) !important;
+  font-size: 0.78rem !important;
+}
+
+.city-admin-exception small {
+  color: var(--ca-muted) !important;
+  font-size: 0.72rem !important;
+}
+
+.city-admin-queue-summary {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--ca-border);
+}
+
+.city-admin-queue-summary > a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ca-surface-subtle);
+  border: 1px solid var(--ca-border);
+  color: var(--ca-text-soft);
+  font-size: 0.78rem;
+  text-decoration: none;
+}
+
+.city-admin-queue-summary > a:hover {
+  border-color: var(--ca-plum);
+}
+
+.city-admin-queue-summary strong {
+  color: var(--ca-text);
+  font-weight: 800;
+}
+
+/* Tabs, Search Fields & Inputs */
+.city-admin-tabs {
+  border-bottom-color: var(--ca-border) !important;
+  gap: 6px !important;
+}
+
+.city-admin-tabs button {
+  color: var(--ca-muted) !important;
+  font-size: 0.82rem !important;
+  min-height: 40px !important;
+}
+
+.city-admin-tabs button.active {
+  color: var(--ca-plum) !important;
+  border-bottom-color: var(--ca-plum) !important;
+}
+
+.city-admin-search-field {
+  background: var(--ca-input-bg) !important;
+  border: 1px solid var(--ca-border-strong) !important;
+  color: var(--ca-muted) !important;
+}
+
+.city-admin-search-field input {
+  color: var(--ca-text) !important;
+}
+
+.city-admin-order-tools select,
+.city-admin-date-filter input,
+.city-admin-shell select,
+.city-admin-shell input[type="text"],
+.city-admin-shell input[type="tel"],
+.city-admin-shell input[type="email"],
+.city-admin-shell input[type="number"],
+.city-admin-shell textarea {
+  background: var(--ca-input-bg);
+  border: 1px solid var(--ca-border-strong);
+  color: var(--ca-text);
+  border-radius: 8px;
+}
+
+.city-admin-filter-note {
+  background: var(--ca-plum-soft) !important;
+  border-bottom-color: var(--ca-border) !important;
+  color: var(--ca-text-soft) !important;
+}
+
+.city-admin-current-assignment {
+  background: var(--ca-surface-subtle) !important;
+  border-color: var(--ca-border) !important;
+  color: var(--ca-text) !important;
+}
+
+.city-admin-cockpit-hero,
+.city-admin-kpi-card,
+.city-admin-peaceful-card {
+  background: var(--ca-surface) !important;
+  border-color: var(--ca-border) !important;
+  color: var(--ca-text) !important;
+}
+
+.city-admin-hero-title,
+.kpi-main-val,
+.city-admin-peaceful-card h3 {
+  color: var(--ca-text) !important;
+}
+
+.city-admin-hero-desc,
+.kpi-label,
+.kpi-desc,
+.city-admin-peaceful-card p {
+  color: var(--ca-muted) !important;
+}
+
+.kpi-icon-pill,
+.kpi-sub-pill {
+  background: var(--ca-surface-subtle) !important;
+  border-color: var(--ca-border) !important;
+  color: var(--ca-text-soft) !important;
+}
+
+/* Modal Backdrop & Panel */
+.city-admin-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(10, 7, 20, 0.76);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.city-admin-modal-card {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--ca-surface);
+  color: var(--ca-text);
+  border: 1px solid var(--ca-border-strong);
+  border-radius: 16px;
+  padding: 1.5rem;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+}
+
+/* Status pills dark-mode safe */
+:root[data-theme='dark'] .city-admin-shell .status-badge,
+:root[data-theme='dark'] .city-admin-shell .status-pill {
+  border: 1px solid var(--ca-border-strong);
+}
+
+:root[data-theme='dark'] .city-admin-shell .status-delivered,
+:root[data-theme='dark'] .city-admin-shell .status-active,
+:root[data-theme='dark'] .city-admin-shell .status-approved {
+  background: var(--ca-green-soft) !important;
+  color: var(--ca-green-text) !important;
+  border-color: var(--ca-green-border) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .status-cancelled,
+:root[data-theme='dark'] .city-admin-shell .status-rejected,
+:root[data-theme='dark'] .city-admin-shell .status-failed {
+  background: var(--ca-red-soft) !important;
+  color: var(--ca-red-text) !important;
+  border-color: var(--ca-red-border) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .status-preparing,
+:root[data-theme='dark'] .city-admin-shell .status-pending {
+  background: var(--ca-amber-soft) !important;
+  color: var(--ca-amber-text) !important;
+  border-color: var(--ca-amber-border) !important;
+}
+
+/* ==========================================================================
+   Dark Theme Polish — Shared Controls, Charts, Review Cards, Tables & Scroll
+   ========================================================================== */
+
+:root[data-theme='dark'] .city-admin-shell {
+  color-scheme: dark;
+}
+
+:root[data-theme='dark'] .city-admin-shell select option {
+  background: #161028;
+  color: #F8FAFC;
+}
+
+:root[data-theme='dark'] .city-admin-shell .city-admin-metric {
+  background: linear-gradient(180deg, rgba(28, 20, 52, 0.92) 0%, rgba(20, 14, 38, 0.94) 100%) !important;
+  border-color: rgba(167, 146, 232, 0.18) !important;
+  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+:root[data-theme='dark'] .city-admin-shell .city-admin-metric.is-link:hover {
+  border-color: rgba(139, 111, 240, 0.55) !important;
+  box-shadow: 0 8px 24px rgba(91, 63, 217, 0.22) !important;
+  transform: translateY(-2px);
+}
+
+:root[data-theme='dark'] .city-admin-shell .city-admin-panel {
+  background: rgba(20, 14, 38, 0.92) !important;
+  border-color: rgba(167, 146, 232, 0.18) !important;
+}
+
+/* Charts & Donut in Dark Mode */
+:root[data-theme='dark'] .city-admin-shell .super-admin-chart-grid {
+  stroke: rgba(167, 146, 232, 0.12) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .super-admin-chart-area {
+  fill: rgba(139, 111, 240, 0.18) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .super-admin-chart-line {
+  stroke: #8B6FF0 !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .super-admin-chart-point {
+  fill: #161028 !important;
+  stroke: #6FDCE2 !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .super-admin-chart text {
+  fill: #A398C2 !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .super-admin-donut.is-empty {
+  background: rgba(167, 146, 232, 0.14) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .super-admin-status-legend > div {
+  border-bottom-color: rgba(167, 146, 232, 0.12) !important;
+  color: #CFC6E6 !important;
+}
+
+/* Shared Buttons, Pagination, Review Cards & Notices inside City Admin */
+:root[data-theme='dark'] .city-admin-shell .button {
+  background: var(--ca-active-nav);
+  border-color: transparent;
+  color: #FFFFFF;
+}
+
+:root[data-theme='dark'] .city-admin-shell .button-outline {
+  background: rgba(34, 24, 62, 0.72) !important;
+  border: 1px solid rgba(167, 146, 232, 0.34) !important;
+  color: #E2DCF5 !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .button-outline:hover:not(:disabled) {
+  background: rgba(139, 111, 240, 0.22) !important;
+  border-color: #8B6FF0 !important;
+  color: #FFFFFF !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .button-light {
+  background: rgba(239, 68, 68, 0.14) !important;
+  border: 1px solid rgba(248, 113, 113, 0.38) !important;
+  color: #FCA5A5 !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .button-light:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.26) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .panel,
+:root[data-theme='dark'] .city-admin-shell .city-admin-review-card {
+  background: rgba(24, 17, 44, 0.92) !important;
+  border: 1px solid rgba(167, 146, 232, 0.18) !important;
+  color: #F8FAFC !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .panel-heading {
+  border-bottom-color: rgba(167, 146, 232, 0.14) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .panel-heading h2,
+:root[data-theme='dark'] .city-admin-shell .review-field-grid dd {
+  color: #F8FAFC !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .review-field-grid dt,
+:root[data-theme='dark'] .city-admin-shell .field > span,
+:root[data-theme='dark'] .city-admin-shell .pagination {
+  color: #A398C2 !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .notice-success {
+  background: var(--ca-green-soft) !important;
+  border-color: var(--ca-green-border) !important;
+  color: var(--ca-green-text) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .notice-error,
+:root[data-theme='dark'] .city-admin-shell .city-admin-error {
+  background: var(--ca-red-soft) !important;
+  border-color: var(--ca-red-border) !important;
+  color: var(--ca-red-text) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .notice-info {
+  background: var(--ca-blue-soft) !important;
+  border-color: var(--ca-blue-border) !important;
+  color: var(--ca-blue-text) !important;
+}
+
+:root[data-theme='dark'] .city-admin-shell .status-badge,
+:root[data-theme='dark'] .city-admin-shell .status-pill {
+  background: rgba(139, 111, 240, 0.16);
+  color: #E2DCF5;
+}
+
+:root[data-theme='dark'] .city-admin-shell code {
+  background: rgba(32, 24, 58, 0.9) !important;
+  border-color: rgba(167, 146, 232, 0.22) !important;
+  color: #8EE3B6 !important;
+}

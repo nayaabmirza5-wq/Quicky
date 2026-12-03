@@ -1,4 +1,4 @@
-import { createContext, Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, api, getAccessToken, onSessionRefresh, refreshSession, resolveProductImageUrl, setAccessToken } from './api';
@@ -7,6 +7,16 @@ import { autoRegisterPushNotifications } from './pushNotifications';
 import type { ForegroundPushMessage } from './pushNotifications';
 import { CityAdminLiveTracker } from './CityAdminLiveTracker';
 import { CityAdminCashRemittanceDesk } from './CityAdminCashRemittanceDesk';
+import { CityAdminReportsPage } from './modules/cityAdmin/CityAdminReportsPage';
+import { CityAdminDeliveryPartnerForm } from './modules/cityAdmin/CityAdminDeliveryPartnerForm';
+import { CityAdminPartnerDetailModal } from './modules/cityAdmin/CityAdminPartnerDetailModal';
+import { CityAdminRemunerationPage } from './modules/cityAdmin/CityAdminRemunerationPage';
+import { CityAdminNotificationsPage } from './modules/cityAdmin/CityAdminNotificationsPage';
+import { CityAdminCashSettlementPage } from './modules/cityAdmin/CityAdminCashSettlementPage';
+import { SuperAdminCashSettlementsPanel } from './modules/superAdmin/SuperAdminCashSettlementsPanel';
+import { OrderReceiptsModal } from './components/OrderReceiptsModal';
+import { QuickyThemeToggle } from './modules/quicky/QuickyPrimitives';
+import './styles/city-admin.css';
 import { DeliveryPartnerCockpit } from './modules/delivery/DeliveryPartnerCockpit';
 import { SellerPortal } from './modules/seller/SellerPortal';
 import { SellerOnboardingWizard } from './pages/seller/SellerOnboardingWizard';
@@ -401,6 +411,7 @@ function App(): ReactNode {
               <Route path="/super-admin/payments" element={<SuperAdminGate><SuperAdminPaymentsPage /></SuperAdminGate>} />
               <Route path="/super-admin/refunds" element={<SuperAdminGate><SuperAdminRefundsPage /></SuperAdminGate>} />
               <Route path="/super-admin/settlements" element={<SuperAdminGate><SuperAdminSettlementsPage /></SuperAdminGate>} />
+              <Route path="/super-admin/cash-settlements" element={<SuperAdminGate><SuperAdminCashSettlementsPanel /></SuperAdminGate>} />
               <Route path="/super-admin/payouts" element={<SuperAdminGate><SuperAdminPayoutsPage /></SuperAdminGate>} />
               <Route path="/super-admin/reports" element={<SuperAdminGate><SuperAdminReportsPage /></SuperAdminGate>} />
               <Route path="/super-admin/settings" element={<SuperAdminGate><SuperAdminSettingsPage /></SuperAdminGate>} />
@@ -413,7 +424,11 @@ function App(): ReactNode {
               <Route path="/city-admin/orders" element={<CityAdminGate><CityAdminOrdersPage /></CityAdminGate>} />
               <Route path="/city-admin/orders/:id" element={<CityAdminGate><CityAdminOrderDetailPage /></CityAdminGate>} />
               <Route path="/city-admin/remittance" element={<CityAdminGate><CityAdminCashRemittanceDesk /></CityAdminGate>} />
+              <Route path="/city-admin/cash-settlement" element={<CityAdminGate><CityAdminCashSettlementPage /></CityAdminGate>} />
               <Route path="/city-admin/delivery-partners" element={<CityAdminGate><CityAdminDeliveryPartnersPage /></CityAdminGate>} />
+              <Route path="/city-admin/reports" element={<CityAdminGate><CityAdminReportsPage /></CityAdminGate>} />
+              <Route path="/city-admin/remuneration" element={<CityAdminGate><CityAdminRemunerationPage /></CityAdminGate>} />
+              <Route path="/city-admin/notifications" element={<CityAdminGate><CityAdminNotificationsPage /></CityAdminGate>} />
               <Route path="/city-admin/profile" element={<CityAdminGate><CityAdminProfilePage /></CityAdminGate>} />
               <Route path="/admin" element={<AdminGate><AdminDashboardPage /></AdminGate>} />
               <Route path="/admin/products" element={<AdminGate><AdminProductsPage /></AdminGate>} />
@@ -567,6 +582,7 @@ const superAdminNavGroups = [
     label: 'Finance',
     items: [
       { label: 'Payments & Reconciliation', icon: 'payments', path: '/super-admin/payments' },
+      { label: 'City Admin Cash Deposits', icon: 'payments', path: '/super-admin/cash-settlements' },
       { label: 'Refunds', icon: 'refunds', path: '/super-admin/refunds' },
       { label: 'Seller Settlements', icon: 'settlements', path: '/super-admin/settlements' },
       { label: 'Delivery Partner Payouts', icon: 'payouts', path: '/super-admin/payouts' },
@@ -627,6 +643,7 @@ function SuperAdminLayout({ children }: { children: ReactNode }): ReactNode {
     '/super-admin/customers': 'Customers',
     '/super-admin/support': 'Support & Disputes',
     '/super-admin/payments': 'Payments & Reconciliation',
+    '/super-admin/cash-settlements': 'City Admin Cash Deposits & Transfers',
     '/super-admin/refunds': 'Refunds',
     '/super-admin/settlements': 'Seller Settlements',
     '/super-admin/payouts': 'Delivery Partner Payouts',
@@ -1614,7 +1631,7 @@ function SuperAdminSellersPage(): ReactNode {
             <table className="super-admin-table">
               <thead>
                 <tr>
-                  <th>Seller / SHG</th>
+                  <th>Seller / Shop</th>
                   <th>Phone & City</th>
                   <th>Tax Regime & Enrolment ID / GSTIN</th>
                   <th>PAN</th>
@@ -2276,6 +2293,7 @@ function SuperAdminOrdersPage(): ReactNode {
 
 function SuperAdminOrderDetailPage(): ReactNode {
   const { id = '' } = useParams();
+  const [showReceipts, setShowReceipts] = useState(false);
   const result = useLoad(() => api.adminOrder(id), [id]);
   useRefreshOnFocus(result.reload);
   const order = result.data;
@@ -2283,7 +2301,11 @@ function SuperAdminOrderDetailPage(): ReactNode {
   if (!order) return <div className="super-admin-page"><Notice tone="error">{result.error || 'Order not found.'}</Notice><Link className="super-admin-text-link" to="/super-admin/orders">← Back to orders</Link></div>;
   return (
     <div className="super-admin-page">
-      <div className="super-admin-page-heading"><div><p className="super-admin-eyebrow"><Link to="/super-admin/orders">Orders & Assignments</Link> / Order</p><h1>{order.orderReference}</h1><p>{order.createdAt ? new Date(order.createdAt).toLocaleString('en-IN') : 'Date unavailable'} · {order.items.length} line item(s)</p></div></div>
+      {showReceipts && <OrderReceiptsModal orderId={order._id} scope="super_admin" onClose={() => setShowReceipts(false)} />}
+      <div className="super-admin-page-heading">
+        <div><p className="super-admin-eyebrow"><Link to="/super-admin/orders">Orders & Assignments</Link> / Order</p><h1>{order.orderReference}</h1><p>{order.createdAt ? new Date(order.createdAt).toLocaleString('en-IN') : 'Date unavailable'} · {order.items.length} line item(s)</p></div>
+        <button type="button" className="super-admin-primary-button" onClick={() => setShowReceipts(true)}>Receipts &amp; Seller Bills (PDF)</button>
+      </div>
       <div className="super-admin-metrics">
         <SuperAdminMetric label="Total" value={formatMoney(order.totalPaise)} icon="payments" />
         <SuperAdminMetric label="Payment" value={order.paymentStatus.replaceAll('_', ' ')} icon="payments" detail={order.paymentMethod.toUpperCase()} />
@@ -2622,16 +2644,20 @@ const cityAdminNavGroups = [
     label: 'Local Operations',
     items: [
       { label: 'My Service Zones', icon: 'cities', path: '/city-admin/service-zones' },
-      { label: 'Sellers & SHGs', icon: 'sellers', path: '/city-admin/sellers' },
+      { label: 'Sellers & Shops', icon: 'sellers', path: '/city-admin/sellers' },
       { label: 'Products & Inventory', icon: 'products', path: '/city-admin/products' },
       { label: 'Orders & Assignments', icon: 'orders', path: '/city-admin/orders' },
       { label: 'Cash Remittance Desk', icon: 'payments', path: '/city-admin/remittance' },
+      { label: 'Daily Cash & Settlement', icon: 'payments', path: '/city-admin/cash-settlement' },
       { label: 'Delivery Partners', icon: 'delivery', path: '/city-admin/delivery-partners' },
+      { label: 'Reports & Closing', icon: 'overview', path: '/city-admin/reports' },
     ],
   },
   {
     label: 'Account',
     items: [
+      { label: 'Notifications', icon: 'support', path: '/city-admin/notifications' },
+      { label: 'My Performance & Pay', icon: 'payments', path: '/city-admin/remuneration' },
       { label: 'My Profile', icon: 'roles', path: '/city-admin/profile' },
     ],
   },
@@ -2673,6 +2699,17 @@ function CityAdminLayout({ children }: { children: ReactNode }): ReactNode {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [theme, setTheme] = useState<string>(() => document.documentElement.dataset.theme || localStorage.getItem('quicky-theme') || 'light');
+  const handleSetTheme = useCallback((next: 'light' | 'dark') => {
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem('quicky-theme', next);
+      localStorage.setItem('esakhi-theme', next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const displayName = user?.name || 'City Administrator';
   const readyPickupQuery = useMemo(() => new URLSearchParams({ page: '1', limit: '20', fulfilmentStatus: 'ready_for_pickup', unassignedOnly: 'true' }), []);
   const readyOrders = useLoad(() => api.cityAdminOrders(readyPickupQuery), [user?.id, user?.assignedCity]);
@@ -2818,6 +2855,7 @@ function CityAdminLayout({ children }: { children: ReactNode }): ReactNode {
                 <span aria-hidden="true">🔔</span> Ready for Pickup ({unassignedReadyOrders.length}) — Assign Partner
               </button>
             )}
+            <QuickyThemeToggle theme={theme} onChange={handleSetTheme} />
             <span className="city-admin-live-badge">
               <span className="pulse-dot-green" style={{ width: '7px', height: '7px' }} />
               Live Operations · {user?.assignedCity ?? 'Damoh'}
@@ -3218,47 +3256,47 @@ function CityAdminServiceZonesPage(): ReactNode {
 
       {/* 4 EXECUTIVE KPI CARDS */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '18px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em', display: 'block' }}>Operational City</span>
-          <strong style={{ fontSize: '18px', color: '#0f172a', display: 'block', marginTop: '6px' }}>{data?.city ?? 'Damoh'}, {data?.state ?? 'Madhya Pradesh'}</strong>
-          <small style={{ color: '#0284c7', fontWeight: 600, display: 'block', marginTop: '4px' }}>Active Platform Hub</small>
+        <div style={{ background: 'var(--ca-surface)', border: '1px solid var(--ca-border)', borderRadius: '12px', padding: '18px 20px', boxShadow: 'var(--ca-shadow)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em', display: 'block' }}>Operational City</span>
+          <strong style={{ fontSize: '18px', color: 'var(--ca-text)', display: 'block', marginTop: '6px' }}>{data?.city ?? 'Damoh'}, {data?.state ?? 'Madhya Pradesh'}</strong>
+          <small style={{ color: 'var(--ca-blue-text)', fontWeight: 600, display: 'block', marginTop: '4px' }}>Active Platform Hub</small>
         </div>
 
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '18px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em', display: 'block' }}>Designated Administrator</span>
+        <div style={{ background: 'var(--ca-surface)', border: '1px solid var(--ca-border)', borderRadius: '12px', padding: '18px 20px', boxShadow: 'var(--ca-shadow)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em', display: 'block' }}>Designated Administrator</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '6px' }}>
-            <span style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#f3e8f7', color: '#4A0E4E', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '13px' }}>
+            <span style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--ca-plum-soft)', color: 'var(--ca-plum)', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '13px' }}>
               {(admin?.name || 'A').slice(0, 1).toUpperCase()}
             </span>
             <div>
-              <strong style={{ fontSize: '15px', color: '#0f172a', display: 'block', lineHeight: 1.2 }}>{admin?.name || 'City Administrator'}</strong>
-              <small style={{ color: '#64748b', fontSize: '12px' }}>{admin?.phoneE164 || ''}</small>
+              <strong style={{ fontSize: '15px', color: 'var(--ca-text)', display: 'block', lineHeight: 1.2 }}>{admin?.name || 'City Administrator'}</strong>
+              <small style={{ color: 'var(--ca-muted)', fontSize: '12px' }}>{admin?.phoneE164 || ''}</small>
             </div>
           </div>
         </div>
 
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '18px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em', display: 'block' }}>Coverage Network</span>
+        <div style={{ background: 'var(--ca-surface)', border: '1px solid var(--ca-border)', borderRadius: '12px', padding: '18px 20px', boxShadow: 'var(--ca-shadow)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em', display: 'block' }}>Coverage Network</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
             <span className="pulse-dot-green" style={{ width: '8px', height: '8px' }} />
-            <strong style={{ fontSize: '15px', color: '#059669' }}>Active Service Coverage</strong>
+            <strong style={{ fontSize: '15px', color: 'var(--ca-green-text)' }}>Active Service Coverage</strong>
           </div>
-          <small style={{ color: '#64748b', fontSize: '12px', display: 'block', marginTop: '4px' }}>Local delivery partner fleet ready</small>
+          <small style={{ color: 'var(--ca-muted)', fontSize: '12px', display: 'block', marginTop: '4px' }}>Local delivery partner fleet ready</small>
         </div>
 
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '18px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em', display: 'block' }}>Standard Delivery Fee</span>
-          <strong style={{ fontSize: '20px', color: '#0f172a', display: 'block', marginTop: '4px' }}>₹29.00</strong>
-          <small style={{ color: '#64748b', fontSize: '12px', display: 'block', marginTop: '2px' }}>Flat express rate across all sectors</small>
+        <div style={{ background: 'var(--ca-surface)', border: '1px solid var(--ca-border)', borderRadius: '12px', padding: '18px 20px', boxShadow: 'var(--ca-shadow)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em', display: 'block' }}>Standard Delivery Fee</span>
+          <strong style={{ fontSize: '20px', color: 'var(--ca-text)', display: 'block', marginTop: '4px' }}>₹29.00</strong>
+          <small style={{ color: 'var(--ca-muted)', fontSize: '12px', display: 'block', marginTop: '2px' }}>Flat express rate across all sectors</small>
         </div>
       </div>
 
       {/* SERVICEABLE LOCALITIES TABLE */}
-      <section className="city-admin-panel" style={{ borderRadius: '12px', border: '1px solid #e2e8f0', background: '#ffffff', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-        <div className="city-admin-panel-heading" style={{ padding: '18px 20px', borderBottom: '1px solid #f1f5f9' }}>
+      <section className="city-admin-panel">
+        <div className="city-admin-panel-heading">
           <div>
-            <h2 style={{ fontSize: '17px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Serviceable Localities &amp; Delivery Sectors</h2>
-            <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: '13px' }}>Active delivery sectors served by your local delivery partner fleet under PIN 470661.</p>
+            <h2>Serviceable Localities &amp; Delivery Sectors</h2>
+            <p>Active delivery sectors served by your local delivery partner fleet under PIN 470661.</p>
           </div>
           <span className="city-admin-period">Live Operations</span>
         </div>
@@ -3281,29 +3319,29 @@ function CityAdminServiceZonesPage(): ReactNode {
                 {data.zones.map((zone) => (
                   <tr key={zone.name}>
                     <td style={{ padding: '14px 20px' }}>
-                      <strong style={{ fontSize: '14px', color: '#0f172a' }}>{zone.name}</strong>
+                      <strong style={{ fontSize: '14px', color: 'var(--ca-text)' }}>{zone.name}</strong>
                     </td>
                     <td style={{ padding: '14px 16px' }}>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                         {zone.coveredLocalities.map((loc) => (
-                          <span key={loc} style={{ background: '#f1f5f9', color: '#334155', padding: '3px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 500 }}>
+                          <span key={loc} style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', color: 'var(--ca-text-soft)', padding: '3px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 500 }}>
                             {loc}
                           </span>
                         ))}
                       </div>
                     </td>
                     <td style={{ padding: '14px 16px' }}>
-                      <code style={{ background: '#f8fafc', padding: '3px 6px', borderRadius: '4px', border: '1px solid #e2e8f0', fontSize: '12px' }}>
+                      <code style={{ background: 'var(--ca-surface-subtle)', padding: '3px 6px', borderRadius: '4px', border: '1px solid var(--ca-border)', fontSize: '12px' }}>
                         {zone.postalCodes.join(', ')}
                       </code>
                     </td>
                     <td style={{ padding: '14px 16px' }}>
-                      <span style={{ fontWeight: 650, color: '#0f172a' }}>
+                      <span style={{ fontWeight: 650, color: 'var(--ca-text)' }}>
                         {zone.deliveryFeePaise !== undefined ? formatMoney(zone.deliveryFeePaise) : '₹29.00'}
                       </span>
                     </td>
                     <td style={{ padding: '14px 16px' }}>
-                      <span style={{ fontWeight: 600, color: '#0f172a' }}>{zone.activeDeliveryCount}</span>
+                      <span style={{ fontWeight: 600, color: 'var(--ca-text)' }}>{zone.activeDeliveryCount}</span>
                     </td>
                     <td style={{ padding: '14px 20px' }}>
                       <StatusBadge value={zone.status} />
@@ -3414,38 +3452,38 @@ function CityAdminOrdersPage(): ReactNode {
 
       {/* COD & PAYMENT RECONCILIATION SUMMARY BAR */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '16px' }}>
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '14px 16px', borderLeft: '4px solid #16a34a', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Total Prepaid (UPI / Online)</span>
-          <strong style={{ fontSize: '18px', color: '#16a34a', display: 'block', marginTop: '4px' }}>
+        <div style={{ background: 'var(--ca-surface)', border: '1px solid var(--ca-border)', borderRadius: '10px', padding: '14px 16px', borderLeft: '4px solid #16a34a', boxShadow: 'var(--ca-shadow)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Total Prepaid (UPI / Online)</span>
+          <strong style={{ fontSize: '18px', color: 'var(--ca-green-text)', display: 'block', marginTop: '4px' }}>
             {formatMoney(prepaidTotalPaise)}
           </strong>
-          <small style={{ color: '#15803d', fontSize: '11px' }}>Auto-Confirmed in Bank</small>
+          <small style={{ color: 'var(--ca-muted)', fontSize: '11px' }}>Auto-Confirmed in Bank</small>
         </div>
 
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '14px 16px', borderLeft: '4px solid #0284c7', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>COD Paid Online at Doorstep</span>
-          <strong style={{ fontSize: '18px', color: '#0284c7', display: 'block', marginTop: '4px' }}>
+        <div style={{ background: 'var(--ca-surface)', border: '1px solid var(--ca-border)', borderRadius: '10px', padding: '14px 16px', borderLeft: '4px solid #38bdf8', boxShadow: 'var(--ca-shadow)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>COD Paid Online at Doorstep</span>
+          <strong style={{ fontSize: '18px', color: 'var(--ca-blue-text)', display: 'block', marginTop: '4px' }}>
             {formatMoney(codOnlineTotalPaise)}
           </strong>
-          <small style={{ color: '#0369a1', fontSize: '11px' }}>Direct UPI QR · ₹0 Cash Liability</small>
+          <small style={{ color: 'var(--ca-muted)', fontSize: '11px' }}>Direct UPI QR · ₹0 Cash Liability</small>
         </div>
 
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '14px 16px', borderLeft: '4px solid #f59e0b', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>COD Cash with Fleet</span>
-          <strong style={{ fontSize: '18px', color: '#d97706', display: 'block', marginTop: '4px' }}>
+        <div style={{ background: 'var(--ca-surface)', border: '1px solid var(--ca-border)', borderRadius: '10px', padding: '14px 16px', borderLeft: '4px solid #f59e0b', boxShadow: 'var(--ca-shadow)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>COD Cash with Fleet</span>
+          <strong style={{ fontSize: '18px', color: 'var(--ca-amber-text)', display: 'block', marginTop: '4px' }}>
             {unremittedCashDisplay}
           </strong>
-          <small style={{ color: '#b45309', fontSize: '11px' }}>
+          <small style={{ color: 'var(--ca-muted)', fontSize: '11px' }}>
             {pendingPartnerCount ? `${pendingPartnerCount} Rider(s) · Requires Handshake PIN` : 'Pending Hub Handover'}
           </small>
         </div>
 
-        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '14px 16px', borderLeft: '4px solid #7c3aed', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Settled Cash Remittances</span>
-          <strong style={{ fontSize: '18px', color: '#7c3aed', display: 'block', marginTop: '4px' }}>
+        <div style={{ background: 'var(--ca-surface)', border: '1px solid var(--ca-border)', borderRadius: '10px', padding: '14px 16px', borderLeft: '4px solid #8b6ff0', boxShadow: 'var(--ca-shadow)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Settled Cash Remittances</span>
+          <strong style={{ fontSize: '18px', color: 'var(--ca-plum)', display: 'block', marginTop: '4px' }}>
             {formatMoney(codSettledTotalPaise)}
           </strong>
-          <small style={{ color: '#6d28d9', fontSize: '11px' }}>Voucher Issued · Deposited in Hub</small>
+          <small style={{ color: 'var(--ca-muted)', fontSize: '11px' }}>Voucher Issued · Deposited in Hub</small>
         </div>
       </div>
 
@@ -3463,15 +3501,15 @@ function CityAdminOrdersPage(): ReactNode {
             type="button"
             onClick={() => setPaymentFilterTab(tab.id as any)}
             style={{
-              border: paymentFilterTab === tab.id ? '2px solid #0f172a' : '1px solid #cbd5e1',
-              background: paymentFilterTab === tab.id ? '#0f172a' : '#ffffff',
-              color: paymentFilterTab === tab.id ? '#ffffff' : '#334155',
+              border: paymentFilterTab === tab.id ? '1.5px solid var(--ca-plum)' : '1px solid var(--ca-border-strong)',
+              background: paymentFilterTab === tab.id ? 'var(--ca-active-nav)' : 'var(--ca-surface)',
+              color: paymentFilterTab === tab.id ? '#ffffff' : 'var(--ca-text-soft)',
               padding: '6px 14px',
               borderRadius: '20px',
               fontSize: '12px',
-              fontWeight: 600,
+              fontWeight: 700,
               cursor: 'pointer',
-              boxShadow: paymentFilterTab === tab.id ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+              boxShadow: paymentFilterTab === tab.id ? '0 3px 10px rgba(91, 63, 217, 0.3)' : 'none',
               transition: 'all 0.15s ease',
             }}
           >
@@ -3568,6 +3606,7 @@ function CityAdminOrderDetailPage(): ReactNode {
   const [partnerId, setPartnerId] = useState('');
   const [reassignmentReason, setReassignmentReason] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showReceipts, setShowReceipts] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   useRefreshOnFocus(order.reload);
@@ -3619,8 +3658,47 @@ function CityAdminOrderDetailPage(): ReactNode {
   const item = order.data;
 
   return <div className="city-admin-page">
+    {showReceipts && <OrderReceiptsModal orderId={item._id} scope="city_admin" onClose={() => setShowReceipts(false)} />}
     <div className="breadcrumbs"><Link to="/city-admin/orders">Orders & Assignments</Link><span>/</span>{item.orderReference}</div>
-    <div className="city-admin-page-heading"><div><p className="city-admin-eyebrow">City order · {item.address?.city ?? 'City unavailable'}</p><h1>{item.orderReference}</h1><p>{item.customerName} · {item.address?.locality ?? 'Pickup order'} · {item.createdAt ? new Date(item.createdAt).toLocaleString('en-IN') : 'Date unavailable'}</p></div><StatusBadge value={item.fulfilmentStatus} /></div>
+    <div className="city-admin-page-heading">
+      <div><p className="city-admin-eyebrow">City order · {item.address?.city ?? 'City unavailable'}</p><h1>{item.orderReference}</h1><p>{item.customerName} · {item.address?.locality ?? 'Pickup order'} · {item.createdAt ? new Date(item.createdAt).toLocaleString('en-IN') : 'Date unavailable'}</p></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <button type="button" className="city-admin-secondary-button" onClick={() => setShowReceipts(true)}>Receipts &amp; Seller Bills (PDF)</button>
+        <StatusBadge value={item.fulfilmentStatus} />
+      </div>
+    </div>
+    {Array.isArray(item.subOrders) && item.subOrders.length > 0 && (() => {
+      const total = item.subOrders.length;
+      const readyCount = item.subOrders.filter((s) => s.prepStatus === 'ready_for_pickup' || s.prepStatus === 'picked_up').length;
+      const pendingCount = total - readyCount;
+      const overall = item.deliveryPartner?.userId
+        ? `Partner Assigned (${item.deliveryPartner.name})`
+        : readyCount === total
+          ? 'Ready for Single Partner Assignment'
+          : `Waiting for All Sellers (${readyCount}/${total} Ready)`;
+      return (
+        <section className="city-admin-panel" style={{ marginBottom: 16 }}>
+          <div className="city-admin-panel-heading">
+            <div>
+              <h2>Seller Readiness ({total} Participating Seller{total > 1 ? 's' : ''})</h2>
+              <p>Overall Status: <strong>{overall}</strong> · Ready: {readyCount} · Pending: {pendingCount}</p>
+            </div>
+            <StatusBadge value={readyCount === total ? 'ready_for_pickup' : 'preparing'} />
+          </div>
+          <div style={{ padding: '12px 18px', display: 'grid', gap: 8 }}>
+            {item.subOrders.map((sub, idx) => (
+              <div key={sub._id || idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 10, background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)' }}>
+                <div>
+                  <strong>{sub.sellerName}</strong>
+                  <span style={{ marginLeft: 8, fontSize: '0.78rem', color: 'var(--ca-muted)' }}>{sub.itemCount} item(s)</span>
+                </div>
+                <StatusBadge value={sub.prepStatus} />
+              </div>
+            ))}
+          </div>
+        </section>
+      );
+    })()}
     {error && <div className="city-admin-error" role="alert">{error}</div>}{message && <Notice tone="success">{message}</Notice>}
     <CityAdminDisputeArbitrationPanel
       orders={[item]}
@@ -3670,12 +3748,12 @@ function CityAdminOrderDetailPage(): ReactNode {
       <div className="city-admin-panel-heading"><div><h2>Delivery Partner Assignment (Proximity & Availability)</h2><p>Filtered by: 1. Proximity (Nearest to Seller GPS) · 2. Availability (ONLINE & AVAILABLE). Note: Preparation stages (Preparing / Ready for Pickup) are controlled exclusively by the Seller.</p></div></div>
       {item.deliveryPartner && <div className="city-admin-current-assignment"><strong>Currently assigned</strong><span>{item.deliveryPartner.name} · {item.deliveryPartner.phoneE164}{item.deliveryPartner.distanceKm !== undefined && item.deliveryPartner.distanceKm !== null ? ` · ${item.deliveryPartner.distanceKm} km from Seller` : ''}</span></div>}
       {['placed', 'order_confirmed', 'accepted', 'preparing'].includes(item.fulfilmentStatus) && !item.deliveryPartner && (
-        <div style={{ padding: '14px 18px', borderRadius: 12, background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', margin: '12px 0 16px' }}>
+        <div style={{ padding: '14px 18px', borderRadius: 12, background: 'var(--ca-amber-soft)', border: '1px solid var(--ca-amber-border)', color: 'var(--ca-amber-text)', margin: '12px 0 16px' }}>
           <strong style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
             <span>⏳</span> Seller Is Preparing & Packing
           </strong>
           <p style={{ margin: '3px 0 0', fontSize: 12, color: '#B45309' }}>
-            The artisan SHG is preparing this handcrafted order. Partner assignment unlocks automatically once the seller marks the package <strong>Ready for Pickup</strong>.
+            The seller is preparing this order. Partner assignment unlocks automatically once the seller marks the package <strong>Ready for Pickup</strong>.
           </p>
         </div>
       )}
@@ -4280,8 +4358,8 @@ function CityAdminSellersPage(): ReactNode {
       <div className="city-admin-page-heading">
         <div>
           <p className="city-admin-eyebrow">Local operations</p>
-          <h1>Sellers &amp; SHGs</h1>
-          <p>Registered Self-Help Groups (SHGs) and local artisan sellers in your assigned city.</p>
+          <h1>Sellers &amp; Shops</h1>
+          <p>Registered sellers and local shops in your assigned District.</p>
         </div>
       </div>
       <CityAdminSellerDirectory />
@@ -4294,8 +4372,6 @@ function CityAdminSellerDirectory(): ReactNode {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
-  const [addForm, setAddForm] = useState({ name: '', phone: '', shgName: '', category: '', address: '' });
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -4303,34 +4379,6 @@ function CityAdminSellerDirectory(): ReactNode {
   if (search.trim()) query.set('q', search.trim());
   const result = useLoad(() => api.cityAdminSellers(query), [page, search]);
   useRefreshOnFocus(result.reload);
-
-  const handleAddSeller = async (e: FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setMessage('');
-    if (!addForm.name.trim() || !addForm.phone.trim()) {
-      setError('Name and phone number are required.');
-      return;
-    }
-    setSaving(true);
-    try {
-      await api.createCityAdminSeller({
-        name: addForm.name.trim(),
-        phone: addForm.phone.trim(),
-        shgName: addForm.shgName.trim() || undefined,
-        category: addForm.category.trim() || undefined,
-        address: addForm.address.trim() || undefined,
-      });
-      setMessage(`Seller "${addForm.name}" added successfully.`);
-      setAddForm({ name: '', phone: '', shgName: '', category: '', address: '' });
-      setShowAddForm(false);
-      await result.reload();
-    } catch (err) {
-      setError(displayError(err));
-    } finally {
-      setSaving(false);
-    }
-  };
 
   return (
     <section className="city-admin-panel city-admin-order-directory">
@@ -4345,30 +4393,25 @@ function CityAdminSellerDirectory(): ReactNode {
           />
         </label>
         <button
-          className="button button-primary"
-          style={{ padding: '8px 16px', fontSize: '14px', borderRadius: '6px' }}
+          className="city-admin-gradient-button"
           onClick={() => { setShowAddForm(!showAddForm); setError(''); setMessage(''); }}
         >
-          {showAddForm ? '✕ Close Form' : '＋ Add Seller / SHG'}
+          {showAddForm ? '✕ Close Form' : '＋ Add Seller'}
         </button>
       </div>
       {showAddForm && (
-        <form className="stack-form" onSubmit={(e) => void handleAddSeller(e)} style={{ background: '#f8fafc', padding: '16px', borderRadius: '8px', border: '1px solid #e2e8f0', margin: '12px 0' }}>
-          <h3 style={{ margin: '0 0 12px 0', fontSize: '16px' }}>Add Seller or Artisan SHG to {user?.assignedCity || 'Damoh'}</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-            <label className="field"><span>Full Name *</span><input required value={addForm.name} onChange={(e) => setAddForm({ ...addForm, name: e.target.value })} placeholder="e.g. Ramesh Patel" /></label>
-            <label className="field"><span>Phone Number (10 digits) *</span><input required value={addForm.phone} onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })} placeholder="e.g. 9425123001" /></label>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-            <label className="field"><span>SHG / Business Name</span><input value={addForm.shgName} onChange={(e) => setAddForm({ ...addForm, shgName: e.target.value })} placeholder="e.g. Damoh Fresh Dairy" /></label>
-            <label className="field"><span>Category</span><input value={addForm.category} onChange={(e) => setAddForm({ ...addForm, category: e.target.value })} placeholder="e.g. Dairy / Handicrafts" /></label>
-          </div>
-          <label className="field"><span>Pickup / Store Address</span><input value={addForm.address} onChange={(e) => setAddForm({ ...addForm, address: e.target.value })} placeholder="e.g. Main Market Hub, Damoh" /></label>
-          <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-            <button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Adding…' : 'Save & Onboard Seller'}</button>
-            <button className="button button-outline" type="button" onClick={() => setShowAddForm(false)}>Cancel</button>
-          </div>
-        </form>
+        <div style={{ borderTop: '1px solid var(--ca-border)', borderBottom: '1px solid var(--ca-border)' }}>
+          <SellerOnboardingWizard
+            cityAdminMode
+            assignedCity={user?.assignedCity || 'Damoh'}
+            onCancel={() => setShowAddForm(false)}
+            onCityAdminComplete={(sellerName) => {
+              setMessage(`Seller "${sellerName}" onboarded and activated in ${user?.assignedCity || 'Damoh'}!`);
+              setShowAddForm(false);
+              void result.reload(false);
+            }}
+          />
+        </div>
       )}
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone="success">{message}</Notice>}
@@ -4380,7 +4423,7 @@ function CityAdminSellerDirectory(): ReactNode {
           <table className="city-admin-table">
             <thead>
               <tr>
-                <th>Seller / SHG</th>
+                <th>Seller / Shop</th>
                 <th>Contact</th>
                 <th>Assigned City</th>
                 <th>Categories</th>
@@ -4446,11 +4489,11 @@ function CityAdminProfilePage(): ReactNode {
       ) : profile && bank && compensation ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           {/* READ-ONLY SECURITY NOTICE */}
-          <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '10px', padding: '16px 20px', display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ background: 'var(--ca-green-soft)', border: '1px solid var(--ca-green-border)', borderRadius: '10px', padding: '16px 20px', display: 'flex', alignItems: 'center', gap: '14px' }}>
             <span style={{ fontSize: '24px' }} role="img" aria-label="shield">🛡️</span>
             <div>
-              <strong style={{ display: 'block', color: '#166534', fontSize: '15px' }}>Profile Locked &amp; Super Admin Verified</strong>
-              <p style={{ margin: 0, color: '#15803d', fontSize: '13px' }}>
+              <strong style={{ display: 'block', color: 'var(--ca-green-text)', fontSize: '15px' }}>Profile Locked &amp; Super Admin Verified</strong>
+              <p style={{ margin: 0, color: 'var(--ca-text-soft)', fontSize: '13px' }}>
                 For regulatory and compliance safety, personal credentials, residential address, Aadhaar ID, and bank coordinates cannot be edited directly by the City Administrator. If any updates are needed, please contact the Super Administrator.
               </p>
             </div>
@@ -4463,39 +4506,39 @@ function CityAdminProfilePage(): ReactNode {
               <div className="city-admin-panel-heading">
                 <div>
                   <h2 style={{ fontSize: '18px', margin: 0 }}>Identity &amp; Residential Credentials</h2>
-                  <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>Verified details recorded during onboarding by Super Admin</p>
+                  <p style={{ margin: 0, fontSize: '13px' }}>Verified details recorded during onboarding by Super Admin</p>
                 </div>
                 <span className="status-pill status-active" style={{ textTransform: 'uppercase', fontSize: '11px', letterSpacing: '0.05em' }}>{profile.status}</span>
               </div>
               <div className="panel-body" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div>
-                  <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Administrator Full Name</span>
-                  <strong style={{ fontSize: '16px', color: '#0f172a' }}>{profile.name}</strong>
+                  <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Administrator Full Name</span>
+                  <strong style={{ fontSize: '16px', color: 'var(--ca-text)' }}>{profile.name}</strong>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Verified Contact Number</span>
-                    <strong style={{ fontSize: '15px', color: '#0f172a' }}>{profile.phoneE164}</strong>
-                    <span style={{ color: '#059669', fontSize: '12px', display: 'block', marginTop: '2px' }}>✓ Verified OTP Mobile</span>
+                    <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Verified Contact Number</span>
+                    <strong style={{ fontSize: '15px', color: 'var(--ca-text)' }}>{profile.phoneE164}</strong>
+                    <span style={{ color: 'var(--ca-green-text)', fontSize: '12px', display: 'block', marginTop: '2px' }}>✓ Verified OTP Mobile</span>
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Registered Email</span>
-                    <strong style={{ fontSize: '14px', color: '#0f172a' }}>{profile.email || 'None on record'}</strong>
+                    <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Registered Email</span>
+                    <strong style={{ fontSize: '14px', color: 'var(--ca-text)' }}>{profile.email || 'None on record'}</strong>
                   </div>
                 </div>
                 <div>
-                  <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Assigned Operational City</span>
-                  <strong style={{ fontSize: '15px', color: '#0284c7' }}>{profile.assignedCity}</strong>
+                  <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Assigned Operational City</span>
+                  <strong style={{ fontSize: '15px', color: 'var(--ca-blue-text)' }}>{profile.assignedCity}</strong>
                 </div>
                 <div>
-                  <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Residential / Living Address</span>
-                  <p style={{ margin: '4px 0 0', color: '#334155', fontSize: '14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px 12px' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Residential / Living Address</span>
+                  <p style={{ margin: '4px 0 0', color: 'var(--ca-text-soft)', fontSize: '14px', background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: '6px', padding: '10px 12px' }}>
                     {profile.residentialAddress}
                   </p>
                 </div>
                 <div>
-                  <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Identification / Aadhaar Card Number</span>
-                  <code style={{ display: 'inline-block', marginTop: '4px', background: '#f1f5f9', padding: '4px 8px', borderRadius: '4px', fontSize: '13px', fontWeight: 600, color: '#1e293b' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Identification / Aadhaar Card Number</span>
+                  <code style={{ display: 'inline-block', marginTop: '4px', background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', padding: '4px 8px', borderRadius: '4px', fontSize: '13px', fontWeight: 600, color: 'var(--ca-text)' }}>
                     {profile.aadhaarNumber}
                   </code>
                 </div>
@@ -4507,7 +4550,7 @@ function CityAdminProfilePage(): ReactNode {
               <div className="city-admin-panel-heading">
                 <div>
                   <h2 style={{ fontSize: '18px', margin: 0 }}>Registered Bank Details</h2>
-                  <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>Designated beneficiary coordinates for commission disbursements</p>
+                  <p style={{ margin: 0, fontSize: '13px' }}>Designated beneficiary coordinates for commission disbursements</p>
                 </div>
                 <span className="status-pill status-approved" style={{ textTransform: 'uppercase', fontSize: '11px', letterSpacing: '0.05em' }}>
                   {bank.verified ? 'Verified Account' : 'Recorded'}
@@ -4515,22 +4558,22 @@ function CityAdminProfilePage(): ReactNode {
               </div>
               <div className="panel-body" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div>
-                  <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Account Holder Name</span>
-                  <strong style={{ fontSize: '16px', color: '#0f172a' }}>{bank.accountHolderName}</strong>
+                  <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Account Holder Name</span>
+                  <strong style={{ fontSize: '16px', color: 'var(--ca-text)' }}>{bank.accountHolderName}</strong>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Bank Name</span>
-                    <strong style={{ fontSize: '15px', color: '#0f172a' }}>{bank.bankName}</strong>
+                    <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Bank Name</span>
+                    <strong style={{ fontSize: '15px', color: 'var(--ca-text)' }}>{bank.bankName}</strong>
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>IFSC Code</span>
-                    <code style={{ fontSize: '13px', color: '#0f172a' }}>{bank.ifscCode}</code>
+                    <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>IFSC Code</span>
+                    <code style={{ fontSize: '13px', color: 'var(--ca-text)' }}>{bank.ifscCode}</code>
                   </div>
                 </div>
                 <div>
-                  <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Bank Account Number</span>
-                  <code style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.05em', color: '#0f172a' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Bank Account Number</span>
+                  <code style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.05em', color: 'var(--ca-text)' }}>
                     {bank.accountNumber && bank.accountNumber !== 'Not provided'
                       ? bank.accountNumber.length > 4
                         ? `•••• •••• ${bank.accountNumber.slice(-4)}`
@@ -4539,12 +4582,12 @@ function CityAdminProfilePage(): ReactNode {
                   </code>
                 </div>
                 <div>
-                  <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>UPI ID</span>
-                  <strong style={{ fontSize: '14px', color: '#334155' }}>{bank.upiId || 'Not provided'}</strong>
+                  <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>UPI ID</span>
+                  <strong style={{ fontSize: '14px', color: 'var(--ca-text-soft)' }}>{bank.upiId || 'Not provided'}</strong>
                 </div>
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px 12px', marginTop: 'auto' }}>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>Payout Disbursing Authority:</span>
-                  <strong style={{ display: 'block', fontSize: '13px', color: '#0f172a' }}>{compensation.payer}</strong>
+                <div style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: '6px', padding: '10px 12px', marginTop: 'auto' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--ca-muted)' }}>Payout Disbursing Authority:</span>
+                  <strong style={{ display: 'block', fontSize: '13px', color: 'var(--ca-text)' }}>{compensation.payer}</strong>
                 </div>
               </div>
             </section>
@@ -4562,39 +4605,39 @@ function CityAdminProfilePage(): ReactNode {
 
             {/* SUMMARY CARDS */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', padding: '20px 20px 0' }}>
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
-                <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Compensation Rate</span>
-                <strong style={{ fontSize: '16px', color: '#0f172a', display: 'block', marginTop: '4px' }}>{compensation.rateText}</strong>
-                <small style={{ color: '#64748b', display: 'block', marginTop: '2px' }}>Payer: {compensation.payer}</small>
+              <div style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: '8px', padding: '16px' }}>
+                <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Compensation Rate</span>
+                <strong style={{ fontSize: '16px', color: 'var(--ca-text)', display: 'block', marginTop: '4px' }}>{compensation.rateText}</strong>
+                <small style={{ color: 'var(--ca-muted)', display: 'block', marginTop: '2px' }}>Payer: {compensation.payer}</small>
               </div>
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
-                <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Completed City Sales</span>
-                <strong style={{ fontSize: '20px', color: '#0f172a', display: 'block', marginTop: '4px' }}>{formatMoney(compensation.grossSalesPaise)}</strong>
-                <small style={{ color: '#64748b', display: 'block', marginTop: '2px' }}>From {compensation.completedOrdersCount} delivered orders</small>
+              <div style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: '8px', padding: '16px' }}>
+                <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Completed City Sales</span>
+                <strong style={{ fontSize: '20px', color: 'var(--ca-text)', display: 'block', marginTop: '4px' }}>{formatMoney(compensation.grossSalesPaise)}</strong>
+                <small style={{ color: 'var(--ca-muted)', display: 'block', marginTop: '2px' }}>From {compensation.completedOrdersCount} delivered orders</small>
               </div>
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
-                <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Total Disbursed / Paid Out</span>
-                <strong style={{ fontSize: '20px', color: '#059669', display: 'block', marginTop: '4px' }}>{formatMoney(compensation.totalDisbursedPaise)}</strong>
-                <small style={{ color: '#64748b', display: 'block', marginTop: '2px' }}>Transferred to your bank account</small>
+              <div style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: '8px', padding: '16px' }}>
+                <span style={{ fontSize: '11px', color: 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Total Disbursed / Paid Out</span>
+                <strong style={{ fontSize: '20px', color: 'var(--ca-green-text)', display: 'block', marginTop: '4px' }}>{formatMoney(compensation.totalDisbursedPaise)}</strong>
+                <small style={{ color: 'var(--ca-muted)', display: 'block', marginTop: '2px' }}>Transferred to your bank account</small>
               </div>
-              <div style={{ background: compensation.currentPayableBalancePaise > 0 ? '#eff6ff' : '#f8fafc', border: `1px solid ${compensation.currentPayableBalancePaise > 0 ? '#93c5fd' : '#e2e8f0'}`, borderRadius: '8px', padding: '16px' }}>
-                <span style={{ fontSize: '11px', color: compensation.currentPayableBalancePaise > 0 ? '#1d4ed8' : '#64748b', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Current Payable Balance</span>
-                <strong style={{ fontSize: '22px', color: compensation.currentPayableBalancePaise > 0 ? '#1e40af' : '#0f172a', display: 'block', marginTop: '4px' }}>{formatMoney(compensation.currentPayableBalancePaise)}</strong>
-                <small style={{ color: compensation.currentPayableBalancePaise > 0 ? '#1e40af' : '#64748b', display: 'block', marginTop: '2px' }}>
+              <div style={{ background: compensation.currentPayableBalancePaise > 0 ? 'var(--ca-blue-soft)' : 'var(--ca-surface-subtle)', border: `1px solid ${compensation.currentPayableBalancePaise > 0 ? 'var(--ca-blue-border)' : 'var(--ca-border)'}`, borderRadius: '8px', padding: '16px' }}>
+                <span style={{ fontSize: '11px', color: compensation.currentPayableBalancePaise > 0 ? 'var(--ca-blue-text)' : 'var(--ca-muted)', textTransform: 'uppercase', fontWeight: 700, display: 'block' }}>Current Payable Balance</span>
+                <strong style={{ fontSize: '22px', color: compensation.currentPayableBalancePaise > 0 ? 'var(--ca-blue-text)' : 'var(--ca-text)', display: 'block', marginTop: '4px' }}>{formatMoney(compensation.currentPayableBalancePaise)}</strong>
+                <small style={{ color: compensation.currentPayableBalancePaise > 0 ? 'var(--ca-blue-text)' : 'var(--ca-muted)', display: 'block', marginTop: '2px' }}>
                   {compensation.currentPayableBalancePaise > 0 ? 'Pending Super Admin payout' : 'All earnings fully settled (₹0.00)'}
                 </small>
               </div>
             </div>
 
-            <div style={{ padding: '16px 20px', fontSize: '13px', color: '#475569' }}>
+            <div style={{ padding: '16px 20px', fontSize: '13px', color: 'var(--ca-muted)' }}>
               <p style={{ margin: 0 }}>
                 💡 <em>Note: When Super Admin processes your payout disbursement, the transferred funds are sent to your verified bank account and your payable balance automatically updates to ₹0.00.</em>
               </p>
             </div>
 
             {/* PAYOUT HISTORY */}
-            <div style={{ borderTop: '1px solid #e2e8f0', padding: '20px' }}>
-              <h3 style={{ fontSize: '15px', margin: '0 0 12px', color: '#0f172a' }}>Payout Disbursement History</h3>
+            <div style={{ borderTop: '1px solid var(--ca-border)', padding: '20px' }}>
+              <h3 style={{ fontSize: '15px', margin: '0 0 12px', color: 'var(--ca-text)' }}>Payout Disbursement History</h3>
               {compensation.payoutHistory && compensation.payoutHistory.length > 0 ? (
                 <div className="city-admin-table-wrap">
                   <table className="city-admin-table">
@@ -4651,7 +4694,8 @@ function CityAdminProductReviewPage(): ReactNode {
   const [listingStatus, setListingStatus] = useState('all');
   const [flaggingProductId, setFlaggingProductId] = useState('');
   const [flagReason, setFlagReason] = useState('');
-  const [reviewingProductId, setReviewingProductId] = useState('');
+  const [reviewingProduct, setReviewingProduct] = useState<CityAdminProduct | null>(null);
+  const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
   const [reviewCategoryId, setReviewCategoryId] = useState('');
   const [reviewSubcategoryId, setReviewSubcategoryId] = useState('');
   const [reviewProductType, setReviewProductType] = useState('');
@@ -4671,6 +4715,13 @@ function CityAdminProductReviewPage(): ReactNode {
   const selectedCategory = categories.data?.find((category) => category.categoryId === reviewCategoryId);
   const selectedSubcategory = selectedCategory?.subcategories.find((subcategory) => subcategory.subcategoryId === reviewSubcategoryId);
   useRefreshOnFocus(result.reload);
+
+  const getProductPhotos = (product: CityAdminProduct): string[] => {
+    const raw = (Array.isArray(product.imageUrls) ? product.imageUrls : [])
+      .filter((u): u is string => Boolean(u && u.trim()))
+      .map((u) => resolveProductImageUrl(u));
+    return Array.from(new Set(raw));
+  };
 
   async function submitFlag(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -4692,16 +4743,13 @@ function CityAdminProductReviewPage(): ReactNode {
   }
 
   function beginProductReview(product: CityAdminProduct): void {
-    if (reviewingProductId === product._id) {
-      setReviewingProductId('');
-      return;
-    }
     const category = categories.data?.find((item) => item.categoryId === product.categoryId) ?? categories.data?.[0];
     const subcategory = category?.subcategories.find((item) => item.subcategoryId === product.subcategoryId) ?? category?.subcategories[0];
     setError('');
     setMessage('');
     setFlaggingProductId('');
-    setReviewingProductId(product._id);
+    setReviewingProduct(product);
+    setSelectedPhotoIdx(0);
     setReviewCategoryId(category?.categoryId ?? '');
     setReviewSubcategoryId(subcategory?.subcategoryId ?? '');
     setReviewProductType(product.productType || product.name);
@@ -4722,7 +4770,7 @@ function CityAdminProductReviewPage(): ReactNode {
         } : {}),
       });
       setMessage(`"${product.name}" has been approved and published.`);
-      if (reviewingProductId === product._id) setReviewingProductId('');
+      if (reviewingProduct?._id === product._id) setReviewingProduct(null);
       await result.reload(false);
     } catch (cause) {
       setError(displayError(cause));
@@ -4732,20 +4780,20 @@ function CityAdminProductReviewPage(): ReactNode {
   }
 
   async function reviewProduct(decision: 'approved' | 'rejected'): Promise<void> {
-    if (!reviewingProductId) return;
+    if (!reviewingProduct) return;
     setSavingReview(true);
     setError('');
     setMessage('');
     try {
-      await api.reviewCityAdminProduct(reviewingProductId, {
+      await api.reviewCityAdminProduct(reviewingProduct._id, {
         decision,
         ...(reviewNote.trim() ? { note: reviewNote.trim() } : {}),
         categoryId: reviewCategoryId,
         subcategoryId: reviewSubcategoryId,
         productType: reviewProductType.trim(),
       });
-      setMessage(decision === 'approved' ? 'Product classification saved and listing approved.' : 'Product classification saved and listing rejected.');
-      setReviewingProductId('');
+      setMessage(decision === 'approved' ? `"${reviewingProduct.name}" approved and published.` : `"${reviewingProduct.name}" rejected with reason recorded.`);
+      setReviewingProduct(null);
       await result.reload(false);
     } catch (cause) {
       setError(displayError(cause));
@@ -4754,59 +4802,373 @@ function CityAdminProductReviewPage(): ReactNode {
     }
   }
 
+  const quickTab = stockStatus === 'out_of_stock'
+    ? 'out_of_stock'
+    : stockStatus === 'low_stock'
+      ? 'low_stock'
+      : approvalStatus || 'all';
+
+  const applyQuickTab = (tab: string) => {
+    setPage(1);
+    if (tab === 'all') {
+      setApprovalStatus('');
+      setStockStatus('all');
+    } else if (tab === 'low_stock' || tab === 'out_of_stock') {
+      setApprovalStatus('');
+      setStockStatus(tab);
+    } else {
+      setApprovalStatus(tab);
+      setStockStatus('all');
+    }
+  };
+
+  const reviewPhotos = reviewingProduct ? getProductPhotos(reviewingProduct) : [];
+
   return (
     <div className="city-admin-page">
-      <div className="city-admin-page-heading"><div><p className="city-admin-eyebrow">Local operations</p><h1>Products & Inventory</h1><p>Review listings from sellers assigned to your city. Price and inventory remain seller-owned.</p></div></div>
+      <div className="city-admin-page-heading">
+        <div>
+          <p className="city-admin-eyebrow">Local operations</p>
+          <h1>Products &amp; Inventory</h1>
+          <p>Inspect product photos, verify category &amp; compliance, and approve listings from sellers in your District.</p>
+        </div>
+      </div>
+
+      {/* Quick 1-click Status Tabs */}
+      <div className="city-admin-tabs" role="tablist" style={{ marginBottom: 14 }}>
+        {[
+          { id: 'all', label: 'All Products' },
+          { id: 'pending', label: 'Pending Review' },
+          { id: 'approved', label: 'Approved' },
+          { id: 'rejected', label: 'Rejected' },
+          { id: 'low_stock', label: 'Low Stock' },
+          { id: 'out_of_stock', label: 'Out of Stock' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={quickTab === t.id}
+            className={quickTab === t.id ? 'active' : ''}
+            onClick={() => applyQuickTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
       {error && <div className="city-admin-error" role="alert">{error}</div>}
       {message && <Notice tone="success">{message}</Notice>}
       {categories.error && <div className="city-admin-error" role="alert">Category master unavailable: {categories.error}<button onClick={() => void categories.reload()}>Retry</button></div>}
+
       <section className="city-admin-panel city-admin-order-directory">
-        <div className="city-admin-order-tools city-admin-product-tools">
-          <label className="city-admin-search-field"><span aria-hidden="true">⌕</span><input aria-label="Search products" placeholder="Search product name" value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} /></label>
-          <select aria-label="Filter by main category" value={categoryId} onChange={(event) => { setPage(1); setCategoryId(event.target.value); setSubcategoryId(''); }}><option value="">All categories</option>{(categories.data ?? []).map((category) => <option key={category.categoryId} value={category.categoryId}>{category.categoryName}</option>)}</select>
-          <select aria-label="Filter by subcategory" value={subcategoryId} disabled={!categoryId} onChange={(event) => { setPage(1); setSubcategoryId(event.target.value); }}><option value="">All subcategories</option>{(categories.data?.find((category) => category.categoryId === categoryId)?.subcategories ?? []).map((subcategory) => <option key={subcategory.subcategoryId} value={subcategory.subcategoryId}>{subcategory.subcategoryName}</option>)}</select>
-          <select aria-label="Filter by approval status" value={approvalStatus} onChange={(event) => { setPage(1); setApprovalStatus(event.target.value); }}><option value="">All approval states</option><option value="pending">Awaiting review</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select>
-          <select aria-label="Filter by seller" value={sellerId} onChange={(event) => { setPage(1); setSellerId(event.target.value); }}><option value="">All city sellers</option>{(sellersResult.data?.data ?? []).map((seller) => <option key={seller._id} value={seller._id}>{seller.name || seller.phoneE164}</option>)}</select>
-          <select aria-label="Filter by stock" value={stockStatus} onChange={(event) => { setPage(1); setStockStatus(event.target.value); }}><option value="all">All stock</option><option value="low_stock">Low stock</option><option value="out_of_stock">Out of stock</option></select>
-          <select aria-label="Filter by listing status" value={listingStatus} onChange={(event) => { setPage(1); setListingStatus(event.target.value); }}><option value="all">All listing states</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select>
+        <div className="city-admin-order-tools city-admin-product-tools" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          <label className="city-admin-search-field" style={{ flex: '1 1 240px', maxWidth: 360 }}>
+            <span aria-hidden="true">⌕</span>
+            <input aria-label="Search products" placeholder="Search product name…" value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} />
+          </label>
+          <select aria-label="Filter by main category" value={categoryId} onChange={(event) => { setPage(1); setCategoryId(event.target.value); setSubcategoryId(''); }}>
+            <option value="">All categories</option>
+            {(categories.data ?? []).map((category) => <option key={category.categoryId} value={category.categoryId}>{category.categoryName}</option>)}
+          </select>
+          {categoryId && (
+            <select aria-label="Filter by subcategory" value={subcategoryId} onChange={(event) => { setPage(1); setSubcategoryId(event.target.value); }}>
+              <option value="">All subcategories</option>
+              {(categories.data?.find((category) => category.categoryId === categoryId)?.subcategories ?? []).map((subcategory) => <option key={subcategory.subcategoryId} value={subcategory.subcategoryId}>{subcategory.subcategoryName}</option>)}
+            </select>
+          )}
+          <select aria-label="Filter by seller" value={sellerId} onChange={(event) => { setPage(1); setSellerId(event.target.value); }}>
+            <option value="">All sellers</option>
+            {(sellersResult.data?.data ?? []).map((seller) => <option key={seller._id} value={seller._id}>{seller.name || seller.phoneE164}</option>)}
+          </select>
+          <select aria-label="Filter by listing status" value={listingStatus} onChange={(event) => { setPage(1); setListingStatus(event.target.value); }}>
+            <option value="all">All listings</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+            <option value="archived">Archived</option>
+          </select>
         </div>
+
         {sellersResult.error && <div className="city-admin-error" role="alert">Seller filter unavailable: {sellersResult.error}<button onClick={() => void sellersResult.reload()}>Retry</button></div>}
         {result.error && <div className="city-admin-error" role="alert">{result.error}<button onClick={() => void result.reload()}>Retry</button></div>}
-        {result.loading ? <Loading label="Loading city products…" /> : result.error ? null : result.data?.data.length ? <div className="city-admin-table-wrap"><table className="city-admin-table"><thead><tr><th>Product</th><th>Seller</th><th>Category</th><th>Price</th><th>Available</th><th>Reserved</th><th>Classification / compliance</th><th>Approval</th><th>Listing</th><th>Flags</th><th>Action</th></tr></thead><tbody>{result.data.data.map((product) => <Fragment key={product._id}>
-          <tr>
-            <td><strong>{product.name}</strong></td><td>{product.sellerName}</td><td>{product.categoryName || product.category || 'Uncategorized'}<small>{product.subcategoryName || 'Needs classification'}</small></td><td>{formatMoney(product.pricePaise)}</td><td>{product.availableStock}</td><td>{product.reservedStock}</td><td>{product.classificationStatus.replaceAll('_', ' ')}<small>{product.isFoodProduct ? `Food · FSSAI ${product.foodComplianceStatus.replaceAll('_', ' ')}` : product.productType}</small></td><td><StatusBadge value={product.approvalStatus} /></td><td><StatusBadge value={product.isArchived ? 'archived' : product.isActive ? 'active' : 'inactive'} /></td><td>{product.openFlagCount ?? 0}</td>
-            <td>
-              <div className="seller-table-actions">
-                {product.approvalStatus !== 'approved' && product.classificationStatus === 'classified' && (!product.isFoodProduct || product.foodComplianceStatus === 'verified') && (
-                  <button type="button" className="text-button" disabled={savingReview} onClick={() => void quickApproveProduct(product)}>Approve</button>
-                )}
-                <button type="button" className="text-button" disabled={!categories.data?.length} onClick={() => beginProductReview(product)}>{reviewingProductId === product._id ? 'Close review' : 'Review'}</button>
-                <button type="button" className="text-button" onClick={() => { setError(''); setMessage(''); setReviewingProductId(''); setFlaggingProductId(flaggingProductId === product._id ? '' : product._id); setFlagReason(''); }}>{flaggingProductId === product._id ? 'Close flag' : product.openFlagCount ? 'Add flag' : 'Flag listing'}</button>
-              </div>
-            </td>
-          </tr>
-          {flaggingProductId === product._id && <tr><td colSpan={11}><form className="city-admin-panel city-admin-zone-request" onSubmit={(event) => void submitFlag(event)}>
-            <div className="city-admin-panel-heading"><div><h2>Flag listing: {product.name}</h2><p>Report a concern for review. This does not change the seller’s listing or inventory.</p></div></div>
-            <label className="field"><span>Reason</span><textarea required minLength={10} maxLength={1000} rows={3} value={flagReason} onChange={(event) => setFlagReason(event.target.value)} placeholder="Describe the listing concern (at least 10 characters)" /></label>
-            <div className="city-admin-zone-request-actions"><button className="city-admin-secondary-button" type="button" disabled={savingFlag} onClick={() => setFlaggingProductId('')}>Cancel</button><button className="city-admin-primary-button" type="submit" disabled={savingFlag || flagReason.trim().length < 10}>{savingFlag ? 'Submitting…' : 'Submit flag'}</button></div>
-          </form></td></tr>}
-          {reviewingProductId === product._id && <tr><td colSpan={11}><section className="city-admin-panel city-admin-zone-request">
-            <div className="city-admin-panel-heading"><div><h2>Classify and review: {product.name}</h2><p>Confirm the category and product type before approving a listing. Food listings require a verified FSSAI seller application.</p></div></div>
-            <div className="form-grid two-up">
-              <label className="field"><span>Main category</span><select required value={reviewCategoryId} onChange={(event) => {
-                const nextCategory = categories.data?.find((category) => category.categoryId === event.target.value);
-                setReviewCategoryId(event.target.value);
-                setReviewSubcategoryId(nextCategory?.subcategories[0]?.subcategoryId ?? '');
-              }}>{(categories.data ?? []).map((category) => <option key={category.categoryId} value={category.categoryId}>{category.categoryName}</option>)}</select></label>
-              <label className="field"><span>Subcategory</span><select required value={reviewSubcategoryId} onChange={(event) => setReviewSubcategoryId(event.target.value)}>{(selectedCategory?.subcategories ?? []).map((subcategory) => <option key={subcategory.subcategoryId} value={subcategory.subcategoryId}>{subcategory.subcategoryName}</option>)}</select></label>
-            </div>
-            <label className="field"><span>Product type / classification</span><input required list="city-admin-product-types" value={reviewProductType} onChange={(event) => setReviewProductType(event.target.value)} /><datalist id="city-admin-product-types">{(selectedSubcategory?.productTypes ?? []).map((type) => <option key={type.productTypeId} value={type.productType} />)}</datalist></label>
-            <label className="field"><span>Review note (required to reject)</span><textarea rows={2} maxLength={1000} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Add an optional approval note or required rejection reason" /></label>
-            <div className="city-admin-zone-request-actions"><button className="city-admin-secondary-button" type="button" disabled={savingReview} onClick={() => setReviewingProductId('')}>Cancel</button><button className="city-admin-secondary-button" type="button" disabled={savingReview || !reviewNote.trim()} onClick={() => void reviewProduct('rejected')}>{savingReview ? 'Saving…' : 'Reject listing'}</button><button className="city-admin-primary-button" type="button" disabled={savingReview || !reviewCategoryId || !reviewSubcategoryId || !reviewProductType.trim()} onClick={() => void reviewProduct('approved')}>{savingReview ? 'Saving…' : 'Approve & publish'}</button></div>
-          </section></td></tr>}
-        </Fragment>)}</tbody></table></div> : <div className="city-admin-empty">No products from sellers assigned to this city match these filters.</div>}
+        {result.loading ? <Loading label="Loading District products…" /> : result.error ? null : result.data?.data.length ? (
+          <div className="city-admin-table-wrap">
+            <table className="city-admin-table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Seller / Shop</th>
+                  <th>Category</th>
+                  <th>Price</th>
+                  <th>Stock</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.data.data.map((product) => {
+                  const photos = getProductPhotos(product);
+                  const thumb = photos[0];
+                  const canQuickApprove = product.approvalStatus !== 'approved' && product.classificationStatus === 'classified' && (!product.isFoodProduct || product.foodComplianceStatus === 'verified');
+                  return (
+                    <tr key={product._id}>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 210 }}>
+                          <div
+                            onClick={() => beginProductReview(product)}
+                            style={{
+                              width: 48,
+                              height: 48,
+                              borderRadius: 10,
+                              overflow: 'hidden',
+                              flexShrink: 0,
+                              background: 'var(--ca-surface-subtle)',
+                              border: '1px solid var(--ca-border)',
+                              display: 'grid',
+                              placeItems: 'center',
+                              cursor: 'pointer',
+                            }}
+                            title="Click to inspect product photos"
+                          >
+                            {thumb ? (
+                              <img src={thumb} alt={product.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                            ) : (
+                              <span style={{ fontSize: '1.1rem', opacity: 0.5 }}>📦</span>
+                            )}
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <strong style={{ display: 'block', lineHeight: 1.25 }}>{product.name}</strong>
+                            <small style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
+                              <span>📷 {photos.length} {photos.length === 1 ? 'photo' : 'photos'}</span>
+                              {product.isFoodProduct && <span>· FSSAI {product.foodComplianceStatus.replaceAll('_', ' ')}</span>}
+                            </small>
+                          </div>
+                        </div>
+                      </td>
+                      <td>{product.sellerName}</td>
+                      <td>
+                        <span>{product.categoryName || product.category || 'Uncategorized'}</span>
+                        <small>{product.subcategoryName || 'Needs classification'}</small>
+                      </td>
+                      <td><strong>{formatMoney(product.pricePaise)}</strong></td>
+                      <td>
+                        <strong style={{ color: product.availableStock === 0 ? 'var(--ca-red)' : product.availableStock <= 5 ? 'var(--ca-amber-text)' : 'var(--ca-text)' }}>
+                          {product.availableStock === 0 ? 'Out of stock' : `${product.availableStock} avail`}
+                        </strong>
+                        {product.reservedStock > 0 && <small>{product.reservedStock} reserved</small>}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                          <StatusBadge value={product.approvalStatus} />
+                          {(product.openFlagCount ?? 0) > 0 && (
+                            <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 7px', borderRadius: 999, background: 'var(--ca-red-soft)', color: 'var(--ca-red-text)', border: '1px solid var(--ca-red-border)' }}>
+                              ⚑ {product.openFlagCount}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          {canQuickApprove && (
+                            <button
+                              type="button"
+                              className="city-admin-gradient-button"
+                              style={{ minHeight: 30, padding: '0 10px', fontSize: '0.74rem' }}
+                              disabled={savingReview}
+                              onClick={() => void quickApproveProduct(product)}
+                            >
+                              ✓ Approve
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="city-admin-secondary-button"
+                            style={{ minHeight: 30, padding: '0 12px', fontSize: '0.74rem' }}
+                            disabled={!categories.data?.length}
+                            onClick={() => beginProductReview(product)}
+                          >
+                            Inspect &amp; Review
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : <div className="city-admin-empty">No products from sellers assigned to this District match these filters.</div>}
         {result.data && result.data.pagination.totalPages > 1 && <Pagination page={page} pages={result.data.pagination.totalPages} onChange={setPage} />}
       </section>
+
+      {/* Clean Product Inspection & Review Modal (with Photo Gallery) */}
+      {reviewingProduct && (
+        <div className="city-admin-modal-backdrop" onClick={() => setReviewingProduct(null)}>
+          <div className="city-admin-modal-card" style={{ maxWidth: 720 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
+              <div>
+                <p className="city-admin-eyebrow" style={{ marginBottom: 2 }}>PRODUCT INSPECTION · {reviewingProduct.sellerName}</p>
+                <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--ca-text)' }}>{reviewingProduct.name}</h2>
+              </div>
+              <button type="button" className="city-admin-secondary-button" style={{ minHeight: 32, padding: '0 10px' }} onClick={() => setReviewingProduct(null)}>
+                ✕
+              </button>
+            </div>
+
+            {/* Product Photos + Key Info */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16, marginBottom: 16 }}>
+              <div style={{ display: 'grid', gap: 8 }}>
+                <div style={{ width: '100%', aspectRatio: '4 / 3', borderRadius: 12, overflow: 'hidden', background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', display: 'grid', placeItems: 'center' }}>
+                  {reviewPhotos[selectedPhotoIdx] ? (
+                    <img src={reviewPhotos[selectedPhotoIdx]} alt={reviewingProduct.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                  ) : (
+                    <span style={{ color: 'var(--ca-muted)', fontSize: '0.84rem' }}>No product photo uploaded</span>
+                  )}
+                </div>
+                {reviewPhotos.length > 1 && (
+                  <div style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
+                    {reviewPhotos.map((src, idx) => (
+                      <button
+                        key={src}
+                        type="button"
+                        onClick={() => setSelectedPhotoIdx(idx)}
+                        style={{
+                          width: 48,
+                          height: 48,
+                          padding: 0,
+                          borderRadius: 8,
+                          overflow: 'hidden',
+                          border: idx === selectedPhotoIdx ? '2px solid var(--ca-plum)' : '1px solid var(--ca-border)',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                          background: 'transparent',
+                        }}
+                      >
+                        <img src={src} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    width: 'fit-content',
+                    padding: '3px 10px',
+                    borderRadius: 999,
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    background: reviewPhotos.length >= 3 ? 'var(--ca-green-soft)' : 'var(--ca-amber-soft)',
+                    border: `1px solid ${reviewPhotos.length >= 3 ? 'var(--ca-green-border)' : 'var(--ca-amber-border)'}`,
+                    color: reviewPhotos.length >= 3 ? 'var(--ca-green-text)' : 'var(--ca-amber-text)',
+                  }}
+                >
+                  {reviewPhotos.length >= 3 ? `✓ ${reviewPhotos.length} Photos Uploaded` : `⚠️ ${reviewPhotos.length} / 3 Recommended Photos`}
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gap: 10, alignContent: 'start' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: 10, padding: '10px 12px' }}>
+                    <small style={{ color: 'var(--ca-muted)', fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase' }}>Selling Price</small>
+                    <strong style={{ display: 'block', fontSize: '1.1rem', color: 'var(--ca-text)' }}>{formatMoney(reviewingProduct.pricePaise)}</strong>
+                  </div>
+                  <div style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: 10, padding: '10px 12px' }}>
+                    <small style={{ color: 'var(--ca-muted)', fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase' }}>Stock</small>
+                    <strong style={{ display: 'block', fontSize: '1.1rem', color: 'var(--ca-text)' }}>{reviewingProduct.availableStock} avail</strong>
+                  </div>
+                </div>
+                {reviewingProduct.description && (
+                  <div style={{ background: 'var(--ca-surface-subtle)', border: '1px solid var(--ca-border)', borderRadius: 10, padding: '10px 12px', fontSize: '0.8rem', color: 'var(--ca-text-soft)', maxHeight: 110, overflowY: 'auto', lineHeight: 1.45 }}>
+                    {reviewingProduct.description}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <StatusBadge value={reviewingProduct.approvalStatus} />
+                  <StatusBadge value={reviewingProduct.isArchived ? 'archived' : reviewingProduct.isActive ? 'active' : 'inactive'} />
+                  {reviewingProduct.isFoodProduct && (
+                    <span className="status-pill">Food · FSSAI {reviewingProduct.foodComplianceStatus.replaceAll('_', ' ')}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Classification & Review Form */}
+            <div style={{ display: 'grid', gap: 12, borderTop: '1px solid var(--ca-border)', paddingTop: 14 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+                <label className="field">
+                  <span>Main category</span>
+                  <select required value={reviewCategoryId} onChange={(event) => {
+                    const nextCategory = categories.data?.find((category) => category.categoryId === event.target.value);
+                    setReviewCategoryId(event.target.value);
+                    setReviewSubcategoryId(nextCategory?.subcategories[0]?.subcategoryId ?? '');
+                  }} style={{ padding: '8px 10px' }}>
+                    {(categories.data ?? []).map((category) => <option key={category.categoryId} value={category.categoryId}>{category.categoryName}</option>)}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Subcategory</span>
+                  <select required value={reviewSubcategoryId} onChange={(event) => setReviewSubcategoryId(event.target.value)} style={{ padding: '8px 10px' }}>
+                    {(selectedCategory?.subcategories ?? []).map((subcategory) => <option key={subcategory.subcategoryId} value={subcategory.subcategoryId}>{subcategory.subcategoryName}</option>)}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Product type</span>
+                  <input required list="city-admin-product-types" value={reviewProductType} onChange={(event) => setReviewProductType(event.target.value)} style={{ padding: '8px 10px' }} />
+                  <datalist id="city-admin-product-types">{(selectedSubcategory?.productTypes ?? []).map((type) => <option key={type.productTypeId} value={type.productType} />)}</datalist>
+                </label>
+              </div>
+
+              <label className="field">
+                <span>Review / Rejection Note (required to reject)</span>
+                <textarea rows={2} maxLength={1000} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Add an optional approval note or mandatory rejection/correction reason…" style={{ padding: '8px 10px' }} />
+              </label>
+
+              {/* Inline Flag Toggle */}
+              {flaggingProductId === reviewingProduct._id ? (
+                <form onSubmit={(event) => void submitFlag(event)} style={{ background: 'var(--ca-red-soft)', border: '1px solid var(--ca-red-border)', borderRadius: 10, padding: 12, display: 'grid', gap: 8 }}>
+                  <strong style={{ fontSize: '0.8rem', color: 'var(--ca-red-text)' }}>⚑ Flag Listing Concern</strong>
+                  <textarea required minLength={10} maxLength={1000} rows={2} value={flagReason} onChange={(event) => setFlagReason(event.target.value)} placeholder="Describe the listing concern (min 10 characters)…" style={{ padding: '8px 10px' }} />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button type="button" className="city-admin-secondary-button" onClick={() => setFlaggingProductId('')}>Cancel</button>
+                    <button type="submit" className="city-admin-primary-button" disabled={savingFlag || flagReason.trim().length < 10}>{savingFlag ? 'Submitting…' : 'Submit Flag'}</button>
+                  </div>
+                </form>
+              ) : null}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>
+                <button
+                  type="button"
+                  className="city-admin-secondary-button"
+                  onClick={() => { setFlaggingProductId(flaggingProductId === reviewingProduct._id ? '' : reviewingProduct._id); setFlagReason(''); }}
+                >
+                  ⚑ Flag Concern
+                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="button button-light"
+                    disabled={savingReview || !reviewNote.trim()}
+                    onClick={() => void reviewProduct('rejected')}
+                  >
+                    {savingReview ? 'Saving…' : 'Reject'}
+                  </button>
+                  <button
+                    type="button"
+                    className="city-admin-gradient-button"
+                    disabled={savingReview || !reviewCategoryId || !reviewSubcategoryId || !reviewProductType.trim()}
+                    onClick={() => void reviewProduct('approved')}
+                  >
+                    {savingReview ? 'Saving…' : '✓ Approve & Publish'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <p className="city-admin-data-note">Reserved stock is calculated from active, unexpired unconfirmed order reservations. Food products cannot be published without verified FSSAI seller details.</p>
     </div>
   );
@@ -4823,7 +5185,10 @@ function SellerGate({ children }: { children: ReactNode }): ReactNode {
       <div className="page-container narrow" style={{ maxWidth: '620px', margin: '3.5rem auto', padding: '0 1.5rem' }}>
         <div style={{ background: 'var(--surface, #ffffff)', borderRadius: '20px', padding: '2.5rem', boxShadow: '0 10px 32px rgba(74, 14, 78, 0.08)', border: '1.5px solid var(--border, #e2e8f0)', textAlign: 'center' }}>
           <span className="eyebrow" style={{ color: '#4A0E4E', fontWeight: 800 }}>Quicky Seller Portal</span>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: 800, margin: '0.4rem 0 0.8rem' }}>Seller Partner Sign In</h1>
+          <div style={{ width: '64px', height: '64px', borderRadius: '18px', background: 'linear-gradient(135deg, #4a1553 0%, #4A0E4E 100%)', color: '#fff', fontSize: '2rem', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.25rem' }}>
+            🌸
+          </div>
+          <h1 style={{ fontSize: '1.8rem', fontWeight: 800, margin: '0.4rem 0 0.8rem' }}>Artisan &amp; SHG Seller Sign In</h1>
           <p style={{ color: '#64748b', fontSize: '0.95rem', lineHeight: 1.6, marginBottom: '1.75rem' }}>
             Sign in with your registered mobile number OTP to manage products, inventory, orders, returns, and T+3 settlements.
           </p>
@@ -5242,6 +5607,8 @@ import { CityAdminRiderAuditPanel } from './CityAdminRiderAudit';
 function CityAdminDeliveryPartnersPage(): ReactNode {
   const { user } = useAuth();
   const [tab, setTab] = useState<'directory' | 'applications' | 'audit'>('directory');
+  const [showAddPartner, setShowAddPartner] = useState(false);
+  const [viewingPartnerId, setViewingPartnerId] = useState<string | null>(null);
   const [status, setStatus] = useState('pending');
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -5292,8 +5659,34 @@ function CityAdminDeliveryPartnersPage(): ReactNode {
   }
 
   return <div className="city-admin-page">
-    <div className="city-admin-page-heading"><div><p className="city-admin-eyebrow">Local operations</p><h1>Delivery Partners</h1><p>Review partner applications and approved city-locality eligibility.</p></div><Link className="city-admin-secondary-button" to="/delivery-partner/apply">Open application form</Link></div>
+    <div className="city-admin-page-heading">
+      <div>
+        <p className="city-admin-eyebrow">Local operations</p>
+        <h1>Delivery Partners</h1>
+        <p>Register, verify, and manage delivery partners for {user?.assignedCity ?? 'your assigned city'}.</p>
+      </div>
+      <div className="city-admin-page-actions">
+        <button
+          type="button"
+          className="city-admin-gradient-button"
+          onClick={() => { setShowAddPartner((v) => !v); setError(''); setMessage(''); }}
+        >
+          {showAddPartner ? '✕ Close Onboarding Form' : '＋ Add Delivery Partner'}
+        </button>
+      </div>
+    </div>
     {error && <div className="city-admin-error" role="alert">{error}</div>}{message && <Notice tone="success">{message}</Notice>}
+    {showAddPartner && (
+      <CityAdminDeliveryPartnerForm
+        assignedCity={user?.assignedCity || 'Damoh'}
+        onCancel={() => setShowAddPartner(false)}
+        onSuccess={(msg) => {
+          setMessage(msg);
+          setShowAddPartner(false);
+          void Promise.all([partners.reload(), applications.reload()]);
+        }}
+      />
+    )}
     <div className="city-admin-tabs" role="tablist" aria-label="Delivery partner views"><button type="button" role="tab" aria-selected={tab === 'directory'} className={tab === 'directory' ? 'active' : ''} onClick={() => setTab('directory')}>Partner directory</button><button type="button" role="tab" aria-selected={tab === 'applications'} className={tab === 'applications' ? 'active' : ''} onClick={() => setTab('applications')}>Applications</button><button type="button" role="tab" aria-selected={tab === 'audit'} className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>Biodata & Vehicle Audit</button></div>
     {tab === 'audit' ? (
       <section className="city-admin-panel" style={{ marginTop: '1rem' }}>
@@ -5307,9 +5700,16 @@ function CityAdminDeliveryPartnersPage(): ReactNode {
       </section>
     ) : tab === 'directory' ? <section className="city-admin-panel city-admin-order-directory">
       {partners.error && <div className="city-admin-error" role="alert">{partners.error}<button onClick={() => void partners.reload()}>Retry</button></div>}
-      {partners.loading ? <Loading label="Loading city delivery partners…" /> : partners.error ? null : partners.data?.data.length ? <div className="city-admin-table-wrap"><table className="city-admin-table"><thead><tr><th>Partner</th><th>Phone</th><th>Approved localities</th><th>Active deliveries</th><th>Completed</th><th>Failed</th><th>Live Availability</th><th>GPS Location / Distance</th><th>Account</th><th>Actions</th></tr></thead><tbody>{partners.data.data.map((partner) => <tr key={partner._id}><td><strong>{partner.name || 'Delivery Partner'}</strong></td><td><a href={`tel:${partner.phoneE164}`}>{partner.phoneE164}</a></td><td>{partner.serviceableLocalities.join(', ')}</td><td>{partner.activeDeliveries}</td><td>{partner.completedDeliveries}</td><td>{partner.failedDeliveries}</td><td><span className={`status-badge status-${partner.availabilityStatus === 'available' && partner.isOnline ? 'delivered' : partner.availabilityStatus === 'busy' ? 'preparing' : 'cancelled'}`}>{partnerAvailabilityBadge(partner)}</span></td><td>{partner.currentLocation ? <small>{partner.currentLocation.latitude.toFixed(4)}, {partner.currentLocation.longitude.toFixed(4)}{partner.distanceKm !== null && partner.distanceKm !== undefined ? ` (${partner.distanceKm} km)` : ''}</small> : '—'}</td><td><StatusBadge value={partner.status ?? 'active'} /></td><td><div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>{partner.status !== 'active' || partner.availabilityStatus === 'offline' ? <button type="button" className="button button-outline" style={{ fontSize: '11px', padding: '2px 6px' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'active')}>Reactivate (Hub)</button> : <><button type="button" className="button button-outline" style={{ fontSize: '11px', padding: '2px 6px', color: '#b45309' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'unavailable')}>Unavailable</button><button type="button" className="button button-light" style={{ fontSize: '11px', padding: '2px 6px', color: '#dc2626' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'suspended')}>Suspend</button></>}</div></td></tr>)}</tbody></table></div> : <div className="city-admin-empty">No approved delivery partners are assigned to {user?.assignedCity ?? 'this city'}.</div>}
+      {partners.loading ? <Loading label="Loading city delivery partners…" /> : partners.error ? null : partners.data?.data.length ? <div className="city-admin-table-wrap"><table className="city-admin-table"><thead><tr><th>Partner</th><th>Phone</th><th>Approved localities</th><th>Active deliveries</th><th>Completed</th><th>Failed</th><th>Live Availability</th><th>GPS Location / Distance</th><th>Account</th><th>Actions</th></tr></thead><tbody>{partners.data.data.map((partner) => <tr key={partner._id} onClick={() => setViewingPartnerId(partner._id || partner.id || null)} style={{ cursor: 'pointer' }} title="Tap to view or edit full rider details"><td><strong>{partner.name || 'Delivery Partner'}</strong><small style={{ color: 'var(--ca-plum)' }}>Tap for full profile →</small></td><td onClick={(e) => e.stopPropagation()}><a href={`tel:${partner.phoneE164}`}>{partner.phoneE164}</a></td><td>{partner.serviceableLocalities.join(', ')}</td><td>{partner.activeDeliveries}</td><td>{partner.completedDeliveries}</td><td>{partner.failedDeliveries}</td><td><span className={`status-badge status-${partner.availabilityStatus === 'available' && partner.isOnline ? 'delivered' : partner.availabilityStatus === 'busy' ? 'preparing' : 'cancelled'}`}>{partnerAvailabilityBadge(partner)}</span></td><td>{partner.currentLocation ? <small>{partner.currentLocation.latitude.toFixed(4)}, {partner.currentLocation.longitude.toFixed(4)}{partner.distanceKm !== null && partner.distanceKm !== undefined ? ` (${partner.distanceKm} km)` : ''}</small> : '—'}</td><td><StatusBadge value={partner.status ?? 'active'} /></td><td onClick={(e) => e.stopPropagation()}><div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>{partner.status !== 'active' || partner.availabilityStatus === 'offline' ? <button type="button" className="button button-outline" style={{ fontSize: '11px', padding: '2px 6px' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'active')}>Reactivate (Hub)</button> : <><button type="button" className="button button-outline" style={{ fontSize: '11px', padding: '2px 6px', color: '#b45309' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'unavailable')}>Unavailable</button><button type="button" className="button button-light" style={{ fontSize: '11px', padding: '2px 6px', color: '#dc2626' }} onClick={() => void updatePartnerStatus(partner._id || partner.id || '', 'suspended')}>Suspend</button></>}</div></td></tr>)}</tbody></table></div> : <div className="city-admin-empty">No approved delivery partners are assigned to {user?.assignedCity ?? 'this city'}.</div>}
+      {viewingPartnerId && (
+        <CityAdminPartnerDetailModal
+          partnerId={viewingPartnerId}
+          onClose={() => setViewingPartnerId(null)}
+          onUpdated={() => void partners.reload(false)}
+        />
+      )}
     </section> : <section className="city-admin-panel city-admin-order-directory">
-      <div className="city-admin-order-tools"><select aria-label="Filter partner applications by status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="pending">Awaiting review</option><option value="needs_info">Needs more information</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div>
+      <div className="city-admin-order-tools"><select aria-label="Filter partner applications by status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="pending">Pending Verification</option><option value="draft">Drafts</option><option value="needs_info">Correction Required</option><option value="approved">Approved / Active</option><option value="rejected">Rejected</option></select></div>
       {applications.error && <div className="city-admin-error" role="alert">{applications.error}<button onClick={() => void applications.reload()}>Retry</button></div>}
       {applications.loading ? <Loading label="Loading partner applications…" /> : applications.error ? null : applications.data?.data.length ? <div className="city-admin-review-grid">{applications.data.data.map((application) => <article key={application._id} className="city-admin-review-card panel">
         <div className="panel-heading"><div><span className="eyebrow">{application.city} · {new Date(application.createdAt).toLocaleDateString('en-IN')}</span><h2>{application.name}</h2></div><span className={`status-pill status-${application.status.replaceAll('_', '-')}`}>{application.status.replaceAll('_', ' ')}</span></div>

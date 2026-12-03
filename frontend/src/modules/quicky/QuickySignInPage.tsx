@@ -110,7 +110,12 @@ export function QuickySignInPage({ theme, cartLines, onAddToCart }: QuickySignIn
       // Keep verified session payload if /me is transiently slow
     }
 
-    const destination = state?.from || (freshUser.role === 'customer' ? '/' : workspacePathForRole(freshUser.role));
+    const roleWorkspace = workspacePathForRole(freshUser.role);
+    const fromPath = state?.from;
+    const destination =
+      freshUser.role === 'customer'
+        ? (fromPath || '/')
+        : (fromPath && fromPath.startsWith(roleWorkspace) ? fromPath : roleWorkspace);
     const profileIncomplete = !isCustomerProfileComplete(freshUser);
     const needsCheckoutProfile = (destination === '/checkout' || state?.intent === 'buy_now') && profileIncomplete;
 

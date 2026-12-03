@@ -3,6 +3,10 @@ import { requireAuth, optionalAuth } from '../../middleware/requireAuth.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { completeDeliveryPartnerOnboarding } from '../cityAdmin/deliveryPartnerApplication.controller.js';
 import {
+  downloadOrderDocumentPdfController,
+  listOrderDocumentsController,
+} from './orderReceipt.controller.js';
+import {
   addInternalNote,
   assignDeliveryPartner,
   broadcastPartnerOrderLocation,
@@ -45,6 +49,8 @@ customerOrderRoutes.put('/bank-account', upsertCustomerBankAccount);
 customerOrderRoutes.post('/', createOrderController);
 customerOrderRoutes.get('/', listMyOrders);
 customerOrderRoutes.get('/:id', getMyOrder);
+customerOrderRoutes.get('/:id/documents', listOrderDocumentsController);
+customerOrderRoutes.get('/:id/documents/:docId/pdf', downloadOrderDocumentPdfController);
 customerOrderRoutes.post('/:id/cancellation-requests', requestOrderCancellation);
 customerOrderRoutes.post('/:id/cancel-direct', cancelOrderDirect);
 customerOrderRoutes.post('/:id/return-request', submitCustomerReturnRequest);

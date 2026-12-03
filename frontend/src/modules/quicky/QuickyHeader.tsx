@@ -131,6 +131,22 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
                 Seller dashboard
               </Link>
             )}
+            {user?.role === 'city_admin' && (
+              <Link
+                to="/city-admin"
+                className={`q-nav-link ${location.pathname.startsWith('/city-admin') ? 'active' : ''}`}
+              >
+                City Admin
+              </Link>
+            )}
+            {user?.role === 'super_admin' && (
+              <Link
+                to="/super-admin"
+                className={`q-nav-link ${location.pathname.startsWith('/super-admin') ? 'active' : ''}`}
+              >
+                Super Admin
+              </Link>
+            )}
             <div ref={moreRef} style={{ position: 'relative' }}>
               <button
                 type="button"
@@ -347,6 +363,22 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
                 Seller dashboard
               </Link>
             )}
+            {user?.role === 'city_admin' && (
+              <Link
+                to="/city-admin"
+                className="q-mobile-nav-link q-mobile-nav-pill"
+              >
+                City Admin
+              </Link>
+            )}
+            {user?.role === 'super_admin' && (
+              <Link
+                to="/super-admin"
+                className="q-mobile-nav-link q-mobile-nav-pill"
+              >
+                Super Admin
+              </Link>
+            )}
             <button
               type="button"
               className={`q-mobile-nav-link ${QUICKY_MORE_CATEGORIES.some((c) => c.id === activeCategory) ? 'active' : ''}`}
@@ -461,6 +493,24 @@ export function QuickyHeader({ theme, setTheme, cartCount }: QuickyHeaderProps) 
                   style={{ textDecoration: 'none', color: 'var(--q-purple)' }}
                 >
                   <Store size={15} /> Seller Dashboard
+                </Link>
+              )}
+              {user?.role === 'city_admin' && (
+                <Link
+                  to="/city-admin"
+                  className="q-dropdown-item"
+                  style={{ textDecoration: 'none', color: 'var(--q-purple)' }}
+                >
+                  <Store size={15} /> City Admin Dashboard
+                </Link>
+              )}
+              {user?.role === 'super_admin' && (
+                <Link
+                  to="/super-admin"
+                  className="q-dropdown-item"
+                  style={{ textDecoration: 'none', color: 'var(--q-purple)' }}
+                >
+                  <Store size={15} /> Super Admin Dashboard
                 </Link>
               )}
               <Link to="/notifications" className="q-dropdown-item" style={{ textDecoration: 'none' }}>
