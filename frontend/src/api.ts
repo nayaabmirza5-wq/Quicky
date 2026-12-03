@@ -53,7 +53,13 @@ import type {
 } from './types';
 
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-let accessToken: string | null = (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
+// Store access token per browser tab so Seller, Delivery, and Customer tabs stay isolated
+const TAB_TOKEN_KEY = 'quicky.tab.token';
+let accessToken: string | null = (typeof window !== 'undefined' ? sessionStorage.getItem(TAB_TOKEN_KEY) : null);
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
 
 export function resolveProductImageUrl(imageUrl: string): string {
   if (!imageUrl) return '';
@@ -80,8 +86,8 @@ export class ApiError extends Error {
 export function setAccessToken(token: string | null): void {
   accessToken = token;
   if (typeof window !== 'undefined') {
-    if (token) localStorage.setItem('token', token);
-    else localStorage.removeItem('token');
+    if (token) sessionStorage.setItem(TAB_TOKEN_KEY, token);
+    else sessionStorage.removeItem(TAB_TOKEN_KEY);
   }
 }
 
@@ -246,6 +252,32 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ phone, otp }),
     }),
+  requestEmailLinkOtp: (email: string) =>
+    request<{ channel: string; destination: string; expiresInSeconds?: number; resendAfterSeconds?: number; message: string }>('/api/v1/auth/me/email/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  verifyEmailLinkOtp: (email: string, otp: string) =>
+    request<User & { savedAddresses?: Address[]; message?: string }>('/api/v1/auth/me/email/verify-link', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp }),
+    }),
+  mySellerApplication: () =>
+    request<{
+      hasApplication: boolean;
+      role: string;
+      isApprovedSeller: boolean;
+      application: {
+        id: string;
+        shgName: string;
+        representative: string;
+        city: string;
+        status: 'pending' | 'approved' | 'rejected' | 'needs_info';
+        reviewNote: string | null;
+        reviewedAt: string | null;
+        createdAt: string;
+      } | null;
+    }>('/api/v1/seller-applications/me'),
   replaceAddresses: (addresses: Address[]) => request<Address[]>('/api/v1/auth/me/addresses', { method: 'PUT', body: JSON.stringify({ addresses }) }),
   addresses: () => request<Address[]>('/api/v1/auth/me/addresses'),
   createAddress: (address: Omit<Address, 'id' | '_id'>) => request<Address>('/api/v1/auth/me/addresses', { method: 'POST', body: JSON.stringify(address) }),
@@ -883,6 +915,24 @@ export const api = {
   partnerProfile: () => request<PartnerProfile>('/api/v1/delivery-partners/profile'),
   updatePartnerAvailability: (payload: { isOnline?: boolean; availabilityStatus?: 'available' | 'busy' | 'offline'; latitude?: number; longitude?: number }) => request<{ _id: string; isOnline: boolean; availabilityStatus: 'available' | 'busy' | 'offline'; currentLocation: { latitude: number; longitude: number; updatedAt?: string } }>('/api/v1/delivery-partners/availability', { method: 'PATCH', body: JSON.stringify(payload) }),
   partnerOrders: () => request<Order[]>('/api/v1/delivery-partners/orders'),
+  unassignPartnerOrder: (orderId: string, reason?: string) =>
+    request<{ orderId: string; orderReference: string; fulfilmentStatus: string; message: string }>(
+      `/api/v1/delivery-partners/orders/${encodeURIComponent(orderId)}/unassign`,
+      { method: 'POST', body: JSON.stringify({ ...(reason ? { reason } : {}) }) },
+    ),
+  reportPartnerPickupFailure: (
+    orderId: string,
+    payload: { reason: string; affectedShopName?: string; affectedProductName?: string },
+  ) =>
+    request<{ orderId: string; orderReference: string; fulfilmentStatus: string; refundInitiated?: boolean; message: string }>(
+      `/api/v1/delivery-partners/orders/${encodeURIComponent(orderId)}/pickup-failure`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  reportPartnerEmergency: (orderId: string, note: string) =>
+    request<{ orderId: string; orderReference: string; escalatedAt: string; message: string }>(
+      `/api/v1/delivery-partners/orders/${encodeURIComponent(orderId)}/emergency`,
+      { method: 'POST', body: JSON.stringify({ note }) },
+    ),
   partnerOrderHistory: () => request<Order[]>('/api/v1/delivery-partners/orders/history'),
   partnerSettlements: () => request<PartnerSettlementsResponse>('/api/v1/delivery-partners/settlements'),
   reportPartnerDeliveryFailure: (

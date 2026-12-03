@@ -244,8 +244,8 @@ export function QuickySignInPage({ theme, cartLines, onAddToCart }: QuickySignIn
           </h1>
           <p style={{ margin: '0 0 1.6rem', color: 'var(--q-text-body)', fontSize: '0.96rem', lineHeight: 1.55 }}>
             {authMethod === 'phone'
-              ? 'Orders are linked to your verified phone number.'
-              : 'Verify your registered email address with a one-time code to sign in.'}
+              ? 'Sign in or create your Quicky account with your mobile number — first-time sign-up only needs your phone number.'
+              : 'Existing users can log in with their registered & verified email via OTP. Signing up for the first time? Use your mobile number.'}
           </p>
 
           {state?.intent === 'buy_now' && (
@@ -360,7 +360,7 @@ export function QuickySignInPage({ theme, cartLines, onAddToCart }: QuickySignIn
               disabled={loading}
             >
               {loading && <RefreshCw size={16} className="animate-spin" />}
-              <span>{otpRequested ? 'Sign In' : 'Send OTP'}</span>
+              <span>{otpRequested ? 'Verify & Sign In' : 'Continue'}</span>
             </button>
 
             <div style={{ textAlign: 'center', marginTop: '0.25rem' }}>
@@ -372,7 +372,7 @@ export function QuickySignInPage({ theme, cartLines, onAddToCart }: QuickySignIn
                   style={{ color: 'var(--q-purple)', fontWeight: 700 }}
                 >
                   <Mail size={15} />
-                  <span>Try Another Method (Email OTP)</span>
+                  <span>Log in with Email (Existing Users)</span>
                 </button>
               ) : (
                 <button
@@ -382,7 +382,7 @@ export function QuickySignInPage({ theme, cartLines, onAddToCart }: QuickySignIn
                   style={{ color: 'var(--q-purple)', fontWeight: 700 }}
                 >
                   <Phone size={15} />
-                  <span>Sign in with Mobile OTP</span>
+                  <span>Use Mobile Number (Sign In / First-Time Sign Up)</span>
                 </button>
               )}
             </div>

@@ -103,20 +103,23 @@ export async function verifyOtp(phoneE164: string, code: string): Promise<{ user
   return { userId: user.id, role: user.role };
 }
 
+const ALLOWED_JWT_ISSUERS: [string, ...string[]] = ['quicky-api', 'esakhi-api'];
+const ALLOWED_JWT_AUDIENCES: [string, ...string[]] = ['quicky-client', 'esakhi-client'];
+
 async function buildSession(userId: string, role: string): Promise<{ accessToken: string; refreshToken: string }> {
   const accessToken = jwt.sign({ role }, env.JWT_ACCESS_SECRET, {
     algorithm: 'HS256',
     subject: userId,
     expiresIn: 15 * 60,
-    issuer: 'esakhi-api',
-    audience: 'esakhi-client',
+    issuer: 'quicky-api',
+    audience: 'quicky-client',
   });
   const refreshToken = jwt.sign({ type: 'refresh', jti: randomUUID() }, env.JWT_REFRESH_SECRET, {
     algorithm: 'HS256',
     subject: userId,
     expiresIn: `${env.JWT_REFRESH_TTL_DAYS}d`,
-    issuer: 'esakhi-api',
-    audience: 'esakhi-client',
+    issuer: 'quicky-api',
+    audience: 'quicky-client',
   });
   return { accessToken, refreshToken };
 }
@@ -136,8 +139,8 @@ export async function rotateSession(refreshToken: string): Promise<{ accessToken
   try {
     const decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, {
       algorithms: ['HS256'],
-      issuer: 'esakhi-api',
-      audience: 'esakhi-client',
+      issuer: ALLOWED_JWT_ISSUERS,
+      audience: ALLOWED_JWT_AUDIENCES,
     });
     if (typeof decoded === 'string' || decoded.type !== 'refresh' || !decoded.sub) {
       throw new Error('Invalid refresh token payload');
@@ -171,8 +174,8 @@ export async function revokeSession(refreshToken: string | undefined): Promise<v
   try {
     payload = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, {
       algorithms: ['HS256'],
-      issuer: 'esakhi-api',
-      audience: 'esakhi-client',
+      issuer: ALLOWED_JWT_ISSUERS,
+      audience: ALLOWED_JWT_AUDIENCES,
     });
   } catch {
     return;

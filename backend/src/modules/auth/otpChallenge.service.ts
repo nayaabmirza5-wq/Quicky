@@ -1,0 +1,345 @@
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { env } from '../../config/env.js';
+import { AppError } from '../../utils/AppError.js';
+import { logger } from '../../utils/logger.js';
+import { AuditLog } from '../audit/auditLog.model.js';
+import { OtpChallenge } from './otpChallenge.model.js';
+import { otpProvider } from './otpProvider.js';
+import { User } from './user.model.js';
+
+export type OtpChannel = 'phone' | 'email';
+export type OtpPurpose = 'auth' | 'link_email' | 'change_phone';
+
+const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000; // 30 seconds
+const OTP_MAX_FAILED_ATTEMPTS = 5;
+const OTP_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
+
+// Per-process lockout store (complements MongoDB OtpChallenge attempt count)
+const otpLockoutStore = new Map<string, { failedAttempts: number; lockedUntil: number }>();
+
+function hashOtpCode(code: string, salt = randomBytes(16).toString('hex')): string {
+  const digest = createHash('sha256').update(`${salt}:${code}`).digest('hex');
+  return `${salt}:${digest}`;
+}
+
+function verifyOtpHash(code: string, storedHash: string): boolean {
+  const [salt, expectedHex] = storedHash.split(':');
+  if (!salt || !expectedHex) return false;
+  const candidateHex = createHash('sha256').update(`${salt}:${code}`).digest('hex');
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  const candidateBuf = Buffer.from(candidateHex, 'hex');
+  if (expectedBuf.length !== candidateBuf.length) return false;
+  return timingSafeEqual(expectedBuf, candidateBuf);
+}
+
+export function otpLockKey(channel: OtpChannel, identifier: string): string {
+  return `${channel}:${identifier}`;
+}
+
+export function getOtpLockRemainingSeconds(channel: OtpChannel, identifier: string): number {
+  const key = otpLockKey(channel, identifier);
+  const entry = otpLockoutStore.get(key);
+  if (!entry) return 0;
+  const remainingMs = entry.lockedUntil - Date.now();
+  if (remainingMs <= 0) {
+    if (entry.lockedUntil > 0) otpLockoutStore.delete(key);
+    return 0;
+  }
+  return Math.ceil(remainingMs / 1000);
+}
+
+export function lockedMessage(retryAfterSeconds: number): string {
+  const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return `Too many incorrect OTP attempts. Verification is temporarily locked for ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+}
+
+async function recordSuspiciousOtpLockout(channel: OtpChannel, identifier: string): Promise<void> {
+  try {
+    const query = channel === 'email' ? { email: identifier } : { phoneE164: identifier };
+    const matchedUser = await User.findOne(query).select('_id').lean();
+    if (matchedUser?._id) {
+      await AuditLog.create({
+        actorId: matchedUser._id,
+        action: 'auth.otp_lockout_alert',
+        resourceType: 'user',
+        resourceId: matchedUser._id.toString(),
+        metadata: {
+          channel,
+          reason: 'repeated_incorrect_otp_attempts',
+          lockoutMinutes: Math.ceil(OTP_LOCKOUT_MS / 60_000),
+        },
+      });
+    }
+  } catch {
+    // Non-blocking security audit
+  }
+  logger.warn('Suspicious OTP lockout triggered', { channel });
+}
+
+function recordOtpFailure(channel: OtpChannel, identifier: string): {
+  locked: boolean;
+  remainingAttempts: number;
+  retryAfterSeconds: number;
+} {
+  const key = otpLockKey(channel, identifier);
+  const current = otpLockoutStore.get(key) ?? { failedAttempts: 0, lockedUntil: 0 };
+  const nextAttempts = current.failedAttempts + 1;
+  if (nextAttempts >= OTP_MAX_FAILED_ATTEMPTS) {
+    const lockedUntil = Date.now() + OTP_LOCKOUT_MS;
+    otpLockoutStore.set(key, { failedAttempts: nextAttempts, lockedUntil });
+    void recordSuspiciousOtpLockout(channel, identifier);
+    return { locked: true, remainingAttempts: 0, retryAfterSeconds: Math.ceil(OTP_LOCKOUT_MS / 1000) };
+  }
+  otpLockoutStore.set(key, { failedAttempts: nextAttempts, lockedUntil: 0 });
+  return { locked: false, remainingAttempts: OTP_MAX_FAILED_ATTEMPTS - nextAttempts, retryAfterSeconds: 0 };
+}
+
+export function clearOtpFailures(channel: OtpChannel, identifier: string): void {
+  otpLockoutStore.delete(otpLockKey(channel, identifier));
+}
+
+export function resetOtpLockoutsForTests(): void {
+  otpLockoutStore.clear();
+}
+
+function isEmailProviderConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY?.trim());
+}
+
+async function sendEmailOtpViaProvider(email: string, code: string): Promise<void> {
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const fromEmail = process.env.EMAIL_FROM?.trim() || 'Quicky <no-reply@quicky.local>';
+
+  if (!resendKey) {
+    if (env.NODE_ENV === 'production') {
+      throw new AppError(
+        503,
+        'EMAIL_PROVIDER_NOT_CONFIGURED',
+        'Email OTP delivery service is not configured on the server. Please configure RESEND_API_KEY or use Mobile OTP.',
+      );
+    }
+    return;
+  }
+
+  let response: globalThis.Response;
+  try {
+    response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [email],
+        subject: 'Your Quicky verification code',
+        text: `Your Quicky one-time verification code is ${code}. It expires in 5 minutes. Do not share this code with anyone.`,
+      }),
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch {
+    throw new AppError(503, 'EMAIL_PROVIDER_UNAVAILABLE', 'Unable to reach the email delivery service right now.');
+  }
+
+  if (!response.ok) {
+    throw new AppError(503, 'EMAIL_PROVIDER_UNAVAILABLE', 'Unable to send email verification code right now.');
+  }
+}
+
+export interface IssueOtpResult {
+  channel: OtpChannel;
+  destination: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  deliveryMode: 'msg91' | 'resend' | 'development';
+}
+
+export async function issueOtpChallenge(params: {
+  channel: OtpChannel;
+  identifier: string;
+  purpose: OtpPurpose;
+  bypassCooldown?: boolean;
+}): Promise<IssueOtpResult> {
+  const { channel, identifier, purpose, bypassCooldown = false } = params;
+
+  const lockSeconds = getOtpLockRemainingSeconds(channel, identifier);
+  if (lockSeconds > 0) {
+    throw new AppError(429, 'OTP_LOCKED', lockedMessage(lockSeconds));
+  }
+
+  // Enforce honest provider configuration in production
+  if (channel === 'phone' && env.NODE_ENV === 'production' && env.OTP_PROVIDER !== 'msg91') {
+    throw new AppError(
+      503,
+      'SMS_PROVIDER_NOT_CONFIGURED',
+      'SMS OTP provider (MSG91) is not configured in production.',
+    );
+  }
+  if (channel === 'email' && env.NODE_ENV === 'production' && !isEmailProviderConfigured()) {
+    throw new AppError(
+      503,
+      'EMAIL_PROVIDER_NOT_CONFIGURED',
+      'Email OTP delivery service is not configured on the server.',
+    );
+  }
+
+  const now = new Date();
+  const existing = await OtpChallenge.findOne({ channel, identifier }).lean();
+  if (existing && !bypassCooldown && env.NODE_ENV !== 'test') {
+    const elapsedMs = now.getTime() - new Date(existing.lastRequestedAt).getTime();
+    if (elapsedMs < OTP_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000));
+      throw new AppError(
+        429,
+        'OTP_RESEND_COOLDOWN',
+        `Please wait ${waitSec} second${waitSec === 1 ? '' : 's'} before requesting another verification code.`,
+      );
+    }
+  }
+
+  let providerRequestId: string | undefined;
+  let codeHash: string | undefined;
+  let deliveryMode: IssueOtpResult['deliveryMode'] = 'development';
+
+  if (channel === 'phone' && env.OTP_PROVIDER === 'msg91') {
+    providerRequestId = await otpProvider.request(identifier);
+    deliveryMode = 'msg91';
+  } else {
+    // Cryptographically random 6-digit OTP; in non-production local dev/test, honor configured DEV_OTP_CODE if set
+    const generatedCode =
+      env.NODE_ENV !== 'production' && process.env.DEV_OTP_CODE && /^\d{6}$/.test(process.env.DEV_OTP_CODE.trim())
+        ? process.env.DEV_OTP_CODE.trim()
+        : randomInt(100000, 1000000).toString();
+
+    codeHash = hashOtpCode(generatedCode);
+
+    if (channel === 'email' && isEmailProviderConfigured()) {
+      await sendEmailOtpViaProvider(identifier, generatedCode);
+      deliveryMode = 'resend';
+    } else if (env.NODE_ENV === 'development') {
+      logger.info('Development OTP challenge issued', { channel, purpose });
+    }
+  }
+
+  await OtpChallenge.findOneAndUpdate(
+    { channel, identifier },
+    {
+      $set: {
+        channel,
+        identifier,
+        ...(channel === 'phone' ? { phoneE164: identifier } : {}),
+        purpose,
+        ...(codeHash ? { codeHash } : {}),
+        ...(providerRequestId ? { providerRequestId } : {}),
+        lastRequestedAt: now,
+        expiresAt: new Date(now.getTime() + OTP_TTL_MS),
+        attempts: 0,
+      },
+      $unset: {
+        verificationStartedAt: 1,
+        ...(!codeHash ? { codeHash: 1 } : {}),
+        ...(!providerRequestId ? { providerRequestId: 1 } : {}),
+      },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  );
+
+  return {
+    channel,
+    destination: identifier,
+    expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+    resendAfterSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+    deliveryMode,
+  };
+}
+
+export async function verifyOtpChallenge(params: {
+  channel: OtpChannel;
+  identifier: string;
+  code: string;
+  purpose?: OtpPurpose;
+}): Promise<void> {
+  const { channel, identifier, code, purpose } = params;
+
+  const lockSeconds = getOtpLockRemainingSeconds(channel, identifier);
+  if (lockSeconds > 0) {
+    throw new AppError(429, 'OTP_LOCKED', lockedMessage(lockSeconds));
+  }
+
+  if (!/^\d{6}$/.test(code)) {
+    const failure = recordOtpFailure(channel, identifier);
+    if (failure.locked) {
+      throw new AppError(429, 'OTP_LOCKED', lockedMessage(failure.retryAfterSeconds));
+    }
+    throw new AppError(
+      400,
+      'INVALID_OTP',
+      `Invalid verification code. ${failure.remainingAttempts} attempt${failure.remainingAttempts === 1 ? '' : 's'} remaining.`,
+    );
+  }
+
+  const verificationStartedAt = new Date();
+  const challenge = await OtpChallenge.findOneAndUpdate(
+    {
+      channel,
+      identifier,
+      ...(purpose ? { purpose } : {}),
+      expiresAt: { $gt: verificationStartedAt },
+      attempts: { $lt: OTP_MAX_FAILED_ATTEMPTS },
+      verificationStartedAt: { $exists: false },
+    },
+    {
+      $inc: { attempts: 1 },
+      $set: { verificationStartedAt },
+    },
+    { new: true },
+  );
+
+  if (!challenge) {
+    const failure = recordOtpFailure(channel, identifier);
+    if (failure.locked) {
+      throw new AppError(429, 'OTP_LOCKED', lockedMessage(failure.retryAfterSeconds));
+    }
+    throw new AppError(400, 'OTP_INVALID', 'The verification code is invalid, already used, or expired. Please request a new code.');
+  }
+
+  let verified = false;
+  try {
+    if (channel === 'phone' && env.OTP_PROVIDER === 'msg91' && !challenge.codeHash) {
+      verified = await otpProvider.verify(identifier, challenge.providerRequestId ?? undefined, code);
+    } else if (challenge.codeHash) {
+      verified = verifyOtpHash(code, challenge.codeHash);
+    }
+  } catch (error) {
+    await OtpChallenge.updateOne(
+      { _id: challenge._id, verificationStartedAt },
+      { $unset: { verificationStartedAt: 1 } },
+    );
+    throw error;
+  }
+
+  if (!verified) {
+    await OtpChallenge.updateOne(
+      { _id: challenge._id, verificationStartedAt },
+      { $unset: { verificationStartedAt: 1 } },
+    );
+    const failure = recordOtpFailure(channel, identifier);
+    if (failure.locked) {
+      throw new AppError(429, 'OTP_LOCKED', lockedMessage(failure.retryAfterSeconds));
+    }
+    throw new AppError(
+      400,
+      'INVALID_OTP',
+      `Invalid verification code. ${failure.remainingAttempts} attempt${failure.remainingAttempts === 1 ? '' : 's'} remaining.`,
+    );
+  }
+
+  // Single-use atomic consumption prevents replay and concurrent verification races
+  const consumed = await OtpChallenge.deleteOne({ _id: challenge._id, verificationStartedAt });
+  if (consumed.deletedCount !== 1) {
+    throw new AppError(400, 'OTP_INVALID', 'This verification code has already been used.');
+  }
+
+  clearOtpFailures(channel, identifier);
+}

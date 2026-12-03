@@ -9,7 +9,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Truck,
-  X,
   Zap,
 } from 'lucide-react';
 import { api } from '../../api';
@@ -108,40 +107,55 @@ export function QuickyCheckoutPage({ lines, onClearCart }: QuickyCheckoutPagePro
   }, [ready, user?.id, user?.profileCompleted, Boolean(buyNowLine)]);
 
   const checkoutItems = useMemo(() => {
-    if (buyNowLine) {
-      return [{
-        productId: getProductId(buyNowLine.product),
-        variantId: buyNowLine.variantId,
-        name: buyNowLine.product.name,
-        category: buyNowLine.product.categoryName || buyNowLine.product.category || 'Local Finds',
-        shopName: buyNowLine.product.shopName || buyNowLine.product.sellerName || 'Local Quicky Shop',
-        quantity: buyNowLine.quantity,
-        unitPricePaise: buyNowLine.product.pricePaise,
-        lineTotalPaise: buyNowLine.product.pricePaise * buyNowLine.quantity,
-      }];
+    const rawItems = buyNowLine
+      ? [{
+          productId: getProductId(buyNowLine.product),
+          variantId: buyNowLine.variantId,
+          name: buyNowLine.product.name,
+          category: buyNowLine.product.categoryName || buyNowLine.product.category || 'Local Finds',
+          shopName: buyNowLine.product.shopName || buyNowLine.product.sellerName || 'Local Quicky Shop',
+          quantity: buyNowLine.quantity,
+          unitPricePaise: buyNowLine.product.pricePaise,
+          lineTotalPaise: buyNowLine.product.pricePaise * buyNowLine.quantity,
+        }]
+      : serverCart && serverCart.items.length > 0
+        ? serverCart.items.map((item) => ({
+            productId: item.productId,
+            variantId: item.variantId ?? undefined,
+            name: item.productName,
+            category: item.shopName,
+            shopName: item.shopName,
+            quantity: item.quantity,
+            unitPricePaise: item.currentUnitPricePaise,
+            lineTotalPaise: item.lineTotalPaise,
+          }))
+        : lines.map((line) => ({
+            productId: getProductId(line.product),
+            variantId: line.variantId,
+            name: line.product.name,
+            category: line.product.categoryName || line.product.category || 'Local Finds',
+            shopName: line.product.shopName || line.product.sellerName || 'Local Quicky Shop',
+            quantity: line.quantity,
+            unitPricePaise: line.product.pricePaise,
+            lineTotalPaise: line.product.pricePaise * line.quantity,
+          }));
+
+    const merged = new Map<string, (typeof rawItems)[number]>();
+    for (const item of rawItems) {
+      const key = `${item.productId}:${item.variantId ?? 'base'}`;
+      const existing = merged.get(key);
+      if (!existing) {
+        merged.set(key, { ...item, quantity: Math.min(99, item.quantity) });
+      } else {
+        const nextQty = Math.min(99, existing.quantity + item.quantity);
+        merged.set(key, {
+          ...existing,
+          quantity: nextQty,
+          lineTotalPaise: existing.unitPricePaise * nextQty,
+        });
+      }
     }
-    if (serverCart && serverCart.items.length > 0) {
-      return serverCart.items.map((item) => ({
-        productId: item.productId,
-        variantId: item.variantId ?? undefined,
-        name: item.productName,
-        category: item.shopName,
-        shopName: item.shopName,
-        quantity: item.quantity,
-        unitPricePaise: item.currentUnitPricePaise,
-        lineTotalPaise: item.lineTotalPaise,
-      }));
-    }
-    return lines.map((line) => ({
-      productId: getProductId(line.product),
-      variantId: line.variantId,
-      name: line.product.name,
-      category: line.product.categoryName || line.product.category || 'Local Finds',
-      shopName: line.product.shopName || line.product.sellerName || 'Local Quicky Shop',
-      quantity: line.quantity,
-      unitPricePaise: line.product.pricePaise,
-      lineTotalPaise: line.product.pricePaise * line.quantity,
-    }));
+    return Array.from(merged.values());
   }, [buyNowLine, serverCart, lines]);
 
   const checkoutItemsKey = useMemo(
@@ -259,7 +273,7 @@ export function QuickyCheckoutPage({ lines, onClearCart }: QuickyCheckoutPagePro
       onSuccess: () => {
         if (!buyNowLine) onClearCart();
         setSubmitting(false);
-        navigate(`/orders/${order._id}`, { replace: true });
+        navigate(`/orders/${order._id}`, { replace: true, state: { justPlaced: true } });
       },
       onError: (msg) => {
         setFailedOrder(order);
@@ -309,8 +323,12 @@ export function QuickyCheckoutPage({ lines, onClearCart }: QuickyCheckoutPagePro
 
       const verifiedPhone = normalizePhoneE164(selectedAddress.phone || user.phoneE164 || user.phone || '');
 
+      const customerPhone = normalizePhoneE164(user.phoneE164 || user.phone || selectedAddress.phone || '');
+
       const created = await api.createOrder({
+        idempotencyKey: crypto.randomUUID(),
         customerName: effectiveName,
+        customerPhone,
         fulfilmentMethod: 'delivery',
         paymentMethod,
         expectedDeliveryFeePaise: deliveryFeePaise,
@@ -332,7 +350,6 @@ export function QuickyCheckoutPage({ lines, onClearCart }: QuickyCheckoutPagePro
           ...(selectedAddress.street ? { street: selectedAddress.street } : {}),
           ...(selectedAddress.area ? { area: selectedAddress.area } : {}),
           ...(selectedAddress.landmark ? { landmark: selectedAddress.landmark } : {}),
-          ...(selectedAddress.formattedAddress ? { formattedAddress: selectedAddress.formattedAddress } : {}),
           ...(typeof selectedAddress.latitude === 'number' ? { latitude: selectedAddress.latitude } : {}),
           ...(typeof selectedAddress.longitude === 'number' ? { longitude: selectedAddress.longitude } : {}),
           ...(selectedAddress.deliveryInstructions ? { deliveryInstructions: selectedAddress.deliveryInstructions } : {}),
@@ -347,7 +364,7 @@ export function QuickyCheckoutPage({ lines, onClearCart }: QuickyCheckoutPagePro
       }
 
       if (!buyNowLine) onClearCart();
-      navigate(`/orders/${order._id}`, { replace: true });
+      navigate(`/orders/${order._id}`, { replace: true, state: { justPlaced: true } });
     } catch (err) {
       setError(displayQuickyError(err));
       setQuoteRefreshTick((t) => t + 1);
@@ -820,44 +837,20 @@ export function QuickyCheckoutPage({ lines, onClearCart }: QuickyCheckoutPagePro
           role="dialog"
           aria-modal="true"
           aria-label="Add a New Delivery Address"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1000,
-            background: 'rgba(14, 10, 27, 0.65)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-          }}
+          className="q-modal-backdrop"
           onClick={() => setAddressModalOpen(false)}
         >
-          <div
-            className="q-card"
-            style={{ width: '100%', maxWidth: 680, maxHeight: '88vh', overflowY: 'auto', padding: '1.35rem', background: 'var(--surface)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-              <h2 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800 }}>Manage Delivery Addresses</h2>
-              <button
-                type="button"
-                aria-label="Close address manager"
-                onClick={() => setAddressModalOpen(false)}
-                style={{ border: 'none', background: 'transparent', color: 'var(--q-text-muted)', cursor: 'pointer', padding: 4 }}
-              >
-                <X size={18} />
-              </button>
-            </div>
+          <div className="q-modal-panel" onClick={(e) => e.stopPropagation()}>
             <AddressBook
               addresses={addresses}
               serviceLocalities={serviceArea?.serviceableLocalities ?? []}
               customerName={customerName || user.name || ''}
               customerPhone={user.phoneE164 || user.phone || ''}
               selectedAddressId={selectedAddrId}
-              onSelect={(addr) => {
-                setSelectedAddress(addr);
-                setAddressModalOpen(false);
-              }}
+              initialMode="add"
+              embeddedInModal
+              onCloseModal={() => setAddressModalOpen(false)}
+              onSelect={(addr) => setSelectedAddress(addr)}
               onChanged={async () => {
                 const updated = await api.addresses();
                 setAddresses(updated);

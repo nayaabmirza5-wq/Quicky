@@ -25,6 +25,9 @@ import {
   updateFulfilmentStatus,
   updatePartnerAvailability,
   reportPartnerDeliveryFailure,
+  reportPartnerEmergency,
+  reportPartnerPickupFailure,
+  unassignPartnerOrder,
   updatePartnerOrderStatus,
   updatePartnerReverseOrderStatus,
   partnerRemitCashViaUpi,
@@ -57,6 +60,9 @@ deliveryPartnerRoutes.get('/orders/history', listPartnerDeliveryHistory);
 deliveryPartnerRoutes.get('/settlements', getPartnerSettlements);
 deliveryPartnerRoutes.patch('/orders/:id/status', updatePartnerOrderStatus);
 deliveryPartnerRoutes.post('/orders/:id/delivery-failure', reportPartnerDeliveryFailure);
+deliveryPartnerRoutes.post('/orders/:id/unassign', unassignPartnerOrder);
+deliveryPartnerRoutes.post('/orders/:id/pickup-failure', reportPartnerPickupFailure);
+deliveryPartnerRoutes.post('/orders/:id/emergency', reportPartnerEmergency);
 deliveryPartnerRoutes.patch('/orders/:id/reverse-status', updatePartnerReverseOrderStatus);
 deliveryPartnerRoutes.post('/orders/:id/location', broadcastPartnerOrderLocation);
 

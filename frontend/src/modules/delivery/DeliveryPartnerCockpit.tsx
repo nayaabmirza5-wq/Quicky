@@ -6,6 +6,18 @@ import { DynamicUpiQrModal } from './DynamicUpiQrModal';
 import { HubRemittanceModal } from './HubRemittanceModal';
 import { DeliveryFailureReportModal } from '../../DeliveryEscalationSystem';
 import { DeliveryPartnerPaySlipPanel } from '../../ReturnDisputeSystem';
+import { QuickyLogo } from '../quicky/QuickyLogo';
+import { QuickyThemeToggle } from '../quicky/QuickyPrimitives';
+import './deliveryDashboard.css';
+
+function resolveTripPayoutRupees(order: Order | null | undefined): string {
+  if (!order) return '15.00';
+  const paise =
+    typeof order.deliveryPartnerPayoutPaise === 'number' && order.deliveryPartnerPayoutPaise > 0
+      ? order.deliveryPartnerPayoutPaise
+      : Math.max(1500, (order.deliveryFeePaise || 2000) - 500);
+  return (paise / 100).toFixed(2);
+}
 
 interface DeliveryPartnerCockpitProps {
   user: User;
@@ -18,6 +30,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'focus' | 'all' | 'history' | 'payslip'>('focus');
   const [orders, setOrders] = useState<Order[]>([]);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [historyOrders, setHistoryOrders] = useState<Order[]>([]);
   const [profile, setProfile] = useState<PartnerProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -32,10 +45,27 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
   const [showUpiModal, setShowUpiModal] = useState(false);
   const [reportingIssueOrder, setReportingIssueOrder] = useState<Order | null>(null);
   const [showRemittanceModal, setShowRemittanceModal] = useState(false);
+  const [showEmergencyModal, setShowEmergencyModal] = useState(false);
+  const [citySupportPhone, setCitySupportPhone] = useState('');
   const [completedStopIndexes, setCompletedStopIndexes] = useState<number[]>([]);
 
+  // Theme state synced with global Quicky light/dark theme
+  const [theme, setTheme] = useState<string>(() => document.documentElement.dataset.theme || localStorage.getItem('quicky-theme') || 'dark');
+  const handleSetTheme = useCallback((next: string) => {
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem('quicky-theme', next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   // GPS Telemetry stream
-  const [gpsStreamState, setGpsStreamState] = useState<'GPS_STREAM_ACTIVE' | 'GPS_STREAM_INACTIVE'>('GPS_STREAM_INACTIVE');
+  const [gpsStreamState, setGpsStreamState] = useState<'GPS_STREAM_ACTIVE' | 'GPS_STREAM_INACTIVE' | 'GPS_PERMISSION_DENIED'>('GPS_STREAM_INACTIVE');
+  const [gpsLastSyncedAt, setGpsLastSyncedAt] = useState<string>('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [emergencyNote, setEmergencyNote] = useState('');
   const watchIdRef = useRef<number | null>(null);
   const isExecutingTransitionRef = useRef(false);
 
@@ -44,14 +74,16 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
     setLoading(true);
     setError('');
     try {
-      const [assigned, history, prof] = await Promise.all([
+      const [assigned, history, prof, area] = await Promise.all([
         api.partnerOrders(),
         api.partnerOrderHistory(),
         api.partnerProfile(),
+        api.serviceArea().catch(() => null),
       ]);
       setOrders(assigned);
       setHistoryOrders(history);
       setProfile(prof);
+      if (area?.phone) setCitySupportPhone(area.phone);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Failed to load delivery assignments.');
     } finally {
@@ -63,10 +95,16 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
     void loadData();
   }, [loadData]);
 
-  // Current primary active delivery
-  const activeDelivery = useMemo(() => {
-    return (
-      orders.find((o) =>
+  // Auto-dismiss transient success banners
+  useEffect(() => {
+    if (!successMsg) return;
+    const t = window.setTimeout(() => setSuccessMsg(''), 4000);
+    return () => window.clearTimeout(t);
+  }, [successMsg]);
+
+  const activeDeliveries = useMemo(
+    () =>
+      orders.filter((o) =>
         [
           'delivery_partner_assigned',
           'out_for_pickup',
@@ -75,9 +113,18 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
           'return_partner_assigned',
           'return_picked_up',
         ].includes(o.fulfilmentStatus),
-      ) ?? orders[0]
-    );
-  }, [orders]);
+      ),
+    [orders],
+  );
+
+  // Current primary active delivery (respects rider's manual selection when multiple orders are assigned)
+  const activeDelivery = useMemo(() => {
+    if (selectedOrderId) {
+      const picked = activeDeliveries.find((o) => o._id === selectedOrderId) ?? orders.find((o) => o._id === selectedOrderId);
+      if (picked) return picked;
+    }
+    return activeDeliveries[0] ?? orders[0];
+  }, [activeDeliveries, orders, selectedOrderId]);
 
   // Derived multi-stop pickup manifest for current delivery
   const effectivePickupStops = useMemo(() => {
@@ -138,6 +185,10 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
       lastPingTime = now;
       try {
         await api.broadcastPartnerOrderLocation(activeId, lat, lng);
+        if (!cancelled) {
+          setGpsStreamState('GPS_STREAM_ACTIVE');
+          setGpsLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        }
       } catch {
         // Ignore transient mobile network drops
       }
@@ -146,12 +197,15 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
     if (navigator.geolocation) {
       watchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => void throttledPing(pos.coords.latitude, pos.coords.longitude),
-        () => {
-          // Fallback coordinate ping
-          void throttledPing(23.8415, 79.445);
+        (err) => {
+          if (!cancelled && err.code === err.PERMISSION_DENIED) {
+            setGpsStreamState('GPS_PERMISSION_DENIED');
+          }
         },
         { enableHighAccuracy: false, maximumAge: 10000, timeout: 8000 },
       );
+    } else {
+      setGpsStreamState('GPS_PERMISSION_DENIED');
     }
 
     return () => {
@@ -200,6 +254,12 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
 
   // Duty Toggle (Online / Offline)
   const toggleDuty = async (nextOnline: boolean) => {
+    if (!nextOnline && activeDeliveries.length > 0) {
+      setError(
+        `🔒 Cannot Go Offline: You have ${activeDeliveries.length} active ${activeDeliveries.length === 1 ? 'delivery' : 'deliveries'} in progress. Complete your delivery first so live GPS tracking stays active.`,
+      );
+      return;
+    }
     if (!nextOnline && parseFloat(shiftMetrics.cashInHandRupees) > 0) {
       setError(`🔒 Cannot Go Offline: You currently hold ₹${shiftMetrics.cashInHandRupees} in unremitted cash in hand. In accordance with municipal protocol, all cash must be deposited at the City Admin Hub (using your Handshake PIN) or remitted via UPI before ending your shift.`);
       setShowRemittanceModal(true);
@@ -272,6 +332,79 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
     }
   };
 
+  const handleUnassignActive = async () => {
+    if (!activeDelivery || actionBusy) return;
+    setActionBusy(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      const res = await api.unassignPartnerOrder(activeDelivery._id, 'Partner released assignment before pickup');
+      setSuccessMsg(res.message);
+      await loadData();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not unassign order.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleReportPickupFailure = async (shopName?: string) => {
+    if (!activeDelivery || actionBusy) return;
+    setActionBusy(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      const res = await api.reportPartnerPickupFailure(activeDelivery._id, {
+        reason: 'Seller unable to hand over confirmed product.',
+        ...(shopName ? { affectedShopName: shopName } : {}),
+      });
+      setSuccessMsg(res.message);
+      await loadData();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not report pickup failure.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSendEmergencyAlert = async () => {
+    if (!activeDelivery || actionBusy) return;
+    setActionBusy(true);
+    setError('');
+    try {
+      const res = await api.reportPartnerEmergency(
+        activeDelivery._id,
+        emergencyNote.trim() || 'Delivery partner triggered SOS emergency escalation.',
+      );
+      setSuccessMsg(res.message);
+      setEmergencyNote('');
+      setShowEmergencyModal(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Failed to send emergency alert.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleManualGpsSync = () => {
+    if (activeDelivery && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          try {
+            await api.broadcastPartnerOrderLocation(activeDelivery._id, pos.coords.latitude, pos.coords.longitude);
+            setGpsStreamState('GPS_STREAM_ACTIVE');
+            setGpsLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+          } catch {
+            // handled by loadData
+          }
+        },
+        () => setGpsStreamState('GPS_PERMISSION_DENIED'),
+        { enableHighAccuracy: false, timeout: 8000 },
+      );
+    }
+    void loadData();
+  };
+
   const isOnline = profile?.isOnline ?? true;
 
   function activeOrdersCount(items: Order[]): number {
@@ -296,131 +429,241 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
   const isDropStage = activeDelivery && ['picked_up', 'out_for_delivery'].includes(activeDelivery.fulfilmentStatus);
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: '#f8fafc', color: '#0f172a', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
-      {/* Top Mobile Bar - Sleek Glassmorphism Gradient */}
-      <header
-        style={{
-          background: 'linear-gradient(135deg, #3d0c45 0%, #4A0E4E 55%, #831843 100%)',
-          color: '#ffffff',
-          padding: '0.85rem 1.25rem',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          position: 'sticky',
-          top: 0,
-          zIndex: 100,
-          boxShadow: '0 4px 20px rgba(107, 33, 92, 0.35)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <div
-            style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: '20px',
-              backgroundColor: 'rgba(255, 255, 255, 0.18)',
-              border: '1.5px solid rgba(255, 255, 255, 0.35)',
-              display: 'grid',
-              placeItems: 'center',
-              fontWeight: 800,
-              fontSize: '1.15rem',
-              boxShadow: '0 2px 8px rgba(0, 0, 0, 0.2)',
-            }}
-          >
-            🛵
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: '0.96rem', letterSpacing: '-0.01em', color: '#ffffff' }}>
-                {profile?.name || user.name || 'Delivery Partner'}
-              </strong>
-              <span style={{ fontSize: '0.74rem', color: '#fbcfe8', fontWeight: 600 }}>
-                ({user.phone || user.phoneE164 || profile?.phoneE164})
-              </span>
-              <span style={{ fontSize: '0.68rem', backgroundColor: '#dcfce7', color: '#15803d', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                ✓ Fleet
-              </span>
+    <div className="dp-shell">
+      {/* Quicky Delivery Partner Header (Dual Light/Dark Theme) */}
+      <header className="dp-header">
+        <div className="dp-header-inner">
+          <div className="dp-brand-group">
+            <div className="dp-logo-stack">
+              <QuickyLogo theme={theme} height={26} />
+              <span className="dp-logo-sub">DELIVERY PARTNER</span>
             </div>
-            <small style={{ fontSize: '0.74rem', color: '#fbcfe8', fontWeight: 600 }}>
-              {profile?.assignedCity || 'Damoh'} Operations Hub
-            </small>
+            <div className="dp-partner-meta">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: '0.92rem', letterSpacing: '-0.01em', color: 'var(--dp-header-text)' }}>
+                  {profile?.name || user.name || 'Delivery Partner'}
+                </strong>
+                <span style={{ fontSize: '0.73rem', color: 'var(--dp-header-muted)', fontWeight: 600 }}>
+                  ({user.phone || user.phoneE164 || profile?.phoneE164})
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.66rem',
+                    backgroundColor: '#16a34a',
+                    color: '#ffffff',
+                    fontWeight: 800,
+                    padding: '0.12rem 0.48rem',
+                    borderRadius: '999px',
+                  }}
+                >
+                  ✓ Fleet
+                </span>
+              </div>
+              <small style={{ fontSize: '0.72rem', color: 'var(--dp-header-muted)', fontWeight: 600 }}>
+                {profile?.assignedCity || 'Damoh'} Operations Hub
+              </small>
+            </div>
           </div>
-        </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          {/* Duty Switch Button with Beacon */}
-          <button
-            type="button"
-            disabled={updatingDuty}
-            onClick={() => void toggleDuty(!isOnline)}
-            style={{
-              padding: '0.4rem 0.85rem',
-              borderRadius: '999px',
-              border: 'none',
-              backgroundColor: isOnline ? '#16a34a' : '#475569',
-              color: '#ffffff',
-              fontSize: '0.76rem',
-              fontWeight: 800,
-              cursor: updatingDuty ? 'not-allowed' : 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              boxShadow: isOnline ? '0 0 12px rgba(22, 163, 74, 0.5)' : 'none',
-              transition: 'all 0.25s ease',
-            }}
-          >
-            <span
+          <div className="dp-header-actions">
+            <QuickyThemeToggle theme={theme} onChange={handleSetTheme} />
+            {/* Emergency Escalation Button (PRD §10 — Direct City Admin Contact) */}
+            <button
+              type="button"
+              onClick={() => setShowEmergencyModal(true)}
               style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                backgroundColor: isOnline ? '#bbf7d0' : '#cbd5e1',
-                boxShadow: isOnline ? '0 0 6px #86efac' : 'none',
-                display: 'inline-block',
+                padding: '0.36rem 0.65rem',
+                borderRadius: '999px',
+                border: '1px solid rgba(254, 202, 202, 0.7)',
+                backgroundColor: '#dc2626',
+                color: '#ffffff',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.28rem',
+                boxShadow: '0 2px 8px rgba(220, 38, 38, 0.35)',
               }}
-            />
-            {isOnline ? 'ONLINE' : 'OFFLINE'}
-          </button>
+              title="Emergency — Contact City Admin immediately"
+            >
+              <span>🚨</span>
+              <span>SOS</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => void onSignOut()}
-            style={{
-              background: 'rgba(255, 255, 255, 0.12)',
-              border: '1px solid rgba(255, 255, 255, 0.25)',
-              color: '#ffffff',
-              borderRadius: '8px',
-              padding: '0.38rem 0.65rem',
-              fontSize: '0.74rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-            title="Sign out"
-          >
-            Exit
-          </button>
+            {/* Duty Switch Button with Beacon */}
+            <button
+              type="button"
+              disabled={updatingDuty}
+              onClick={() => void toggleDuty(!isOnline)}
+              title={
+                isOnline && activeDeliveries.length > 0
+                  ? 'Locked online while an active delivery is in progress (keeps GPS tracking live)'
+                  : isOnline
+                    ? 'Switch to Offline'
+                    : 'Switch to Online'
+              }
+              style={{
+                padding: '0.38rem 0.85rem',
+                borderRadius: '999px',
+                border: 'none',
+                backgroundColor: isOnline ? '#16a34a' : '#475569',
+                color: '#ffffff',
+                fontSize: '0.74rem',
+                fontWeight: 800,
+                cursor: updatingDuty ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.42rem',
+                boxShadow: isOnline ? '0 0 12px rgba(22, 163, 74, 0.45)' : 'none',
+                transition: 'all 0.25s ease',
+              }}
+            >
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  backgroundColor: isOnline ? '#bbf7d0' : '#cbd5e1',
+                  boxShadow: isOnline ? '0 0 6px #86efac' : 'none',
+                  display: 'inline-block',
+                }}
+              />
+              {isOnline ? (activeDeliveries.length > 0 ? 'ONLINE · ON TRIP' : 'ONLINE') : 'OFFLINE'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="dp-exit-btn"
+              title="Sign out"
+            >
+              Exit
+            </button>
+          </div>
         </div>
       </header>
 
       {loading && (
-        <div style={{ textAlign: 'center', padding: '0.85rem', color: '#4A0E4E', fontWeight: 800, fontSize: '0.86rem', background: '#fdf2f8' }}>
-          ⚡ Syncing live Damoh dispatch & GPS telemetry…
+        <div style={{ textAlign: 'center', padding: '0.85rem', color: 'var(--dp-accent)', fontWeight: 800, fontSize: '0.86rem', background: 'var(--dp-section)', borderBottom: '1px solid var(--dp-border)' }}>
+          ⚡ Syncing live Quicky dispatch &amp; GPS telemetry…
         </div>
       )}
 
       {/* Main Container */}
-      <main style={{ maxWidth: '640px', margin: '0 auto', padding: '1rem 1rem 5rem' }}>
+      <main className="dp-main">
+        {showEmergencyModal && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Emergency City Admin Escalation"
+            onClick={() => setShowEmergencyModal(false)}
+            className="dp-modal-backdrop"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="dp-modal-panel"
+              style={{ borderColor: '#ef4444', display: 'grid', gap: '0.85rem' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <strong style={{ fontSize: '1.05rem', color: '#ef4444' }}>🚨 Emergency — City Admin Escalation</strong>
+                <button
+                  type="button"
+                  onClick={() => setShowEmergencyModal(false)}
+                  className="dp-btn-outline"
+                  style={{ minHeight: 32, padding: '0.2rem 0.55rem' }}
+                >
+                  ✕
+                </button>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--dp-text-muted)', lineHeight: 1.55 }}>
+                Use Emergency escalation for vehicle breakdown, safety issues, or urgent exceptions. Only City Admin can perform emergency reassignment after acceptance.
+              </p>
+              {activeDelivery && (
+                <>
+                  <div style={{ fontSize: '0.8rem', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', borderRadius: '10px', padding: '0.65rem 0.8rem' }}>
+                    Active Assignment: <strong>#{activeDelivery.orderReference}</strong>
+                  </div>
+                  <textarea
+                    rows={2}
+                    placeholder="Briefly describe the emergency for City Admin..."
+                    value={emergencyNote}
+                    onChange={(e) => setEmergencyNote(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.6rem 0.75rem',
+                      borderRadius: '10px',
+                      border: '1px solid var(--dp-border-strong)',
+                      background: 'var(--dp-section)',
+                      color: 'var(--dp-text)',
+                      fontSize: '0.84rem',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void handleSendEmergencyAlert()}
+                    style={{
+                      background: '#dc2626',
+                      color: '#ffffff',
+                      border: 'none',
+                      padding: '0.7rem 1rem',
+                      borderRadius: '10px',
+                      fontWeight: 800,
+                      fontSize: '0.85rem',
+                      cursor: actionBusy ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {actionBusy ? 'Sending Alert…' : '🚨 Send Emergency Alert to City Admin'}
+                  </button>
+                </>
+              )}
+              <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                {citySupportPhone ? (
+                  <a
+                    href={`tel:${citySupportPhone}`}
+                    style={{
+                      flex: 1,
+                      textAlign: 'center',
+                      textDecoration: 'none',
+                      background: 'var(--dp-gradient)',
+                      color: '#171027',
+                      padding: '0.7rem 1rem',
+                      borderRadius: '10px',
+                      fontWeight: 800,
+                      fontSize: '0.85rem',
+                    }}
+                  >
+                    📞 Call City Admin ({citySupportPhone})
+                  </a>
+                ) : (
+                  <div style={{ fontSize: '0.8rem', color: '#ef4444', fontWeight: 700 }}>
+                    City Admin helpline number is not configured yet in Service Area settings.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Alerts Banner */}
         {error && (
-          <div style={{ padding: '0.85rem 1rem', background: '#fee2e2', border: '1px solid #f87171', borderRadius: '12px', color: '#991b1b', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <span>⚠️</span>
-            <div>{error}</div>
+          <div style={{ padding: '0.75rem 1rem', background: 'var(--dp-surface-red)', border: '1px solid var(--dp-surface-red-border)', borderRadius: '12px', color: 'var(--dp-surface-red-text)', fontSize: '0.84rem', marginBottom: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span>⚠️</span>
+              <span>{error}</span>
+            </div>
+            <button type="button" onClick={() => setError('')} aria-label="Dismiss error" style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 800, padding: '0 0.25rem' }}>✕</button>
           </div>
         )}
         {successMsg && (
-          <div style={{ padding: '0.85rem 1rem', background: '#dcfce7', border: '1px solid #86efac', borderRadius: '12px', color: '#166534', fontSize: '0.85rem', marginBottom: '1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <span>✓</span>
-            <div>{successMsg}</div>
+          <div style={{ padding: '0.75rem 1rem', background: 'var(--dp-surface-green)', border: '1px solid var(--dp-surface-green-border)', borderRadius: '12px', color: 'var(--dp-surface-green-text)', fontSize: '0.84rem', marginBottom: '0.9rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span>✓</span>
+              <span>{successMsg}</span>
+            </div>
+            <button type="button" onClick={() => setSuccessMsg('')} aria-label="Dismiss notice" style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 800, padding: '0 0.25rem' }}>✕</button>
           </div>
         )}
 
@@ -483,57 +726,32 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
           </div>
         )}
 
-        {/* Shift Metrics Strip - 4 Elevated Cards */}
-        <section
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
-            gap: '0.65rem',
-            marginBottom: '1rem',
-          }}
-        >
-          {/* Card 1: Today's Earnings */}
-          <div
-            style={{
-              background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
-              padding: '0.85rem 0.6rem',
-              borderRadius: '16px',
-              border: '1.5px solid #86efac',
-              textAlign: 'center',
-              boxShadow: '0 2px 8px rgba(22, 163, 74, 0.08)',
-            }}
-          >
-            <span style={{ fontSize: '1.1rem', display: 'block', marginBottom: '0.2rem' }}>💰</span>
-            <small style={{ fontSize: '0.68rem', color: '#166534', fontWeight: 800, display: 'block', textTransform: 'uppercase' }}>
+        {/* Shift Metrics Strip - Dual-Theme Quicky Summary Cards */}
+        <section className="dp-summary-grid">
+          {/* Card 1: Today's Earnings (Full width on mobile) */}
+          <div className="dp-card dp-card-mint dp-kpi-card dp-kpi-earnings">
+            <span style={{ fontSize: '1.1rem', display: 'block', marginBottom: '0.15rem' }}>💰</span>
+            <small style={{ fontSize: '0.66rem', color: 'var(--dp-text-muted)', fontWeight: 800, display: 'block', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Today's Earnings
             </small>
-            <strong style={{ fontSize: '1.45rem', color: '#14532d', fontWeight: 900 }}>
+            <strong style={{ fontSize: '1.5rem', color: '#16a34a', fontWeight: 900, lineHeight: 1.2 }}>
               ₹{shiftMetrics.todayEarningsRupees}
             </strong>
-            <small style={{ display: 'block', fontSize: '0.62rem', color: '#15803d', fontWeight: 700, marginTop: '0.15rem' }}>
+            <small style={{ display: 'block', fontSize: '0.64rem', color: '#16a34a', fontWeight: 700, marginTop: '0.1rem' }}>
               Guaranteed Pay ✓
             </small>
           </div>
 
           {/* Card 2: Completed Orders */}
-          <div
-            style={{
-              background: '#ffffff',
-              padding: '0.85rem 0.6rem',
-              borderRadius: '16px',
-              border: '1px solid #e2e8f0',
-              textAlign: 'center',
-              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.03)',
-            }}
-          >
-            <span style={{ fontSize: '1.1rem', display: 'block', marginBottom: '0.2rem' }}>📦</span>
-            <small style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 800, display: 'block', textTransform: 'uppercase' }}>
+          <div className="dp-card dp-kpi-card">
+            <span style={{ fontSize: '1.1rem', display: 'block', marginBottom: '0.15rem' }}>📦</span>
+            <small style={{ fontSize: '0.66rem', color: 'var(--dp-text-muted)', fontWeight: 800, display: 'block', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Completed Today
             </small>
-            <strong style={{ fontSize: '1.45rem', color: '#0f172a', fontWeight: 900 }}>
+            <strong style={{ fontSize: '1.5rem', color: 'var(--dp-text)', fontWeight: 900, lineHeight: 1.2 }}>
               {shiftMetrics.completedCount}
             </strong>
-            <small style={{ display: 'block', fontSize: '0.62rem', color: '#64748b', fontWeight: 600, marginTop: '0.15rem' }}>
+            <small style={{ display: 'block', fontSize: '0.64rem', color: 'var(--dp-text-muted)', fontWeight: 600, marginTop: '0.1rem' }}>
               Trips Delivered
             </small>
           </div>
@@ -541,177 +759,106 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
           {/* Card 3: Cash in Hand (Interactive Remit Trigger) */}
           <div
             onClick={() => setShowRemittanceModal(true)}
+            className={`dp-card dp-kpi-card ${parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '' : 'dp-card-mint'}`}
             style={{
-              background: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#fef2f2' : '#ffffff',
-              padding: '0.85rem 0.6rem',
-              borderRadius: '16px',
-              border: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '2px solid #ef4444' : '1px solid #e2e8f0',
-              textAlign: 'center',
               cursor: 'pointer',
-              boxShadow: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '0 4px 14px rgba(239, 68, 68, 0.25)' : '0 2px 6px rgba(0, 0, 0, 0.03)',
-              transition: 'transform 0.15s ease',
+              borderColor: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#ef4444' : undefined,
             }}
           >
-            <span style={{ fontSize: '1.1rem', display: 'block', marginBottom: '0.2rem' }}>💵</span>
-            <small style={{ fontSize: '0.68rem', color: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#dc2626' : '#15803d', fontWeight: 800, display: 'block', textTransform: 'uppercase' }}>
-              Cash in Hand ⇗
+            <span style={{ fontSize: '1.1rem', display: 'block', marginBottom: '0.15rem' }}>💵</span>
+            <small style={{ fontSize: '0.66rem', color: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#ef4444' : 'var(--dp-text-muted)', fontWeight: 800, display: 'block', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Cash in Hand ↗
             </small>
-            <strong style={{ fontSize: '1.35rem', color: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#dc2626' : '#16a34a', fontWeight: 900 }}>
-              ₹{shiftMetrics.cashInHandRupees}
-            </strong>
-            <span
-              style={{
-                display: 'inline-block',
-                marginTop: '0.2rem',
-                fontSize: '0.64rem',
-                color: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#ffffff' : '#2563eb',
-                backgroundColor: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#dc2626' : '#eff6ff',
-                padding: '0.15rem 0.45rem',
-                borderRadius: '999px',
-                fontWeight: 800,
-              }}
-            >
-              {parseFloat(shiftMetrics.cashInHandRupees) > 0 ? 'Clear at Hub ⇗' : 'All Clear ✓'}
-            </span>
+            <div className="dp-kpi-value-row">
+              <strong style={{ fontSize: '1.45rem', color: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#ef4444' : 'var(--dp-text)', fontWeight: 900, lineHeight: 1.2 }}>
+                ₹{shiftMetrics.cashInHandRupees}
+              </strong>
+              <span
+                style={{
+                  display: 'inline-block',
+                  fontSize: '0.62rem',
+                  color: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#ffffff' : '#16a34a',
+                  background: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? '#dc2626' : 'rgba(22, 163, 74, 0.14)',
+                  border: parseFloat(shiftMetrics.cashInHandRupees) > 2000 ? 'none' : '1px solid rgba(22, 163, 74, 0.3)',
+                  padding: '0.12rem 0.45rem',
+                  borderRadius: '999px',
+                  fontWeight: 800,
+                }}
+              >
+                {parseFloat(shiftMetrics.cashInHandRupees) > 0 ? 'Settle at Hub ↗' : 'All Clear ✓'}
+              </span>
+            </div>
           </div>
         </section>
 
         {/* GPS Stream Status Indicator */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            background: gpsStreamState === 'GPS_STREAM_ACTIVE' ? '#eff6ff' : '#f8fafc',
-            border: `1px solid ${gpsStreamState === 'GPS_STREAM_ACTIVE' ? '#bfdbfe' : '#e2e8f0'}`,
-            borderRadius: '12px',
-            padding: '0.55rem 0.95rem',
-            marginBottom: '1rem',
-            fontSize: '0.78rem',
-          }}
-        >
+        <div className="dp-gps-bar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <span
               style={{
                 width: '8px',
                 height: '8px',
                 borderRadius: '50%',
-                backgroundColor: gpsStreamState === 'GPS_STREAM_ACTIVE' ? '#2563eb' : '#94a3b8',
+                backgroundColor:
+                  gpsStreamState === 'GPS_STREAM_ACTIVE'
+                    ? '#22c55e'
+                    : gpsStreamState === 'GPS_PERMISSION_DENIED'
+                      ? '#ef4444'
+                      : '#94a3b8',
                 display: 'inline-block',
-                boxShadow: gpsStreamState === 'GPS_STREAM_ACTIVE' ? '0 0 8px #3b82f6' : 'none',
+                boxShadow: gpsStreamState === 'GPS_STREAM_ACTIVE' ? '0 0 8px #22c55e' : 'none',
               }}
             />
-            <span style={{ fontWeight: 700, color: gpsStreamState === 'GPS_STREAM_ACTIVE' ? '#1e40af' : '#475569' }}>
+            <span style={{ fontWeight: 700, color: 'var(--dp-text)' }}>
               {gpsStreamState === 'GPS_STREAM_ACTIVE'
-                ? 'Damoh Dispatch Telemetry Active (10s Adaptive Stream)'
-                : 'GPS Broadcast Standby (Inactive Transit)'}
+                ? `Active Transit GPS Broadcast${gpsLastSyncedAt ? ` · Last synced ${gpsLastSyncedAt}` : ''}`
+                : gpsStreamState === 'GPS_PERMISSION_DENIED'
+                  ? 'Location Permission Denied — Enable GPS in browser settings'
+                  : 'GPS Broadcast Standby (Inactive Transit)'}
             </span>
           </div>
           <button
             type="button"
-            onClick={() => void loadData()}
-            style={{
-              background: '#ffffff',
-              border: '1px solid #cbd5e1',
-              padding: '0.2rem 0.55rem',
-              borderRadius: '6px',
-              color: '#2563eb',
-              fontWeight: 800,
-              cursor: 'pointer',
-              fontSize: '0.72rem',
-            }}
+            onClick={handleManualGpsSync}
+            className="dp-btn-outline"
+            style={{ minHeight: 28, padding: '0.22rem 0.65rem', fontSize: '0.73rem' }}
           >
             Sync ⟳
           </button>
         </div>
 
-        {/* Tab Switcher - Segmented Pill Control */}
-        <div
-          style={{
-            display: 'flex',
-            gap: '0.4rem',
-            backgroundColor: '#e2e8f0',
-            padding: '5px',
-            borderRadius: '14px',
-            marginBottom: '1.25rem',
-          }}
-        >
+        {/* Tab Switcher - Quicky Dual-Theme Pill Control */}
+        <div className="dp-tabs" role="tablist" aria-label="Delivery partner sections">
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'focus'}
             onClick={() => setActiveTab('focus')}
-            style={{
-              flex: 1,
-              padding: '0.6rem 0.4rem',
-              borderRadius: '10px',
-              border: 'none',
-              backgroundColor: activeTab === 'focus' ? '#ffffff' : 'transparent',
-              fontWeight: activeTab === 'focus' ? 800 : 600,
-              fontSize: '0.82rem',
-              color: activeTab === 'focus' ? '#0f172a' : '#64748b',
-              cursor: 'pointer',
-              boxShadow: activeTab === 'focus' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-              transition: 'all 0.15s ease',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.35rem',
-            }}
+            className={`dp-tab ${activeTab === 'focus' ? 'active' : ''}`}
           >
             <span>⚡</span>
             <span>Active Task</span>
-            <span style={{ fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '999px', backgroundColor: activeTab === 'focus' ? '#4A0E4E' : '#cbd5e1', color: activeTab === 'focus' ? '#ffffff' : '#475569', fontWeight: 800 }}>
-              {activeOrdersCount(orders)}
-            </span>
+            <span className="dp-tab-count">{activeOrdersCount(orders)}</span>
           </button>
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'all'}
             onClick={() => setActiveTab('all')}
-            style={{
-              flex: 1,
-              padding: '0.6rem 0.4rem',
-              borderRadius: '10px',
-              border: 'none',
-              backgroundColor: activeTab === 'all' ? '#ffffff' : 'transparent',
-              fontWeight: activeTab === 'all' ? 800 : 600,
-              fontSize: '0.82rem',
-              color: activeTab === 'all' ? '#0f172a' : '#64748b',
-              cursor: 'pointer',
-              boxShadow: activeTab === 'all' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-              transition: 'all 0.15s ease',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.35rem',
-            }}
+            className={`dp-tab ${activeTab === 'all' ? 'active' : ''}`}
           >
             <span>📋</span>
             <span>All Orders</span>
-            <span style={{ fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '999px', backgroundColor: activeTab === 'all' ? '#0f172a' : '#cbd5e1', color: activeTab === 'all' ? '#ffffff' : '#475569', fontWeight: 800 }}>
-              {orders.length}
-            </span>
+            <span className="dp-tab-count">{orders.length}</span>
           </button>
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'history'}
             onClick={() => setActiveTab('history')}
-            style={{
-              flex: 1,
-              padding: '0.6rem 0.4rem',
-              borderRadius: '10px',
-              border: 'none',
-              backgroundColor: activeTab === 'history' ? '#ffffff' : 'transparent',
-              fontWeight: activeTab === 'history' ? 800 : 600,
-              fontSize: '0.82rem',
-              color: activeTab === 'history' ? '#0f172a' : '#64748b',
-              cursor: 'pointer',
-              boxShadow: activeTab === 'history' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-              transition: 'all 0.15s ease',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.35rem',
-            }}
+            className={`dp-tab ${activeTab === 'history' ? 'active' : ''}`}
           >
             <span>📜</span>
             <span>History</span>
@@ -719,27 +866,13 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'payslip'}
             onClick={() => setActiveTab('payslip')}
-            style={{
-              flex: 1,
-              padding: '0.6rem 0.4rem',
-              borderRadius: '10px',
-              border: 'none',
-              backgroundColor: activeTab === 'payslip' ? '#ffffff' : 'transparent',
-              fontWeight: activeTab === 'payslip' ? 800 : 600,
-              fontSize: '0.82rem',
-              color: activeTab === 'payslip' ? '#0f172a' : '#64748b',
-              cursor: 'pointer',
-              boxShadow: activeTab === 'payslip' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-              transition: 'all 0.15s ease',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.35rem',
-            }}
+            className={`dp-tab ${activeTab === 'payslip' ? 'active' : ''}`}
           >
             <span>💰</span>
-            <span>Earnings & Payout</span>
+            <span>Earnings &amp; Payout</span>
           </button>
         </div>
 
@@ -747,104 +880,129 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
         {activeTab === 'focus' && (
           <div>
             {!activeDelivery ? (
-              <div
-                style={{
-                  background: '#ffffff',
-                  borderRadius: '20px',
-                  padding: '3rem 1.5rem',
-                  textAlign: 'center',
-                  border: '2px dashed #cbd5e1',
-                  boxShadow: '0 4px 16px rgba(0, 0, 0, 0.04)',
-                }}
-              >
-                <div style={{ fontSize: '3rem', marginBottom: '0.5rem' }}>☕🛵</div>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a', margin: '0.35rem 0' }}>
+              <div className="dp-empty">
+                <div style={{ fontSize: '2.5rem', marginBottom: '0.55rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <span aria-hidden="true">☕</span>
+                  <span aria-hidden="true">🛵</span>
+                </div>
+                <h3 style={{ fontSize: '1.18rem', fontWeight: 900, color: 'var(--dp-text)', margin: '0.3rem 0' }}>
                   No Active Deliveries Right Now
                 </h3>
-                <p style={{ fontSize: '0.88rem', color: '#64748b', maxWidth: '420px', margin: '0.5rem auto 0.75rem', lineHeight: 1.5 }}>
-                  You are currently <strong>{isOnline ? 'ONLINE & READY FOR DISPATCH' : 'OFFLINE'}</strong> in Damoh. When an artisan marks an order ready, it will instantly alert your phone.
+                <p style={{ fontSize: '0.84rem', color: 'var(--dp-text-muted)', maxWidth: '410px', margin: '0.45rem auto 1rem', lineHeight: 1.55 }}>
+                  You are currently <strong style={{ color: 'var(--dp-text)' }}>{isOnline ? 'ONLINE & READY FOR DISPATCH' : 'OFFLINE'}</strong> in {profile?.assignedCity || 'Damoh'}. When an artisan marks an order ready, it will instantly alert your phone.
                 </p>
-                <div style={{ display: 'inline-block', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.4rem 0.85rem', marginBottom: '1.25rem', fontSize: '0.8rem', color: '#334155' }}>
-                  Signed in as: <strong>{user.name || 'Delivery Partner'}</strong> · <strong>{user.phone || user.phoneE164 || profile?.phoneE164}</strong>
+                <div className="dp-signed-in-pill">
+                  Signed in as: <strong style={{ color: 'var(--dp-text)' }}>{profile?.name || user.name || 'Delivery Partner'}</strong> · <strong style={{ color: 'var(--dp-text)' }}>{user.phone || user.phoneE164 || profile?.phoneE164}</strong>
                 </div>
                 {!isOnline && (
-                  <button
-                    type="button"
-                    onClick={() => void toggleDuty(true)}
-                    style={{
-                      background: 'linear-gradient(135deg, #15803d 0%, #16a34a 100%)',
-                      color: '#ffffff',
-                      border: 'none',
-                      padding: '0.85rem 1.75rem',
-                      borderRadius: '12px',
-                      fontWeight: 800,
-                      fontSize: '0.92rem',
-                      cursor: 'pointer',
-                      boxShadow: '0 4px 12px rgba(22, 163, 74, 0.3)',
-                    }}
-                  >
-                    Go Online & Available Now
-                  </button>
+                  <div style={{ marginTop: '1.15rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => void toggleDuty(true)}
+                      className="dp-btn-gradient"
+                    >
+                      Go Online Now
+                    </button>
+                  </div>
                 )}
               </div>
             ) : (
-              <article
-                style={{
-                  background: '#ffffff',
-                  borderRadius: '20px',
-                  border: isReverseOrder ? '2px solid #ea580c' : '2px solid #4A0E4E',
-                  padding: '1.25rem',
-                  boxShadow: '0 8px 28px rgba(0, 0, 0, 0.08)',
-                  position: 'relative',
-                }}
-              >
-                {/* Header Tag & Order Reference */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-                  <span
-                    style={{
-                      backgroundColor: isReverseOrder ? '#ffedd5' : '#fdf2f8',
-                      color: isReverseOrder ? '#c2410c' : '#4A0E4E',
-                      border: `1px solid ${isReverseOrder ? '#fed7aa' : '#fbcfe8'}`,
-                      padding: '0.25rem 0.65rem',
-                      borderRadius: '6px',
-                      fontSize: '0.75rem',
-                      fontWeight: 800,
-                      letterSpacing: '0.04em',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    {isReverseOrder ? '🔄 REVERSE RETURN PICKUP' : '📦 FORWARD ORDER DELIVERY'}
-                  </span>
+              <div>
+                {/* Multi-Order Quick Switcher when 2+ active deliveries are assigned */}
+                {activeDeliveries.length > 1 && (
+                  <div style={{ display: 'flex', gap: '0.45rem', overflowX: 'auto', marginBottom: '0.85rem', paddingBottom: '2px' }}>
+                    {activeDeliveries.map((order, idx) => {
+                      const isSelected = order._id === activeDelivery._id;
+                      const shortRef = order.orderReference.slice(-6);
+                      return (
+                        <button
+                          key={order._id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedOrderId(order._id);
+                            setDeliveryOtpInput('');
+                            setCashConfirmed(false);
+                          }}
+                          style={{
+                            flex: '0 0 auto',
+                            padding: '0.45rem 0.8rem',
+                            borderRadius: '10px',
+                            border: isSelected ? '1.5px solid var(--dp-accent)' : '1px solid var(--dp-border)',
+                            background: isSelected ? 'var(--dp-tab-active-bg)' : 'var(--dp-card)',
+                            color: isSelected ? '#ffffff' : 'var(--dp-text)',
+                            fontSize: '0.76rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                          }}
+                        >
+                          <span>#{idx + 1}</span>
+                          <span style={{ opacity: 0.85, fontFamily: 'monospace' }}>…{shortRef}</span>
+                          <span style={{ opacity: 0.9 }}>· {order.customerName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-                  <span style={{ fontSize: '0.88rem', fontWeight: 900, color: '#0f172a', fontFamily: 'monospace' }}>
-                    #{activeDelivery.orderReference}
-                  </span>
-                </div>
-
-                {/* GUARANTEED TRIP EARNINGS BANNER */}
-                <div
+                <article
+                  className="dp-card"
                   style={{
-                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                    borderRadius: '14px',
-                    padding: '0.85rem 1.1rem',
-                    marginBottom: '1.1rem',
-                    color: '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)',
+                    border: isReverseOrder ? '2px solid #ea580c' : '1.5px solid var(--dp-border-strong)',
+                    padding: '1.15rem',
+                    position: 'relative',
                   }}
                 >
-                  <div>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', opacity: 0.9, display: 'block' }}>
-                      💰 Your Guaranteed Trip Payout
+                {/* Header Tag, Payout Pill & Order Reference */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.9rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        backgroundColor: isReverseOrder ? 'var(--dp-surface-amber)' : 'var(--dp-surface-purple)',
+                        color: isReverseOrder ? 'var(--dp-surface-amber-text)' : 'var(--dp-surface-purple-text)',
+                        border: `1px solid ${isReverseOrder ? 'var(--dp-surface-amber-border)' : 'var(--dp-surface-purple-border)'}`,
+                        padding: '0.24rem 0.6rem',
+                        borderRadius: '6px',
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        letterSpacing: '0.04em',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      {isReverseOrder ? '🔄 RETURN PICKUP' : '📦 FORWARD DELIVERY'}
                     </span>
-                    <strong style={{ fontSize: '1.3rem', fontWeight: 900 }}>
-                      +₹{isReverseOrder ? '35.00' : '30.00'}
-                    </strong>
-                    <span style={{ fontSize: '0.74rem', opacity: 0.9, marginLeft: '0.45rem' }}>
-                      (Direct Bank Settlement)
+                    <span
+                      style={{
+                        backgroundColor: 'var(--dp-surface-green)',
+                        color: 'var(--dp-surface-green-text)',
+                        border: '1px solid var(--dp-surface-green-border)',
+                        padding: '0.24rem 0.6rem',
+                        borderRadius: '6px',
+                        fontSize: '0.74rem',
+                        fontWeight: 900,
+                      }}
+                    >
+                      💰 +₹{resolveTripPayoutRupees(activeDelivery)} Payout
                     </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--dp-text-muted)', fontFamily: 'monospace' }}>
+                      #{activeDelivery.orderReference}
+                    </span>
+                    {isPickupStage && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => void handleUnassignActive()}
+                        className="dp-btn-outline"
+                        style={{ minHeight: 28, padding: '0.2rem 0.55rem', fontSize: '0.7rem' }}
+                      >
+                        Unassign
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -855,46 +1013,50 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                       display: 'grid',
                       gridTemplateColumns: '1fr 1fr',
                       gap: '0.5rem',
-                      marginBottom: '1rem',
-                      background: '#f8fafc',
-                      padding: '0.5rem',
+                      marginBottom: '0.95rem',
+                      background: 'var(--dp-card-subtle)',
+                      padding: '0.45rem',
                       borderRadius: '12px',
-                      border: '1px solid #e2e8f0',
+                      border: '1px solid var(--dp-border)',
                     }}
                   >
                     <div
                       style={{
-                        padding: '0.5rem',
+                        padding: '0.45rem',
                         borderRadius: '8px',
                         textAlign: 'center',
-                        background: isPickupStage ? '#fdf2f8' : '#ffffff',
-                        border: isPickupStage ? '1.5px solid #4A0E4E' : '1px solid #cbd5e1',
-                        color: isPickupStage ? '#4A0E4E' : '#64748b',
+                        background: isPickupStage ? 'var(--dp-surface-purple)' : 'var(--dp-card)',
+                        border: isPickupStage ? '1.5px solid var(--dp-surface-purple-border)' : '1px solid var(--dp-border)',
+                        color: isPickupStage ? 'var(--dp-surface-purple-text)' : 'var(--dp-text-muted)',
                       }}
                     >
                       <span style={{ fontSize: '0.72rem', fontWeight: 800, display: 'block', textTransform: 'uppercase' }}>
-                        1. Artisan Pickup
+                        1. Seller Pickup
                       </span>
                       <small style={{ fontSize: '0.68rem', fontWeight: isPickupStage ? 800 : 600 }}>
-                        {isPickupStage ? '● CURRENT STAGE' : '✓ Picked Up'}
+                        {isPickupStage ? '● CURRENT STEP' : '✓ Picked Up'}
                       </small>
                     </div>
 
                     <div
                       style={{
-                        padding: '0.5rem',
+                        padding: '0.45rem',
                         borderRadius: '8px',
                         textAlign: 'center',
-                        background: isDropStage ? '#f0fdf4' : '#ffffff',
-                        border: isDropStage ? '1.5px solid #16a34a' : '1px solid #cbd5e1',
-                        color: isDropStage ? '#15803d' : '#64748b',
+                        background: isDropStage ? 'var(--dp-surface-green)' : 'var(--dp-card)',
+                        border: isDropStage ? '1.5px solid var(--dp-surface-green-border)' : '1px solid var(--dp-border)',
+                        color: isDropStage ? 'var(--dp-surface-green-text)' : 'var(--dp-text-muted)',
                       }}
                     >
                       <span style={{ fontSize: '0.72rem', fontWeight: 800, display: 'block', textTransform: 'uppercase' }}>
                         2. Customer Drop
                       </span>
                       <small style={{ fontSize: '0.68rem', fontWeight: isDropStage ? 800 : 600 }}>
-                        {isDropStage ? '● OUT FOR DELIVERY' : 'Pending Pickup'}
+                        {isDropStage
+                          ? activeDelivery.fulfilmentStatus === 'out_for_delivery'
+                            ? '● OUT FOR DELIVERY'
+                            : '● READY TO DELIVER'
+                          : 'Pending Pickup'}
                       </small>
                     </div>
                   </div>
@@ -1007,16 +1169,16 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                     {effectivePickupStops.length > 1 ? (
                       /* MULTI-SELLER PICKUP ROUTE */
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                        <div style={{ background: '#fdf2f8', padding: '0.85rem 1rem', borderRadius: '12px', border: '1.5px solid #fbcfe8', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                        <div style={{ background: 'var(--dp-surface-purple)', padding: '0.85rem 1rem', borderRadius: '12px', border: '1.5px solid var(--dp-surface-purple-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
                           <div>
-                            <strong style={{ fontSize: '0.85rem', color: '#4A0E4E', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block' }}>
+                            <strong style={{ fontSize: '0.85rem', color: 'var(--dp-surface-purple-text)', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block' }}>
                               📍 Multi-Store Route · {effectivePickupStops.length} Pickups{activeDelivery.riderPickupRoute ? ` (${activeDelivery.riderPickupRoute.totalRouteDistanceKm} km route)` : ''}
                             </strong>
-                            <small style={{ color: '#64748b', fontSize: '0.78rem' }}>
+                            <small style={{ color: 'var(--dp-text-muted)', fontSize: '0.78rem' }}>
                               Nearest-shop pickup sequence from your current location before delivering to customer
                             </small>
                           </div>
-                          <span style={{ fontSize: '0.75rem', fontWeight: 800, background: '#4A0E4E', color: '#ffffff', padding: '0.25rem 0.65rem', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+                          <span style={{ fontSize: '0.75rem', fontWeight: 800, background: '#5B3FD9', color: '#ffffff', padding: '0.25rem 0.65rem', borderRadius: '999px', whiteSpace: 'nowrap' }}>
                             {completedStopIndexes.length} / {effectivePickupStops.length} Done
                           </span>
                         </div>
@@ -1027,45 +1189,44 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                             <section
                               key={sIdx}
                               style={{
-                                background: isStopDone ? '#f0fdf4' : '#ffffff',
+                                background: isStopDone ? 'var(--dp-surface-green)' : 'var(--dp-section)',
                                 padding: '1.1rem',
                                 borderRadius: '14px',
-                                border: isStopDone ? '1.5px solid #bbf7d0' : '1.5px solid #cbd5e1',
-                                boxShadow: isStopDone ? 'none' : '0 2px 6px rgba(0,0,0,0.03)',
+                                border: isStopDone ? '1.5px solid var(--dp-surface-green-border)' : '1.5px solid var(--dp-border-strong)',
                                 transition: 'all 0.2s ease',
                               }}
                             >
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                                <strong style={{ fontSize: '0.8rem', color: isStopDone ? '#16a34a' : '#4A0E4E', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                <strong style={{ fontSize: '0.8rem', color: isStopDone ? 'var(--dp-surface-green-text)' : 'var(--dp-surface-purple-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                                   {isStopDone ? '✓ PICKUP COMPLETED' : `STOP ${sIdx + 1} OF ${effectivePickupStops.length} · SELLER PICKUP`}
                                 </strong>
-                                <span style={{ fontSize: '0.72rem', background: isStopDone ? '#dcfce7' : '#fdf2f8', padding: '0.15rem 0.55rem', borderRadius: '999px', color: isStopDone ? '#166534' : '#4A0E4E', fontWeight: 800 }}>
+                                <span style={{ fontSize: '0.72rem', background: isStopDone ? 'var(--dp-surface-green)' : 'var(--dp-surface-purple)', padding: '0.15rem 0.55rem', borderRadius: '999px', color: isStopDone ? 'var(--dp-surface-green-text)' : 'var(--dp-surface-purple-text)', fontWeight: 800 }}>
                                   {stop.city || 'Local Store'}
                                 </span>
                               </div>
 
-                              <h4 style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0' }}>
+                              <h4 style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--dp-text)', margin: '0.2rem 0' }}>
                                 {stop.sellerName}
                               </h4>
-                              <p style={{ fontSize: '0.84rem', color: '#475569', margin: '0.15rem 0 0.65rem', lineHeight: 1.4 }}>
+                              <p style={{ fontSize: '0.84rem', color: 'var(--dp-text-muted)', margin: '0.15rem 0 0.65rem', lineHeight: 1.4 }}>
                                 {stop.address}, {stop.city || 'Damoh'}
                               </p>
 
                               {/* Items to collect from this seller */}
-                              <div style={{ background: isStopDone ? '#ffffff' : '#f8fafc', padding: '0.6rem 0.75rem', borderRadius: '10px', border: '1px solid #e2e8f0', marginBottom: '0.85rem' }}>
-                                <small style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '0.25rem' }}>
+                              <div style={{ background: 'var(--dp-card-subtle)', padding: '0.6rem 0.75rem', borderRadius: '10px', border: '1px solid var(--dp-border)', marginBottom: '0.85rem' }}>
+                                <small style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--dp-text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: '0.25rem' }}>
                                   Items to collect from {stop.sellerName}:
                                 </small>
                                 {stop.items && stop.items.length > 0 ? (
                                   stop.items.map((it, itIdx) => (
-                                    <div key={itIdx} style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                    <div key={itIdx} style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--dp-text)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                                       <span>•</span>
                                       <span>{it.productName}</span>
-                                      <span style={{ color: '#64748b', fontWeight: 600 }}>× {it.quantity}</span>
+                                      <span style={{ color: 'var(--dp-text-muted)', fontWeight: 600 }}>× {it.quantity}</span>
                                     </div>
                                   ))
                                 ) : (
-                                  <div style={{ fontSize: '0.8rem', color: '#64748b' }}>Assigned store parcel</div>
+                                  <div style={{ fontSize: '0.8rem', color: 'var(--dp-text-muted)' }}>Assigned store parcel</div>
                                 )}
                               </div>
 
@@ -1079,10 +1240,10 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                                       justifyContent: 'center',
                                       gap: '0.35rem',
                                       padding: '0.6rem',
-                                      background: '#ffffff',
-                                      border: '1.5px solid #cbd5e1',
+                                      background: 'var(--dp-card)',
+                                      border: '1.5px solid var(--dp-border-strong)',
                                       borderRadius: '9px',
-                                      color: '#0f172a',
+                                      color: 'var(--dp-text)',
                                       fontWeight: 800,
                                       fontSize: '0.8rem',
                                       textDecoration: 'none',
@@ -1114,7 +1275,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                               </div>
 
                               {isStopDone ? (
-                                <div style={{ background: '#dcfce7', color: '#166534', padding: '0.6rem', borderRadius: '10px', textAlign: 'center', fontSize: '0.82rem', fontWeight: 800, border: '1px solid #86efac' }}>
+                                <div style={{ background: 'var(--dp-surface-green)', color: 'var(--dp-surface-green-text)', padding: '0.6rem', borderRadius: '10px', textAlign: 'center', fontSize: '0.82rem', fontWeight: 800, border: '1px solid var(--dp-surface-green-border)' }}>
                                   ✓ Parcel Collected from this Store
                                 </div>
                               ) : (
@@ -1149,20 +1310,20 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                       </div>
                     ) : (
                       /* SINGLE SELLER PICKUP */
-                      <section style={{ background: '#fdf2f8', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid #fbcfe8' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                          <strong style={{ fontSize: '0.84rem', color: '#4A0E4E', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      <section style={{ background: 'var(--dp-surface-purple)', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid var(--dp-surface-purple-border)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '0.84rem', color: 'var(--dp-surface-purple-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                             📍 STEP 1 · PICK UP FROM SELLER
                           </strong>
-                          <span style={{ fontSize: '0.76rem', background: '#ffffff', padding: '0.2rem 0.6rem', borderRadius: '999px', color: '#4A0E4E', fontWeight: 800, border: '1px solid #fbcfe8' }}>
+                          <span style={{ fontSize: '0.76rem', background: 'var(--dp-card)', padding: '0.2rem 0.6rem', borderRadius: '999px', color: 'var(--dp-surface-purple-text)', fontWeight: 800, border: '1px solid var(--dp-surface-purple-border)' }}>
                             {activeDelivery.deliveryPartner?.distanceKm ? `${activeDelivery.deliveryPartner.distanceKm} km away` : 'Damoh Fleet Hub'}
                           </span>
                         </div>
 
-                        <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
+                        <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--dp-text)', margin: '0.25rem 0' }}>
                           {activeDelivery.sellerPickup?.sellerName || 'Maitri SHG Damoh'}
                         </h4>
-                        <p style={{ fontSize: '0.86rem', color: '#475569', margin: '0.2rem 0 0.85rem', lineHeight: 1.45 }}>
+                        <p style={{ fontSize: '0.86rem', color: 'var(--dp-text-muted)', margin: '0.2rem 0 0.85rem', lineHeight: 1.45 }}>
                           {activeDelivery.sellerPickup?.address}, {activeDelivery.sellerPickup?.city || 'Damoh'}
                         </p>
 
@@ -1176,10 +1337,10 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                                 justifyContent: 'center',
                                 gap: '0.4rem',
                                 padding: '0.7rem',
-                                background: '#ffffff',
-                                border: '1.5px solid #cbd5e1',
+                                background: 'var(--dp-card)',
+                                border: '1.5px solid var(--dp-border-strong)',
                                 borderRadius: '10px',
-                                color: '#0f172a',
+                                color: 'var(--dp-text)',
                                 fontWeight: 800,
                                 fontSize: '0.84rem',
                                 textDecoration: 'none',
@@ -1214,37 +1375,56 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                         <SwipeToConfirmSlider
                           label="Swipe: Confirmed Picked Up from Seller"
                           confirmLabel="Package Picked Up!"
-                          themeColor="#4A0E4E"
+                          themeColor="#5B3FD9"
                           onConfirm={() => executeStatusTransition('picked_up')}
                         />
                       </section>
                     )}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.6rem' }}>
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => void handleReportPickupFailure(activeDelivery.sellerPickup?.sellerName)}
+                        style={{
+                          background: 'transparent',
+                          color: 'var(--dp-surface-red-text)',
+                          border: '1px solid var(--dp-surface-red-border)',
+                          borderRadius: '8px',
+                          padding: '0.32rem 0.65rem',
+                          fontSize: '0.73rem',
+                          fontWeight: 700,
+                          cursor: actionBusy ? 'wait' : 'pointer',
+                        }}
+                      >
+                        ⚠️ Report Pickup Issue
+                      </button>
+                    </div>
                   </div>
                 )}
 
                 {/* STAGE B: ROUTE TO CUSTOMER (DELIVERY AT DOORSTEP) */}
                 {isDropStage && (
-                  <section style={{ background: '#f0fdf4', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid #bbf7d0', marginBottom: '1.25rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                      <strong style={{ fontSize: '0.84rem', color: '#16a34a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  <section style={{ background: 'var(--dp-surface-green)', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid var(--dp-surface-green-border)', marginBottom: '1.25rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.84rem', color: 'var(--dp-surface-green-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                         🏁 {effectivePickupStops.length > 1 ? `FINAL STEP ${effectivePickupStops.length + 1}` : 'STEP 2'} · DELIVER TO CUSTOMER
                       </strong>
-                      <span style={{ fontSize: '0.76rem', background: '#ffffff', padding: '0.2rem 0.6rem', borderRadius: '999px', color: '#15803d', fontWeight: 800, border: '1px solid #bbf7d0' }}>
+                      <span style={{ fontSize: '0.76rem', background: 'var(--dp-card)', padding: '0.2rem 0.6rem', borderRadius: '999px', color: 'var(--dp-surface-green-text)', fontWeight: 800, border: '1px solid var(--dp-surface-green-border)' }}>
                         {activeDelivery.address?.locality || 'Damoh'}
                       </span>
                     </div>
 
                     {/* Multi-Seller Consolidated Bag Checklist */}
                     {effectivePickupStops.length > 1 && (
-                      <div style={{ background: '#ffffff', padding: '0.75rem 0.9rem', borderRadius: '10px', border: '1px solid #bbf7d0', margin: '0.5rem 0 0.85rem' }}>
-                        <small style={{ fontSize: '0.72rem', fontWeight: 800, color: '#166534', textTransform: 'uppercase', display: 'block', marginBottom: '0.35rem' }}>
+                      <div style={{ background: 'var(--dp-card)', padding: '0.75rem 0.9rem', borderRadius: '10px', border: '1px solid var(--dp-surface-green-border)', margin: '0.5rem 0 0.85rem' }}>
+                        <small style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--dp-surface-green-text)', textTransform: 'uppercase', display: 'block', marginBottom: '0.35rem' }}>
                           📦 All {effectivePickupStops.length} Store Parcels in Hand:
                         </small>
                         {effectivePickupStops.map((stop, i) => (
-                          <div key={i} style={{ fontSize: '0.8rem', color: '#0f172a', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.15rem 0' }}>
-                            <span style={{ color: '#16a34a' }}>✓</span>
+                          <div key={i} style={{ fontSize: '0.8rem', color: 'var(--dp-text)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.15rem 0' }}>
+                            <span style={{ color: '#22c55e' }}>✓</span>
                             <span>{stop.sellerName}:</span>
-                            <span style={{ color: '#64748b', fontWeight: 500 }}>
+                            <span style={{ color: 'var(--dp-text-muted)', fontWeight: 500 }}>
                               {stop.items?.map((it) => `${it.productName} ×${it.quantity}`).join(', ') || 'Assigned Items'}
                             </span>
                           </div>
@@ -1252,10 +1432,10 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                       </div>
                     )}
 
-                    <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
+                    <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--dp-text)', margin: '0.25rem 0' }}>
                       {activeDelivery.address?.name || activeDelivery.customerName}
                     </h4>
-                    <p style={{ fontSize: '0.86rem', color: '#475569', margin: '0.2rem 0 0.85rem', lineHeight: 1.45 }}>
+                    <p style={{ fontSize: '0.86rem', color: 'var(--dp-text-muted)', margin: '0.2rem 0 0.85rem', lineHeight: 1.45 }}>
                       {activeDelivery.address?.formattedAddress || [activeDelivery.address?.addressLine1, activeDelivery.address?.locality, activeDelivery.address?.city, activeDelivery.address?.postalCode].filter(Boolean).join(', ')}
                     </p>
 
@@ -1269,10 +1449,10 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                             justifyContent: 'center',
                             gap: '0.35rem',
                             padding: '0.65rem',
-                            background: '#ffffff',
-                            border: '1.5px solid #cbd5e1',
+                            background: 'var(--dp-card)',
+                            border: '1.5px solid var(--dp-border-strong)',
                             borderRadius: '10px',
-                            color: '#0f172a',
+                            color: 'var(--dp-text)',
                             fontWeight: 800,
                             fontSize: '0.8rem',
                             textDecoration: 'none',
@@ -1311,9 +1491,9 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                           justifyContent: 'center',
                           gap: '0.35rem',
                           padding: '0.65rem',
-                          background: '#fee2e2',
-                          color: '#b91c1c',
-                          border: '1.5px solid #f87171',
+                          background: 'var(--dp-surface-red)',
+                          color: 'var(--dp-surface-red-text)',
+                          border: '1.5px solid var(--dp-surface-red-border)',
                           borderRadius: '10px',
                           fontWeight: 800,
                           fontSize: '0.8rem',
@@ -1328,38 +1508,40 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                     {isPrepaid && (
                       <div
                         style={{
-                          background: '#eff6ff',
-                          border: '2px solid #bfdbfe',
+                          background: 'var(--dp-surface-blue)',
+                          border: '1.5px solid var(--dp-surface-blue-border)',
                           padding: '1rem',
                           borderRadius: '14px',
                           marginBottom: '1rem',
                         }}
                       >
-                        <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#1e40af', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
-                          Enter Customer's 6-Digit Delivery OTP:
+                        <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: 'var(--dp-surface-blue-text)', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
+                          Enter Customer's Delivery OTP:
                         </label>
                         <input
                           type="text"
+                          inputMode="numeric"
                           maxLength={6}
-                          placeholder="246810"
+                          placeholder="• • • •"
                           value={deliveryOtpInput}
                           onChange={(e) => setDeliveryOtpInput(e.target.value.replace(/\D/g, ''))}
                           style={{
                             width: '100%',
                             padding: '0.75rem',
                             borderRadius: '10px',
-                            border: '2px solid #93c5fd',
+                            background: 'var(--dp-input-bg)',
+                            border: '1.5px solid var(--dp-surface-blue-border)',
                             fontSize: '1.4rem',
                             fontWeight: 900,
                             letterSpacing: '0.35em',
                             textAlign: 'center',
-                            color: '#1e3a8a',
+                            color: 'var(--dp-text)',
                             fontFamily: 'monospace',
                             boxSizing: 'border-box',
                           }}
                         />
-                        <small style={{ display: 'block', fontSize: '0.74rem', color: '#64748b', marginTop: '0.35rem', textAlign: 'center' }}>
-                          Customer receives this 6-digit code on their phone screen.
+                        <small style={{ display: 'block', fontSize: '0.74rem', color: 'var(--dp-text-muted)', marginTop: '0.35rem', textAlign: 'center' }}>
+                          Ask the customer for the Delivery OTP shown on their order screen.
                         </small>
                       </div>
                     )}
@@ -1368,8 +1550,8 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                     {!isPrepaid && selectedPaymentMode === 'cash' && (
                       <div
                         style={{
-                          background: cashConfirmed ? '#dcfce7' : '#fef3c7',
-                          border: `2px solid ${cashConfirmed ? '#16a34a' : '#fde68a'}`,
+                          background: cashConfirmed ? 'var(--dp-surface-green)' : 'var(--dp-surface-amber)',
+                          border: `1.5px solid ${cashConfirmed ? 'var(--dp-surface-green-border)' : 'var(--dp-surface-amber-border)'}`,
                           padding: '0.85rem 1rem',
                           borderRadius: '12px',
                           marginBottom: '1rem',
@@ -1387,7 +1569,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                           onChange={(e) => setCashConfirmed(e.target.checked)}
                           style={{ width: '22px', height: '22px', accentColor: '#16a34a', cursor: 'pointer' }}
                         />
-                        <span style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a' }}>
+                        <span style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--dp-text)' }}>
                           I physically counted and collected ₹{amountToCollect.toFixed(2)} in banknotes.
                         </span>
                       </div>
@@ -1420,16 +1602,16 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
 
                 {/* REVERSE LOGISTICS (CUSTOMER RETURN PICKUP) */}
                 {isReverseOrder && (
-                  <section style={{ background: '#fff7ed', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid #fed7aa', marginBottom: '1.25rem' }}>
+                  <section style={{ background: 'var(--dp-surface-amber)', padding: '1.15rem', borderRadius: '14px', border: '1.5px solid var(--dp-surface-amber-border)', marginBottom: '1.25rem' }}>
                     {activeDelivery.fulfilmentStatus === 'return_partner_assigned' ? (
                       <>
-                        <strong style={{ fontSize: '0.84rem', color: '#ea580c', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: '0.4rem' }}>
+                        <strong style={{ fontSize: '0.84rem', color: 'var(--dp-surface-amber-text)', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: '0.4rem' }}>
                           🔄 STEP 1 · COLLECT RETURN FROM CUSTOMER
                         </strong>
-                        <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
+                        <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--dp-text)', margin: '0.25rem 0' }}>
                           Customer: {activeDelivery.address?.name || activeDelivery.customerName}
                         </h4>
-                        <p style={{ fontSize: '0.86rem', color: '#475569', margin: '0.2rem 0 0.85rem' }}>
+                        <p style={{ fontSize: '0.86rem', color: 'var(--dp-text-muted)', margin: '0.2rem 0 0.85rem' }}>
                           {activeDelivery.address?.formattedAddress || activeDelivery.address?.addressLine1}
                         </p>
                         <SwipeToConfirmSlider
@@ -1441,17 +1623,17 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                       </>
                     ) : (
                       <>
-                        <strong style={{ fontSize: '0.84rem', color: '#16a34a', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: '0.4rem' }}>
+                        <strong style={{ fontSize: '0.84rem', color: 'var(--dp-surface-green-text)', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: '0.4rem' }}>
                           🏢 STEP 2 · HAND OVER RETURN TO ARTISAN SHG
                         </strong>
-                        <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
+                        <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--dp-text)', margin: '0.25rem 0' }}>
                           Return to: {activeDelivery.sellerPickup?.sellerName || 'Maitri SHG'}
                         </h4>
-                        <p style={{ fontSize: '0.86rem', color: '#475569', margin: '0.2rem 0 0.85rem' }}>
+                        <p style={{ fontSize: '0.86rem', color: 'var(--dp-text-muted)', margin: '0.2rem 0 0.85rem' }}>
                           {activeDelivery.sellerPickup?.address}, {activeDelivery.sellerPickup?.city}
                         </p>
-                        <small style={{ display: 'block', color: '#15803d', fontWeight: 700, marginBottom: '0.85rem' }}>
-                          ✓ Swiping hands over package & triggers automatic refund chain!
+                        <small style={{ display: 'block', color: 'var(--dp-surface-green-text)', fontWeight: 700, marginBottom: '0.85rem' }}>
+                          ✓ Swiping hands over package &amp; triggers automatic refund chain!
                         </small>
                         <SwipeToConfirmSlider
                           label="Swipe: Handed Over to Seller"
@@ -1465,21 +1647,22 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                 )}
 
                 {/* Items in Parcel */}
-                <div style={{ marginTop: '1.15rem', borderTop: '1px solid #f1f5f9', paddingTop: '0.85rem' }}>
-                  <small style={{ fontSize: '0.74rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
+                <div style={{ marginTop: '1.15rem', borderTop: '1px solid var(--dp-border)', paddingTop: '0.85rem' }}>
+                  <small style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--dp-text-muted)', textTransform: 'uppercase' }}>
                     Items in Parcel ({activeDelivery.items?.length || 1})
                   </small>
                   <div style={{ marginTop: '0.4rem' }}>
                     {activeDelivery.items?.map((item, idx) => (
-                      <div key={idx} style={{ fontSize: '0.86rem', color: '#334155', display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.2rem 0' }}>
+                      <div key={idx} style={{ fontSize: '0.86rem', color: 'var(--dp-text)', display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.2rem 0' }}>
                         <span>•</span>
                         <strong>{item.productName}</strong>
-                        <span style={{ color: '#64748b' }}>× {item.quantity}</span>
+                        <span style={{ color: 'var(--dp-text-muted)' }}>× {item.quantity}</span>
                       </div>
                     ))}
                   </div>
                 </div>
               </article>
+              </div>
             )}
           </div>
         )}
@@ -1488,41 +1671,59 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
         {activeTab === 'all' && (
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-              <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0, color: '#0f172a' }}>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0, color: 'var(--dp-text)' }}>
                 All Current Assigned Deliveries ({orders.length})
               </h3>
             </div>
             {orders.length === 0 ? (
-              <div style={{ background: '#ffffff', padding: '2.5rem', borderRadius: '16px', textAlign: 'center', border: '1px dashed #cbd5e1' }}>
-                <p style={{ color: '#64748b', fontSize: '0.9rem', margin: 0 }}>No orders assigned currently.</p>
+              <div className="dp-empty" style={{ padding: '2.5rem' }}>
+                <p style={{ color: 'var(--dp-text-muted)', fontSize: '0.9rem', margin: 0 }}>No orders assigned currently.</p>
               </div>
             ) : (
               <div style={{ display: 'grid', gap: '0.85rem' }}>
                 {orders.map((o) => {
-                  const isReturn = o.fulfilmentStatus?.startsWith('return_');
+                  const stopCount = o.pickupStops?.length || 1;
+                  const sellerLabel =
+                    stopCount > 1
+                      ? `${stopCount} Sellers`
+                      : o.pickupStops?.[0]?.sellerName || o.sellerPickup?.sellerName || 'Local Seller';
                   return (
-                    <div key={o._id} style={{ background: '#ffffff', padding: '1.15rem', borderRadius: '14px', border: '1px solid #e2e8f0', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                        <strong style={{ fontSize: '0.95rem', fontFamily: 'monospace' }}>#{o.orderReference}</strong>
-                        <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                          <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#16a34a', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '0.2rem 0.55rem', borderRadius: '6px' }}>
-                            💰 Payout: +₹{isReturn ? '35.00' : '30.00'}
+                    <div
+                      key={o._id}
+                      className="dp-card"
+                      onClick={() => {
+                        setSelectedOrderId(o._id);
+                        setDeliveryOtpInput('');
+                        setCashConfirmed(false);
+                        setActiveTab('focus');
+                      }}
+                      style={{
+                        padding: '1.1rem',
+                        cursor: 'pointer',
+                        borderColor: o._id === activeDelivery?._id ? 'var(--dp-accent)' : undefined,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.95rem', fontFamily: 'monospace', color: 'var(--dp-text)' }}>#{o.orderReference}</strong>
+                        <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--dp-surface-green-text)', backgroundColor: 'var(--dp-surface-green)', border: '1px solid var(--dp-surface-green-border)', padding: '0.2rem 0.55rem', borderRadius: '6px' }}>
+                            💰 +₹{resolveTripPayoutRupees(o)}
                           </span>
-                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#2563eb', backgroundColor: '#eff6ff', padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--dp-surface-blue-text)', backgroundColor: 'var(--dp-surface-blue)', border: '1px solid var(--dp-surface-blue-border)', padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
                             {o.fulfilmentStatus.replaceAll('_', ' ').toUpperCase()}
                           </span>
                         </div>
                       </div>
-                      <p style={{ fontSize: '0.85rem', color: '#475569', margin: '0 0 0.45rem' }}>
-                        Customer: <strong>{o.customerName}</strong> · Locality: {o.address?.locality || 'Damoh'}
+                      <p style={{ fontSize: '0.84rem', color: 'var(--dp-text-muted)', margin: '0 0 0.45rem' }}>
+                        Customer: <strong style={{ color: 'var(--dp-text)' }}>{o.customerName}</strong> · {o.address?.locality || 'Damoh'} · Seller: <strong style={{ color: 'var(--dp-text)' }}>{sellerLabel}</strong>
                       </p>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed #e2e8f0' }}>
-                        <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                          {o.items?.length || 1} item(s) · {o.paymentMethod === 'cod' ? '💵 COD' : '💳 Prepaid'}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--dp-border)' }}>
+                        <span style={{ fontSize: '0.78rem', color: 'var(--dp-text-muted)' }}>
+                          {o.items?.length || 1} item(s) · {o.paymentMethod === 'cod' || o.paymentMethod === 'cash' ? '💵 COD' : '💳 Prepaid'} · <strong style={{ color: 'var(--dp-accent)' }}>Open Task →</strong>
                         </span>
                         <div style={{ textAlign: 'right' }}>
-                          <small style={{ display: 'block', fontSize: '0.68rem', color: '#64748b' }}>Order Bill Amount</small>
-                          <strong style={{ fontSize: '0.95rem', color: '#0f172a' }}>
+                          <small style={{ display: 'block', fontSize: '0.68rem', color: 'var(--dp-text-muted)' }}>Order Bill</small>
+                          <strong style={{ fontSize: '0.95rem', color: 'var(--dp-text)' }}>
                             ₹{((o.totalPaise || 0) / 100).toFixed(2)}
                           </strong>
                         </div>
@@ -1539,37 +1740,34 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
         {activeTab === 'history' && (
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-              <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0, color: '#0f172a' }}>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0, color: 'var(--dp-text)' }}>
                 Delivery Shift History ({historyOrders.length})
               </h3>
             </div>
             {historyOrders.length === 0 ? (
-              <div style={{ background: '#ffffff', padding: '2.5rem', borderRadius: '16px', textAlign: 'center', border: '1px dashed #cbd5e1' }}>
-                <p style={{ color: '#64748b', fontSize: '0.9rem', margin: 0 }}>No completed orders in history yet.</p>
+              <div className="dp-empty" style={{ padding: '2.5rem' }}>
+                <p style={{ color: 'var(--dp-text-muted)', fontSize: '0.9rem', margin: 0 }}>No completed orders in history yet.</p>
               </div>
             ) : (
               <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {historyOrders.slice(0, 20).map((o) => {
-                  const isReturn = o.fulfilmentStatus?.startsWith('return_');
-                  return (
-                    <div key={o._id} style={{ background: '#ffffff', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+                {historyOrders.slice(0, 20).map((o) => (
+                    <div key={o._id} className="dp-card" style={{ padding: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <div>
                         <strong style={{ fontSize: '0.9rem', fontFamily: 'monospace' }}>#{o.orderReference}</strong>
-                        <small style={{ display: 'block', color: '#64748b', fontSize: '0.76rem', marginTop: '0.15rem' }}>
+                        <small style={{ display: 'block', color: 'var(--dp-text-muted)', fontSize: '0.76rem', marginTop: '0.15rem' }}>
                           {o.customerName} · {o.address?.locality || 'Damoh'}
                         </small>
                       </div>
                       <div style={{ textAlign: 'right' }}>
-                        <span style={{ display: 'inline-block', fontSize: '0.86rem', fontWeight: 900, color: '#16a34a', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '0.25rem 0.65rem', borderRadius: '8px' }}>
-                          +₹{isReturn ? '35.00' : '30.00'} Earned
+                        <span style={{ display: 'inline-block', fontSize: '0.86rem', fontWeight: 900, color: '#16a34a', backgroundColor: 'rgba(22, 163, 74, 0.12)', border: '1px solid rgba(22, 163, 74, 0.3)', padding: '0.25rem 0.65rem', borderRadius: '8px' }}>
+                          +₹{resolveTripPayoutRupees(o)} Earned
                         </span>
-                        <small style={{ display: 'block', fontSize: '0.68rem', color: '#64748b', marginTop: '0.1rem' }}>
+                        <small style={{ display: 'block', fontSize: '0.68rem', color: 'var(--dp-text-muted)', marginTop: '0.1rem' }}>
                           Order: ₹{((o.totalPaise || 0) / 100).toFixed(2)}
                         </small>
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
               </div>
             )}
           </div>
@@ -1582,6 +1780,10 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
           </div>
         )}
       </main>
+
+      <footer className="dp-footer">
+        Fast {profile?.assignedCity || 'Damoh'} delivery · Doorstep inspection on delivery &amp; returns
+      </footer>
 
       {/* Hub Remittance & Handshake Modal (with Auto-Refreshing TOTP PIN) */}
       {showRemittanceModal && (
@@ -1608,6 +1810,10 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
               paymentMode: 'upi_qr',
               upiUtr: utr,
             });
+          }}
+          onFallbackCash={() => {
+            setSelectedPaymentMode('cash');
+            setCashConfirmed(false);
           }}
         />
       )}

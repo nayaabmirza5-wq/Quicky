@@ -2,7 +2,16 @@ import { Schema, model } from 'mongoose';
 
 const otpChallengeSchema = new Schema(
   {
-    phoneE164: { type: String, required: true },
+    channel: { type: String, enum: ['phone', 'email'], required: true, default: 'phone' },
+    identifier: { type: String, required: true, trim: true },
+    phoneE164: { type: String, trim: true },
+    purpose: {
+      type: String,
+      enum: ['auth', 'link_email', 'change_phone'],
+      required: true,
+      default: 'auth',
+    },
+    codeHash: { type: String },
     providerRequestId: { type: String },
     expiresAt: { type: Date, required: true, expires: 0 },
     attempts: { type: Number, default: 0, required: true },
@@ -11,6 +20,7 @@ const otpChallengeSchema = new Schema(
   },
   { timestamps: true },
 );
-otpChallengeSchema.index({ phoneE164: 1 }, { unique: true });
+
+otpChallengeSchema.index({ channel: 1, identifier: 1 }, { unique: true });
 
 export const OtpChallenge = model('OtpChallenge', otpChallengeSchema);

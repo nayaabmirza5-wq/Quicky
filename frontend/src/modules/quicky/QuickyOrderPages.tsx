@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -7,13 +7,16 @@ import {
   Clock,
   MapPin,
   Package,
+  PartyPopper,
   Printer,
   RefreshCw,
   ShieldCheck,
+  ShoppingBag,
+  Sparkles,
   Store,
   Truck,
 } from 'lucide-react';
-import { api } from '../../api';
+import { api, resolveProductImageUrl } from '../../api';
 import { useAuth } from '../../AuthContext';
 import { MeeshoSlipModal } from '../../components/MeeshoSlipModal';
 import { CustomerReturnAndCancelPanel } from '../../ReturnDisputeSystem';
@@ -111,7 +114,7 @@ export function QuickyOrdersPage() {
         <QuickyStatePanel
           variant="empty"
           title="Sign in to view your orders"
-          description="Track live deliveries, view handover codes, download tax invoices, and manage returns."
+          description="Track live deliveries, download tax invoices, and manage returns."
           actionLabel="Sign In"
           onAction={() => navigate('/sign-in', { state: { from: '/orders' } })}
         />
@@ -231,6 +234,8 @@ export function QuickyOrderDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user, ready } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const justPlaced = Boolean((location.state as { justPlaced?: boolean } | null)?.justPlaced);
 
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
@@ -314,14 +319,15 @@ export function QuickyOrderDetailPage() {
   }
 
   const isPrepaid = order.isPrepaid ?? (order.paymentMethod !== 'cash' && order.paymentMethod !== 'doorstep_upi');
-  const showHandoverOtp = Boolean(
-    isPrepaid &&
-    order.deliveryOtp &&
-    order.fulfilmentStatus !== 'delivered' &&
-    order.fulfilmentStatus !== 'cancelled',
-  );
   const currentStepIdx = journeyIndexForOrder(order.fulfilmentStatus);
   const isCancelled = (order.fulfilmentStatus || '').toLowerCase() === 'cancelled';
+  const isDelivered = (order.fulfilmentStatus || '').toLowerCase() === 'delivered' || (order.fulfilmentStatus || '').toLowerCase() === 'completed';
+  const showSmsOtpNotice = Boolean(isPrepaid && !isDelivered && !isCancelled);
+  const isCelebratory = !isCancelled && (justPlaced || ['placed', 'confirmed', 'delivered', 'completed'].includes((order.fulfilmentStatus || '').toLowerCase()));
+  const rawRecipient = (order.address?.name || order.customerName || '').trim();
+  const recipientDisplay = /^User \d{4}$/i.test(rawRecipient)
+    ? (user.name && !/^User \d{4}$/i.test(user.name.trim()) ? user.name.trim() : 'Doorstep Delivery')
+    : (rawRecipient || 'Doorstep Delivery');
 
   return (
     <div className="q-page-narrow">
@@ -336,7 +342,7 @@ export function QuickyOrderDetailPage() {
         />
       )}
 
-      {/* Top Action Header (Matches Reference PDF p. 9) */}
+      {/* Top Action Header */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '1rem' }}>
         <Link to="/orders" className="q-btn q-btn-ghost q-btn-sm">
           <ArrowLeft size={15} />
@@ -356,20 +362,65 @@ export function QuickyOrderDetailPage() {
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
             <span>Refresh Live</span>
           </button>
+          <Link to="/shop" className="q-btn q-btn-primary q-btn-sm">
+            <ShoppingBag size={14} />
+            <span>Continue Shopping</span>
+          </Link>
         </div>
       </div>
 
-      {/* Hero Order Title Banner */}
-      <section className="q-card" style={{ padding: '1.4rem 1.5rem', marginBottom: '1.25rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', flexWrap: 'wrap' }}>
-          <div>
-            <span className="q-eyebrow">Live Order Status</span>
-            <h1 className="q-display-title" style={{ margin: '0 0 0.35rem', fontSize: 'clamp(1.6rem, 3vw, 2.25rem)' }}>
-              {isCancelled ? 'Order Cancelled' : order.fulfilmentStatus === 'delivered' ? 'Order Delivered!' : 'Order Placed & Confirmed!'}
-            </h1>
-            <div style={{ fontSize: '0.88rem', color: 'var(--q-text-body)' }}>
-              Order Reference: <strong>{order.orderReference}</strong>
-              {order.createdAt ? ` • Placed on ${new Date(order.createdAt).toLocaleString('en-IN')}` : ''}
+      {/* Celebratory Hero Order Banner */}
+      <section className={isCelebratory ? 'q-order-celebration-hero' : 'q-card'} style={isCelebratory ? undefined : { padding: '1.4rem 1.5rem', marginBottom: '1.25rem' }}>
+        {isCelebratory && (
+          <>
+            <span className="q-confetti-dot" style={{ width: 10, height: 10, top: 18, right: '14%', background: '#6FDCE2' }} />
+            <span className="q-confetti-dot" style={{ width: 8, height: 8, top: 44, right: '24%', background: '#B1E88D', animationDelay: '0.4s' }} />
+            <span className="q-confetti-dot" style={{ width: 12, height: 12, bottom: 20, right: '9%', background: '#A792E8', animationDelay: '0.8s' }} />
+            <span className="q-confetti-dot" style={{ width: 7, height: 7, bottom: 26, left: '34%', background: '#8EE3B6', animationDelay: '1.1s' }} />
+          </>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1.15rem', flexWrap: 'wrap', position: 'relative', zIndex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem', flex: 1, minWidth: 240 }}>
+            {isCelebratory && (
+              <div className="q-order-celebration-badge" aria-hidden="true">
+                {isDelivered ? <Sparkles size={26} /> : <PartyPopper size={26} />}
+              </div>
+            )}
+            <div>
+              <span className="q-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                {isCelebratory && <Sparkles size={12} />}
+                <span>{isDelivered ? 'Delivered with Care' : isCancelled ? 'Order Update' : 'Hooray! Order Confirmed'}</span>
+              </span>
+              <h1 className="q-display-title" style={{ margin: '0 0 0.35rem', fontSize: 'clamp(1.65rem, 3.2vw, 2.3rem)' }}>
+                {isCancelled
+                  ? 'Order Cancelled'
+                  : isDelivered
+                    ? 'Yay! Your Order Has Arrived!'
+                    : 'Woohoo! Order Placed & Confirmed!'}
+              </h1>
+              <p style={{ margin: '0 0 0.65rem', fontSize: '0.92rem', color: 'var(--q-text-body)', maxWidth: 560 }}>
+                {isCancelled
+                  ? 'This order was cancelled. Any eligible prepaid refund is processed back to your selected refund method.'
+                  : isDelivered
+                    ? 'Thank you for shopping local with Quicky! We hope you love your neighborhood finds.'
+                    : 'Your neighborhood shop has received your order and is getting it packed for fast doorstep delivery.'}
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                <span className="q-celebration-pill">
+                  <span>Order ID:</span>
+                  <strong>{order.orderReference}</strong>
+                </span>
+                <span className="q-celebration-pill">
+                  <span>Total:</span>
+                  <strong style={{ color: 'var(--q-price-accent)' }}>{formatINR(order.totalPaise)}</strong>
+                </span>
+                {order.createdAt && (
+                  <span style={{ fontSize: '0.78rem', color: 'var(--q-text-muted)' }}>
+                    Placed {new Date(order.createdAt).toLocaleString('en-IN')}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -379,12 +430,12 @@ export function QuickyOrderDetailPage() {
           />
         </div>
 
-        {/* Prepaid ONLY: 4-Digit Secure Delivery Handover Code (Reference PDF p. 9) */}
-        {showHandoverOtp && order.deliveryOtp && (
+        {/* Prepaid ONLY: Delivery OTP sent via SMS / Message (never shown as a separate PIN on the website) */}
+        {showSmsOtpNotice && (
           <div
             style={{
               marginTop: '1.25rem',
-              padding: '1.1rem 1.25rem',
+              padding: '1rem 1.2rem',
               borderRadius: 16,
               background: 'var(--q-purple-soft)',
               border: '1.5px solid rgba(94, 63, 163, 0.3)',
@@ -392,22 +443,19 @@ export function QuickyOrderDetailPage() {
               flexWrap: 'wrap',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: '1rem',
+              gap: '0.75rem',
+              position: 'relative',
+              zIndex: 1,
             }}
           >
             <div>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--q-purple)' }}>
                 <ShieldCheck size={15} />
-                <span>Secure Delivery Handover Code</span>
+                <span>Delivery OTP via SMS</span>
               </div>
-              <p style={{ margin: '0.3rem 0 0', fontSize: '0.84rem', color: 'var(--q-text-body)', maxWidth: 440 }}>
-                Share this 6-digit code with your Quicky delivery partner only when your order arrives at your doorstep.
+              <p style={{ margin: '0.3rem 0 0', fontSize: '0.84rem', color: 'var(--q-text-body)', maxWidth: 620 }}>
+                Your delivery OTP is sent to your registered mobile number via SMS or message. Share it with your delivery partner at doorstep.
               </p>
-            </div>
-            <div className="q-otp-box-row" aria-label={`Delivery handover code ${order.deliveryOtp}`}>
-              {order.deliveryOtp.split('').map((digit, idx) => (
-                <span key={idx} className="q-otp-digit">{digit}</span>
-              ))}
             </div>
           </div>
         )}
@@ -469,7 +517,7 @@ export function QuickyOrderDetailPage() {
             </div>
             <div style={{ fontSize: '0.86rem', color: 'var(--q-text-body)' }}>
               <strong style={{ display: 'block', color: 'var(--q-text-heading)' }}>
-                {order.address?.name || order.customerName}
+                {recipientDisplay}
               </strong>
               <span>
                 {[order.address?.addressLine1, order.address?.locality, order.address?.city, order.address?.postalCode]
@@ -501,19 +549,58 @@ export function QuickyOrderDetailPage() {
             <Package size={16} style={{ color: 'var(--q-purple)' }} />
             <span>Order Items ({order.items.length})</span>
           </h2>
-          <div style={{ display: 'grid', gap: '0.7rem', paddingBottom: '0.85rem', borderBottom: '1px solid var(--q-border)' }}>
-            {order.items.map((item, idx) => (
-              <div key={`${item.productId}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', fontSize: '0.88rem' }}>
-                <div>
-                  <div style={{ fontWeight: 700 }}>{item.productName}</div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--q-text-muted)' }}>
-                    Qty {item.quantity} × {formatINR(item.unitPricePaise)}
-                    {item.sellerName ? ` • ${item.sellerName}` : ''}
-                  </div>
+          <div style={{ display: 'grid', gap: '0.75rem', paddingBottom: '0.85rem', borderBottom: '1px solid var(--q-border)' }}>
+            {order.items.map((item, idx) => {
+              const thumb = (
+                <div
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: 10,
+                    overflow: 'hidden',
+                    background: 'var(--q-surface-muted)',
+                    border: '1px solid var(--q-border)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  {item.imageUrl ? (
+                    <img
+                      src={resolveProductImageUrl(item.imageUrl)}
+                      alt={item.productName}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  ) : (
+                    <ShoppingBag size={18} style={{ color: 'var(--q-text-muted)' }} />
+                  )}
                 </div>
-                <strong>{formatINR(item.lineTotalPaise)}</strong>
-              </div>
-            ))}
+              );
+              return (
+                <div key={`${item.productId}-${idx}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', fontSize: '0.88rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', minWidth: 0 }}>
+                    {item.slug ? (
+                      <Link to={`/products/${item.slug}`} style={{ flexShrink: 0 }}>{thumb}</Link>
+                    ) : thumb}
+                    <div style={{ minWidth: 0 }}>
+                      {item.slug ? (
+                        <Link to={`/products/${item.slug}`} style={{ fontWeight: 700, color: 'var(--q-text-heading)', textDecoration: 'none', display: 'block' }}>
+                          {item.productName}
+                        </Link>
+                      ) : (
+                        <div style={{ fontWeight: 700 }}>{item.productName}</div>
+                      )}
+                      <div style={{ fontSize: '0.78rem', color: 'var(--q-text-muted)' }}>
+                        Qty {item.quantity} × {formatINR(item.unitPricePaise)}
+                        {item.sellerName ? ` • ${item.sellerName}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <strong style={{ whiteSpace: 'nowrap' }}>{formatINR(item.lineTotalPaise)}</strong>
+                </div>
+              );
+            })}
           </div>
           <div style={{ display: 'grid', gap: '0.45rem', paddingTop: '0.8rem', fontSize: '0.88rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>

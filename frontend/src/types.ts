@@ -274,8 +274,10 @@ export interface User {
   createdAt?: string;
   phone?: string;
   phoneE164?: string;
+  phoneVerified?: boolean;
   name?: string;
   email?: string;
+  emailVerified?: boolean;
   gender?: 'female' | 'male' | 'non_binary' | 'prefer_not_to_say';
   dateOfBirth?: string;
   profilePhotoUrl?: string;
@@ -629,6 +631,8 @@ export interface OrderItem {
   variantId?: string;
   sku?: string;
   productName: string;
+  imageUrl?: string | null;
+  slug?: string | null;
   variantAttributes?: Record<string, string>;
   unitPricePaise: number;
   quantity: number;

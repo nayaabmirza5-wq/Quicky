@@ -29,12 +29,9 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
 
   const tokenString = authorization.slice(7);
   const candidateSecrets = [
-    process.env.JWT_ACCESS_SECRET,
-    process.env.JWT_SECRET,
     env.JWT_ACCESS_SECRET,
-    'esakhi_default_jwt_secret_key_2026',
-    'dev_secret_key_12345',
-  ].filter((s): s is string => Boolean(s));
+    process.env.JWT_ACCESS_SECRET,
+  ].filter((s, idx, arr): s is string => Boolean(s) && arr.indexOf(s) === idx);
 
   let payload: jwt.JwtPayload | null = null;
   let lastError: unknown = null;
@@ -84,12 +81,9 @@ export const optionalAuth: RequestHandler = async (req, _res, next) => {
 
   const tokenString = authorization.slice(7);
   const candidateSecrets = [
-    process.env.JWT_ACCESS_SECRET,
-    process.env.JWT_SECRET,
     env.JWT_ACCESS_SECRET,
-    'esakhi_default_jwt_secret_key_2026',
-    'dev_secret_key_12345',
-  ].filter((s): s is string => Boolean(s));
+    process.env.JWT_ACCESS_SECRET,
+  ].filter((s, idx, arr): s is string => Boolean(s) && arr.indexOf(s) === idx);
 
   let payload: jwt.JwtPayload | null = null;
   for (const secret of candidateSecrets) {

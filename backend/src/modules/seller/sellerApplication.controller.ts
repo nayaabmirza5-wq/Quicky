@@ -7,7 +7,6 @@ import { sendData, sendPage } from '../../utils/apiResponse.js';
 import { AuditLog } from '../audit/auditLog.model.js';
 import { User } from '../auth/user.model.js';
 import { Seller } from '../../models/Seller.js';
-import { issueSession } from '../auth/auth.service.js';
 import { getCategorySelection } from '../catalog/categoryMaster.js';
 import { SellerApplication } from './sellerApplication.model.js';
 import { createSellerApplicationSchema, sellerApplicationPageQuerySchema, sellerApplicationReviewSchema } from './sellerApplication.schemas.js';
@@ -23,37 +22,43 @@ function cityFilter(city: string): RegExp {
 }
 
 export const submitSellerApplication: RequestHandler = async (req, res) => {
+  const userId = authenticatedUserId(req);
   const input = createSellerApplicationSchema.parse(req.body);
   const category = getCategorySelection(input.categoryId, input.subcategoryId, input.productType);
   if (!category) throw new AppError(400, 'INVALID_CATEGORY_HIERARCHY', 'Choose a category and subcategory from the shared category master.');
 
-  // Instant Auto-Provisioning: User account is activated immediately with zero manual bottleneck
-  const seller = await User.findOneAndUpdate(
-    { phoneE164: input.phone },
-    {
-      $set: {
-        role: 'seller',
-        assignedCity: input.city,
-        name: input.representative || input.shgName || 'Artisan Seller',
-        status: 'active',
-      },
-      $setOnInsert: { phoneE164: input.phone },
-    },
-    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-  );
+  const applicant = await User.findById(userId).select('_id phoneE164 phone name role status assignedCity').lean();
+  if (!applicant || applicant.status !== 'active') {
+    throw new AppError(403, 'ACCOUNT_DISABLED', 'This account is unavailable.');
+  }
+  if (applicant.role !== 'customer' && applicant.role !== 'seller') {
+    throw new AppError(409, 'ROLE_CONFLICT', 'This account cannot apply as a seller.');
+  }
 
+  const applicantPhone = applicant.phoneE164 || applicant.phone || input.phone;
+
+  // Prevent duplicate pending application for the same user
+  const existingPending = await SellerApplication.findOne({
+    sellerId: applicant._id,
+    status: { $in: ['pending', 'needs_info'] },
+  }).lean();
+  if (existingPending) {
+    throw new AppError(409, 'APPLICATION_ALREADY_PENDING', 'You already have a seller application under review.');
+  }
+
+  // Link Seller draft profile to the SAME Quicky user — remains PENDING_VERIFICATION until City Admin approves
   await Seller.findOneAndUpdate(
-    { userId: seller._id },
+    { userId: applicant._id },
     {
       $set: {
-        userId: seller._id,
-        status: 'ACTIVE',
+        userId: applicant._id,
+        status: applicant.role === 'seller' ? 'ACTIVE' : 'PENDING_VERIFICATION',
         stepCompleted: 4,
-        isOnboardingComplete: true,
+        isOnboardingComplete: false,
         supplierDetails: {
-          shgName: input.shgName || 'Artisan SHG',
-          shgLeaderName: input.representative || 'Artisan Leader',
-          numberOfMembers: 10,
+          shgName: input.shgName || 'Local Shop',
+          shgLeaderName: input.representative || applicant.name || 'Shop Owner',
+          numberOfMembers: 1,
           category: input.categoryId === 'food-items' ? 'FOOD' : 'HANDICRAFT',
           isFoodSeller: input.categoryId === 'food-items',
           district: input.city,
@@ -73,7 +78,7 @@ export const submitSellerApplication: RequestHandler = async (req, res) => {
   const application = await SellerApplication.create({
     shgName: input.shgName,
     representative: input.representative,
-    phoneE164: input.phone,
+    phoneE164: applicantPhone,
     city: input.city,
     registeredAddress: input.address,
     primaryCategoryId: category.categoryId,
@@ -82,36 +87,50 @@ export const submitSellerApplication: RequestHandler = async (req, res) => {
     primarySubcategoryName: category.subcategoryName,
     primaryProductType: category.productType,
     primaryClassificationStatus: 'classified',
-    status: 'approved',
-    sellerId: seller._id,
-    reviewedAt: new Date(),
-    reviewNote: 'Auto-approved instantly on registration (zero-supervision onboarding).',
+    status: 'pending',
+    sellerId: applicant._id,
     ...(input.fssaiRegistrationNumber ? {
       fssaiRegistrationNumber: input.fssaiRegistrationNumber,
-      fssaiStatus: 'verified',
+      fssaiStatus: 'pending',
     } : { fssaiStatus: 'not_required' }),
   });
 
-  const session = await issueSession(seller.id, 'seller');
+  sendData(res, {
+    status: application.status,
+    sellerId: applicant._id.toString(),
+    applicationId: application.id,
+    message: 'Your Quicky Seller application has been submitted and is pending City Admin approval.',
+  }, 201);
+};
+
+export const getMySellerApplication: RequestHandler = async (req, res) => {
+  const userId = authenticatedUserId(req);
+  const user = await User.findById(userId).select('_id phoneE164 role assignedCity').lean();
+  if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found.');
+
+  const application = await SellerApplication.findOne({
+    $or: [{ sellerId: user._id }, ...(user.phoneE164 ? [{ phoneE164: user.phoneE164 }] : [])],
+  })
+    .sort({ createdAt: -1 })
+    .lean();
 
   sendData(res, {
-    status: 'approved',
-    sellerId: seller.id,
-    applicationId: application.id,
-    token: session.accessToken,
-    accessToken: session.accessToken,
-    user: {
-      id: seller.id,
-      _id: seller.id,
-      name: seller.name,
-      phone: seller.phoneE164,
-      phoneE164: seller.phoneE164,
-      role: 'seller',
-      assignedCity: seller.assignedCity,
-      status: 'active',
-    },
-    message: 'Welcome to eSakhi! Your seller account is active and verified.',
-  }, 201);
+    hasApplication: Boolean(application),
+    role: user.role,
+    isApprovedSeller: user.role === 'seller',
+    application: application
+      ? {
+          id: application._id.toString(),
+          shgName: application.shgName,
+          representative: application.representative,
+          city: application.city,
+          status: application.status,
+          reviewNote: application.reviewNote ?? null,
+          reviewedAt: application.reviewedAt ?? null,
+          createdAt: application.createdAt,
+        }
+      : null,
+  });
 };
 
 export const listSellerApplications: RequestHandler = async (req, res) => {
@@ -147,24 +166,50 @@ export const reviewSellerApplication: RequestHandler = async (req, res) => {
 
       let sellerId: string | undefined;
       if (decision === 'approved') {
-        const existingUser = await User.findOne({ phoneE164: application.phoneE164 }).session(session);
+        const existingUser = application.sellerId
+          ? await User.findById(application.sellerId).session(session)
+          : await User.findOne({ phoneE164: application.phoneE164 }).session(session);
         if (existingUser && existingUser.status !== 'active') {
           throw new AppError(409, 'ACCOUNT_DISABLED', 'The applicant account is disabled and cannot be approved.');
         }
         if (existingUser && existingUser.role !== 'customer' && existingUser.role !== 'seller') {
-          throw new AppError(409, 'ROLE_CONFLICT', 'This phone number belongs to an account with a different role.');
+          throw new AppError(409, 'ROLE_CONFLICT', 'This account already holds a different role.');
         }
         if (existingUser?.role === 'seller' && existingUser.assignedCity && !cityFilter(city).test(existingUser.assignedCity)) {
           throw new AppError(409, 'CITY_ASSIGNMENT_CONFLICT', 'This seller account is already assigned to another city.');
         }
-        const seller = await User.findOneAndUpdate(
-          { phoneE164: application.phoneE164 },
-          { $set: { role: 'seller', assignedCity: city }, $setOnInsert: { phoneE164: application.phoneE164, name: application.representative } },
-          { upsert: true, new: true, session, runValidators: true, setDefaultsOnInsert: true },
-        );
+        const seller = existingUser
+          ? await User.findByIdAndUpdate(
+              existingUser._id,
+              { $set: { role: 'seller', assignedCity: city } },
+              { new: true, session, runValidators: true },
+            )
+          : await User.findOneAndUpdate(
+              { phoneE164: application.phoneE164 },
+              { $set: { role: 'seller', assignedCity: city }, $setOnInsert: { phoneE164: application.phoneE164, name: application.representative } },
+              { upsert: true, new: true, session, runValidators: true, setDefaultsOnInsert: true },
+            );
         if (!seller) throw new AppError(500, 'INTERNAL_ERROR', 'The seller account could not be provisioned.');
         sellerId = seller.id;
         application.sellerId = seller._id;
+
+        await Seller.findOneAndUpdate(
+          { userId: seller._id },
+          {
+            $set: {
+              userId: seller._id,
+              status: 'ACTIVE',
+              isOnboardingComplete: true,
+            },
+          },
+          { upsert: true, new: true, session },
+        );
+      } else if (application.sellerId && decision === 'rejected') {
+        await Seller.updateOne(
+          { userId: application.sellerId },
+          { $set: { status: 'REJECTED' } },
+          { session },
+        );
       }
 
       application.status = decision;

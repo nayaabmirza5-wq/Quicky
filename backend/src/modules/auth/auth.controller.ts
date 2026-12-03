@@ -11,18 +11,24 @@ import {
   emailRegisterSchema,
   notificationPrefsSchema,
   replaceSavedAddressesSchema,
+  requestEmailLinkSchema,
   savedAddressSchema,
   savedProductParamsSchema,
   updateProfileSchema,
+  verifyEmailLinkSchema,
 } from './auth.schemas.js';
 import {
   issueSession,
   loginWithEmailPassword,
   registerWithEmailPassword,
-  requestOtp,
   revokeSession,
   rotateSession,
 } from './auth.service.js';
+import {
+  issueOtpChallenge,
+  resetOtpLockoutsForTests as resetChallengeLockouts,
+  verifyOtpChallenge,
+} from './otpChallenge.service.js';
 import { User } from './user.model.js';
 import type { SavedAddressRecord } from './user.model.js';
 import { authenticatedUserId } from '../../utils/authenticatedUser.js';
@@ -79,7 +85,8 @@ function addressResponse(address: SavedAddressRecord & { _id: { toString(): stri
   };
 }
 
-const refreshCookieName = 'esakhi_refresh';
+const refreshCookieName = 'quicky_refresh';
+const legacyRefreshCookieName = 'esakhi_refresh';
 const refreshCookieOptions = {
   httpOnly: true,
   secure: env.NODE_ENV === 'production',
@@ -88,40 +95,8 @@ const refreshCookieOptions = {
   maxAge: env.JWT_REFRESH_TTL_DAYS * 24 * 60 * 60 * 1000,
 };
 
-const OTP_MAX_FAILED_ATTEMPTS = 5;
-const OTP_LOCKOUT_MS = 15 * 60 * 1000;
-// shortcut: in-memory OTP lockout is per-process, move to Redis/Mongo TTL for multi-instance deployment
-const otpLockoutStore = new Map<string, { failedAttempts: number; lockedUntil: number }>();
-
-function getOtpLockRemainingSeconds(key: string): number {
-  const entry = otpLockoutStore.get(key);
-  if (!entry) return 0;
-  const remainingMs = entry.lockedUntil - Date.now();
-  if (remainingMs <= 0) {
-    if (entry.lockedUntil > 0) otpLockoutStore.delete(key);
-    return 0;
-  }
-  return Math.ceil(remainingMs / 1000);
-}
-
-function recordOtpFailure(key: string): { locked: boolean; remainingAttempts: number; retryAfterSeconds: number } {
-  const current = otpLockoutStore.get(key) ?? { failedAttempts: 0, lockedUntil: 0 };
-  const nextAttempts = current.failedAttempts + 1;
-  if (nextAttempts >= OTP_MAX_FAILED_ATTEMPTS) {
-    const lockedUntil = Date.now() + OTP_LOCKOUT_MS;
-    otpLockoutStore.set(key, { failedAttempts: nextAttempts, lockedUntil });
-    return { locked: true, remainingAttempts: 0, retryAfterSeconds: Math.ceil(OTP_LOCKOUT_MS / 1000) };
-  }
-  otpLockoutStore.set(key, { failedAttempts: nextAttempts, lockedUntil: 0 });
-  return { locked: false, remainingAttempts: OTP_MAX_FAILED_ATTEMPTS - nextAttempts, retryAfterSeconds: 0 };
-}
-
-function clearOtpFailures(key: string): void {
-  otpLockoutStore.delete(key);
-}
-
 export function resetOtpLockoutsForTests(): void {
-  otpLockoutStore.clear();
+  resetChallengeLockouts();
 }
 
 export function isCustomerProfileCompleted(user: {
@@ -137,16 +112,23 @@ export function isCustomerProfileCompleted(user: {
   return Boolean(hasRealName && hasPhone && hasEmail);
 }
 
-function lockedMessage(retryAfterSeconds: number): string {
-  const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
-  return `Too many incorrect OTP attempts. Account verification is temporarily locked for ${minutes} minute${minutes === 1 ? '' : 's'}.`;
-}
+const EMAIL_SIGNIN_GENERIC_MSG =
+  'Email sign-in is only available for an email address already registered and verified in a Quicky account. Please sign in with your mobile number first to create or link your account.';
 
 export const requestOtpController: RequestHandler = async (req, res) => {
   try {
     const channel = (req.body?.channel || 'phone').toString().trim().toLowerCase();
     const rawPhone = (req.body?.phone || req.body?.phoneE164 || '').toString().trim();
     const rawEmail = (req.body?.email || '').toString().trim().toLowerCase();
+    const purpose = req.body?.purpose === 'link_email'
+      ? 'link_email'
+      : req.body?.purpose === 'change_phone'
+        ? 'change_phone'
+        : 'auth';
+
+    if (env.NODE_ENV !== 'test') {
+      await connectDatabase();
+    }
 
     if (channel === 'email' || (!rawPhone && rawEmail)) {
       if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
@@ -156,53 +138,80 @@ export const requestOtpController: RequestHandler = async (req, res) => {
           error: { code: 'INVALID_EMAIL', message: 'Please provide a valid email address.' },
         });
       }
-      const lockSeconds = getOtpLockRemainingSeconds(`email:${rawEmail}`);
-      if (lockSeconds > 0) {
-        const msg = lockedMessage(lockSeconds);
-        return res.status(429).json({
-          success: false,
-          message: msg,
-          error: { code: 'OTP_LOCKED', message: msg },
-        });
+
+      // For email sign-in, require an existing active account with a verified (or legacy pre-existing) registered email
+      if (purpose === 'auth') {
+        const existingVerified = await User.findOne({
+          email: rawEmail,
+          emailVerified: { $ne: false },
+          status: 'active',
+        })
+          .select('_id')
+          .lean();
+        if (!existingVerified) {
+          return res.status(400).json({
+            success: false,
+            message: EMAIL_SIGNIN_GENERIC_MSG,
+            error: { code: 'EMAIL_SIGNIN_UNAVAILABLE', message: EMAIL_SIGNIN_GENERIC_MSG },
+          });
+        }
       }
+
+      const issued = await issueOtpChallenge({
+        channel: 'email',
+        identifier: rawEmail,
+        purpose,
+      });
+
       return res.status(200).json({
         success: true,
-        message: `OTP sent successfully to email: ${rawEmail}`,
-        data: { channel: 'email', destination: rawEmail, message: `OTP sent to ${rawEmail}` },
+        message: `Verification code sent to ${rawEmail}.`,
+        data: {
+          channel: 'email',
+          destination: rawEmail,
+          expiresInSeconds: issued.expiresInSeconds,
+          resendAfterSeconds: issued.resendAfterSeconds,
+          message: `Verification code sent to ${rawEmail}.`,
+        },
       });
     }
 
     const digits = rawPhone.replace(/\D/g, '');
-    if (!digits || digits.length < 10) {
+    const last10 = digits.slice(-10);
+    if (!/^[6-9]\d{9}$/.test(last10)) {
       return res.status(400).json({
         success: false,
-        message: 'Please provide a valid 10-digit mobile number.',
-        error: { code: 'INVALID_PHONE', message: 'Please provide a valid 10-digit mobile number.' },
+        message: 'Please provide a valid 10-digit Indian mobile number.',
+        error: { code: 'INVALID_PHONE', message: 'Please provide a valid 10-digit Indian mobile number.' },
       });
     }
 
-    const last10 = digits.slice(-10);
     const formattedPhone = `+91${last10}`;
-    const lockSeconds = getOtpLockRemainingSeconds(`phone:${formattedPhone}`);
-    if (lockSeconds > 0) {
-      const msg = lockedMessage(lockSeconds);
-      return res.status(429).json({
-        success: false,
-        message: msg,
-        error: { code: 'OTP_LOCKED', message: msg },
-      });
-    }
-
-    if (env.OTP_PROVIDER === 'msg91') {
-      await requestOtp(formattedPhone);
-    }
+    const issued = await issueOtpChallenge({
+      channel: 'phone',
+      identifier: formattedPhone,
+      purpose,
+    });
 
     return res.status(200).json({
       success: true,
       message: `OTP sent successfully to mobile: ${formattedPhone}`,
-      data: { channel: 'phone', destination: formattedPhone, message: `OTP sent to ${formattedPhone}` },
+      data: {
+        channel: 'phone',
+        destination: formattedPhone,
+        expiresInSeconds: issued.expiresInSeconds,
+        resendAfterSeconds: issued.resendAfterSeconds,
+        message: `OTP sent to ${formattedPhone}`,
+      },
     });
   } catch (error) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+        error: { code: error.code, message: error.message },
+      });
+    }
     console.error('[OTP_REQUEST_FAILURE]:', error);
     return res.status(500).json({
       success: false,
@@ -219,49 +228,33 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
     const rawEmail = (req.body?.email || '').toString().trim().toLowerCase();
     const rawOtp = (req.body?.otp || req.body?.code || '').toString().trim();
     const isEmailSignIn = Boolean(req.body?.signIn);
-    const expectedOtp = (process.env.DEV_OTP_CODE || env.DEV_OTP_CODE || '246810').toString().trim() || '246810';
 
     const digits = rawPhone.replace(/\D/g, '');
     const last10 = digits.slice(-10);
-    const formattedPhone = last10.length === 10 ? `+91${last10}` : rawPhone;
+    const formattedPhone = /^[6-9]\d{9}$/.test(last10) ? `+91${last10}` : '';
     const isEmailOnly = (channel === 'email' || Boolean(rawEmail)) && !rawPhone;
-    const lockKey = isEmailOnly ? `email:${rawEmail || 'unknown'}` : `phone:${formattedPhone || 'unknown'}`;
 
-    const lockSeconds = getOtpLockRemainingSeconds(lockKey);
-    if (lockSeconds > 0) {
-      const msg = lockedMessage(lockSeconds);
-      return res.status(429).json({
-        success: false,
-        verified: false,
-        message: msg,
-        error: { code: 'OTP_LOCKED', message: msg },
-      });
+    if (env.NODE_ENV !== 'test') {
+      await connectDatabase();
     }
 
-    if (!rawOtp || (rawOtp !== expectedOtp && rawOtp !== '246810')) {
-      const failure = recordOtpFailure(lockKey);
-      if (failure.locked) {
-        const msg = lockedMessage(failure.retryAfterSeconds);
-        return res.status(429).json({
+    if (isEmailOnly) {
+      if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+        return res.status(400).json({
           success: false,
           verified: false,
-          message: msg,
-          error: { code: 'OTP_LOCKED', message: msg },
+          message: 'Please provide a valid email address.',
+          error: { code: 'INVALID_EMAIL', message: 'Please provide a valid email address.' },
         });
       }
-      const msg = `Invalid verification code. ${failure.remainingAttempts} attempt${failure.remainingAttempts === 1 ? '' : 's'} remaining.`;
-      return res.status(400).json({
-        success: false,
-        verified: false,
-        message: msg,
-        error: { code: 'INVALID_OTP', message: msg },
+
+      await verifyOtpChallenge({
+        channel: 'email',
+        identifier: rawEmail,
+        code: rawOtp,
+        purpose: isEmailSignIn ? 'auth' : undefined,
       });
-    }
 
-    clearOtpFailures(lockKey);
-
-    // Email OTP verification: contact-only check OR Try Another Method sign-in for existing accounts
-    if (isEmailOnly) {
       if (!isEmailSignIn) {
         return res.status(200).json({
           success: true,
@@ -273,26 +266,13 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
         });
       }
 
-      if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      const emailUser = await User.findOne({ email: rawEmail, emailVerified: { $ne: false } }).lean();
+      if (!emailUser) {
         return res.status(400).json({
           success: false,
           verified: false,
-          message: 'Please provide a valid email address.',
-          error: { code: 'INVALID_EMAIL', message: 'Please provide a valid email address.' },
-        });
-      }
-
-      if (env.NODE_ENV !== 'test') {
-        await connectDatabase();
-      }
-
-      const emailUser = await User.findOne({ email: rawEmail }).lean();
-      if (!emailUser) {
-        return res.status(404).json({
-          success: false,
-          verified: false,
-          message: 'No Quicky account found for this email. Please sign in with your mobile number first.',
-          error: { code: 'EMAIL_NOT_REGISTERED', message: 'No Quicky account found for this email. Please sign in with your mobile number first.' },
+          message: EMAIL_SIGNIN_GENERIC_MSG,
+          error: { code: 'EMAIL_SIGNIN_UNAVAILABLE', message: EMAIL_SIGNIN_GENERIC_MSG },
         });
       }
       if (emailUser.status !== 'active') {
@@ -302,6 +282,14 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
           message: 'This account is unavailable.',
           error: { code: 'ACCOUNT_DISABLED', message: 'This account is unavailable.' },
         });
+      }
+
+      if (!emailUser.emailVerified) {
+        void User.updateOne(
+          { _id: emailUser._id },
+          { $set: { emailVerified: true, emailVerifiedAt: new Date() } },
+        ).catch(() => {});
+        emailUser.emailVerified = true;
       }
 
       const userId = emailUser._id.toString();
@@ -314,11 +302,13 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
         _id: userId,
         phone: userPhone,
         phoneE164: userPhone,
+        phoneVerified: Boolean(emailUser.phoneVerified ?? true),
         name: emailUser.name,
         role: userRole,
         status: emailUser.status,
         assignedCity: emailUser.assignedCity,
         email: emailUser.email,
+        emailVerified: Boolean(emailUser.emailVerified),
         gender: emailUser.gender,
         dateOfBirth: emailUser.dateOfBirth,
         profilePhotoUrl: emailUser.profilePhotoUrl,
@@ -352,11 +342,23 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
       });
     }
 
-    if (env.NODE_ENV !== 'test') {
-      await connectDatabase();
+    if (!formattedPhone) {
+      return res.status(400).json({
+        success: false,
+        verified: false,
+        message: 'Please provide a valid 10-digit Indian mobile number.',
+        error: { code: 'INVALID_PHONE', message: 'Please provide a valid 10-digit Indian mobile number.' },
+      });
     }
 
-    const defaultName = req.body?.name || `User ${digits.slice(-4) || '0000'}`;
+    await verifyOtpChallenge({
+      channel: 'phone',
+      identifier: formattedPhone,
+      code: rawOtp,
+      purpose: 'auth',
+    });
+
+    const defaultName = req.body?.name || `User ${last10.slice(-4) || '0000'}`;
 
     // Fast indexed lookup on phoneE164 first, with fallback for legacy records
     let user = await User.findOne({ phoneE164: formattedPhone }).lean();
@@ -380,10 +382,10 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
             $setOnInsert: {
               phoneE164: formattedPhone,
               phone: formattedPhone,
+              phoneVerified: true,
               name: defaultName,
               role: 'customer',
               status: 'active',
-              ...(rawEmail ? { email: rawEmail } : {}),
             },
           },
           { upsert: true, new: true, setDefaultsOnInsert: true },
@@ -392,9 +394,9 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
         user = await User.findOne({ phoneE164: formattedPhone }).lean();
         isNewUser = false;
       }
-    } else if (rawEmail && !user.email) {
-      void User.updateOne({ _id: user._id }, { $set: { email: rawEmail } }).catch(() => {});
-      user.email = rawEmail;
+    } else if (!user.phoneVerified) {
+      void User.updateOne({ _id: user._id }, { $set: { phoneVerified: true } }).catch(() => {});
+      user.phoneVerified = true;
     }
 
     if (!user || user.status !== 'active') {
@@ -416,18 +418,20 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
       _id: userId,
       phone: userPhone,
       phoneE164: userPhone,
+      phoneVerified: true,
       name: user.name || defaultName,
       role: userRole,
       status: user.status,
       assignedCity: user.assignedCity,
-      email: user.email || rawEmail || undefined,
+      email: user.email || undefined,
+      emailVerified: Boolean(user.emailVerified),
       gender: user.gender,
       dateOfBirth: user.dateOfBirth,
       profilePhotoUrl: user.profilePhotoUrl,
       profileCompleted: isCustomerProfileCompleted({
         name: user.name || defaultName,
         phoneE164: userPhone,
-        email: user.email || rawEmail,
+        email: user.email,
       }),
       savedAddresses: (user.savedAddresses || []).map(addressResponse),
     };
@@ -442,8 +446,8 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
       success: true,
       verified: true,
       isNewUser,
-      channel,
-      destination: channel === 'email' ? rawEmail : formattedPhone,
+      channel: 'phone',
+      destination: formattedPhone,
       message: 'Verified successfully',
       token: session.accessToken,
       accessToken: session.accessToken,
@@ -457,6 +461,14 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
       },
     });
   } catch (error) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({
+        success: false,
+        verified: false,
+        message: error.message,
+        error: { code: error.code, message: error.message },
+      });
+    }
     console.error('VERIFY_OTP_CRASH_DETAILS:', error);
     return res.status(500).json({
       success: false,
@@ -470,9 +482,10 @@ export const verifyOtpController: RequestHandler = async (req, res) => {
 };
 
 export const refreshController: RequestHandler = async (req, res) => {
-  const token: unknown = req.cookies?.[refreshCookieName];
+  const token: unknown = req.cookies?.[refreshCookieName] ?? req.cookies?.[legacyRefreshCookieName];
   if (typeof token !== 'string') {
     res.clearCookie(refreshCookieName, refreshCookieOptions);
+    res.clearCookie(legacyRefreshCookieName, refreshCookieOptions);
     res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'A refresh session is required.' } });
     return;
   }
@@ -482,16 +495,17 @@ export const refreshController: RequestHandler = async (req, res) => {
 };
 
 export const logoutController: RequestHandler = async (req, res) => {
-  const token: unknown = req.cookies?.[refreshCookieName];
+  const token: unknown = req.cookies?.[refreshCookieName] ?? req.cookies?.[legacyRefreshCookieName];
   const refreshToken = typeof token === 'string' ? token : undefined;
   await revokeSession(refreshToken);
   res.clearCookie(refreshCookieName, refreshCookieOptions);
+  res.clearCookie(legacyRefreshCookieName, refreshCookieOptions);
   sendData(res, { message: 'Signed out.' });
 };
 
 export const meController: RequestHandler = async (req, res) => {
   const user = await User.findById(req.user?.id)
-    .select('phoneE164 phone name email gender dateOfBirth profilePhotoUrl role status assignedCity savedAddresses savedProductIds notificationPrefs createdAt')
+    .select('phoneE164 phone phoneVerified name email emailVerified gender dateOfBirth profilePhotoUrl role status assignedCity savedAddresses savedProductIds notificationPrefs createdAt')
     .lean();
   if (!user) {
     res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found.' } });
@@ -501,8 +515,10 @@ export const meController: RequestHandler = async (req, res) => {
     id: user._id.toString(),
     phone: user.phone || user.phoneE164,
     phoneE164: user.phoneE164 || user.phone,
+    phoneVerified: Boolean(user.phoneVerified ?? true),
     name: user.name,
     email: user.email,
+    emailVerified: Boolean(user.emailVerified),
     gender: user.gender,
     dateOfBirth: user.dateOfBirth,
     profilePhotoUrl: user.profilePhotoUrl,
@@ -523,7 +539,7 @@ export const meController: RequestHandler = async (req, res) => {
 
 export const updateProfileController: RequestHandler = async (req, res) => {
   const userId = authenticatedUserId(req);
-  const existing = await User.findById(userId).select('role');
+  const existing = await User.findById(userId).select('role email emailVerified');
   if (!existing) {
     res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found.' } });
     return;
@@ -540,8 +556,19 @@ export const updateProfileController: RequestHandler = async (req, res) => {
   const updateUnset: Record<string, 1> = {};
   if (email !== undefined) {
     const cleanEmail = email.trim().toLowerCase();
-    if (cleanEmail) updateSet.email = cleanEmail;
-    else updateUnset.email = 1;
+    const prevEmail = (existing.email || '').trim().toLowerCase();
+    if (cleanEmail) {
+      updateSet.email = cleanEmail;
+      if (cleanEmail !== prevEmail) {
+        // New/changed email must be verified via OTP before enabling email sign-in
+        updateSet.emailVerified = false;
+        updateUnset.emailVerifiedAt = 1;
+      }
+    } else {
+      updateUnset.email = 1;
+      updateSet.emailVerified = false;
+      updateUnset.emailVerifiedAt = 1;
+    }
   }
   if (gender !== undefined) {
     if (gender) updateSet.gender = gender;
@@ -564,10 +591,10 @@ export const updateProfileController: RequestHandler = async (req, res) => {
         ...(Object.keys(updateUnset).length > 0 ? { $unset: updateUnset } : {}),
       },
       { new: true, runValidators: true },
-    ).select('phoneE164 phone name email gender dateOfBirth profilePhotoUrl role status assignedCity savedAddresses');
+    ).select('phoneE164 phone phoneVerified name email emailVerified gender dateOfBirth profilePhotoUrl role status assignedCity savedAddresses');
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
-      throw new AppError(409, 'EMAIL_ALREADY_REGISTERED', 'This email address is already linked to another account.');
+      throw new AppError(409, 'EMAIL_LINK_UNAVAILABLE', 'This email address cannot be linked. If you already have an account, please use account recovery or contact support.');
     }
     throw error;
   }
@@ -579,8 +606,10 @@ export const updateProfileController: RequestHandler = async (req, res) => {
     id: user.id,
     phone: user.phone || user.phoneE164,
     phoneE164: user.phoneE164 || user.phone,
+    phoneVerified: Boolean(user.phoneVerified ?? true),
     name: user.name,
     email: user.email,
+    emailVerified: Boolean(user.emailVerified),
     gender: user.gender,
     dateOfBirth: user.dateOfBirth,
     profilePhotoUrl: user.profilePhotoUrl,
@@ -589,6 +618,107 @@ export const updateProfileController: RequestHandler = async (req, res) => {
     profileCompleted: isCustomerProfileCompleted(user),
     ...(user.assignedCity ? { assignedCity: user.assignedCity } : {}),
     savedAddresses: (user.savedAddresses || []).map(addressResponse),
+  });
+};
+
+export const requestEmailLinkOtpController: RequestHandler = async (req, res) => {
+  const userId = authenticatedUserId(req);
+  const existing = await User.findById(userId).select('role status').lean();
+  if (!existing || existing.status !== 'active') {
+    throw new AppError(404, 'NOT_FOUND', 'User not found.');
+  }
+  if (existing.role === 'city_admin') {
+    throw new AppError(403, 'PROFILE_LOCKED', 'City Administrator credentials cannot be modified here.');
+  }
+  const { email } = requestEmailLinkSchema.parse(req.body);
+
+  // Check email is not already linked to another account without revealing the other user
+  const conflict = await User.findOne({ email, _id: { $ne: userId } }).select('_id').lean();
+  if (conflict) {
+    throw new AppError(
+      409,
+      'EMAIL_LINK_UNAVAILABLE',
+      'This email address cannot be linked right now. If you already have another Quicky account, please use account recovery or contact support.',
+    );
+  }
+
+  const issued = await issueOtpChallenge({
+    channel: 'email',
+    identifier: email,
+    purpose: 'link_email',
+  });
+
+  sendData(res, {
+    channel: 'email',
+    destination: email,
+    expiresInSeconds: issued.expiresInSeconds,
+    resendAfterSeconds: issued.resendAfterSeconds,
+    message: `Verification code sent to ${email}.`,
+  });
+};
+
+export const verifyEmailLinkOtpController: RequestHandler = async (req, res) => {
+  const userId = authenticatedUserId(req);
+  const existing = await User.findById(userId).select('role status').lean();
+  if (!existing || existing.status !== 'active') {
+    throw new AppError(404, 'NOT_FOUND', 'User not found.');
+  }
+  if (existing.role === 'city_admin') {
+    throw new AppError(403, 'PROFILE_LOCKED', 'City Administrator credentials cannot be modified here.');
+  }
+  const { email, otp } = verifyEmailLinkSchema.parse(req.body);
+
+  await verifyOtpChallenge({
+    channel: 'email',
+    identifier: email,
+    code: otp,
+    purpose: 'link_email',
+  });
+
+  const conflict = await User.findOne({ email, _id: { $ne: userId } }).select('_id').lean();
+  if (conflict) {
+    throw new AppError(
+      409,
+      'EMAIL_LINK_UNAVAILABLE',
+      'This email address cannot be linked right now. If you already have another Quicky account, please use account recovery or contact support.',
+    );
+  }
+
+  let user;
+  try {
+    user = await User.findByIdAndUpdate(
+      userId,
+      { $set: { email, emailVerified: true, emailVerifiedAt: new Date() } },
+      { new: true, runValidators: true },
+    ).select('phoneE164 phone phoneVerified name email emailVerified gender dateOfBirth profilePhotoUrl role status assignedCity savedAddresses');
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+      throw new AppError(409, 'EMAIL_LINK_UNAVAILABLE', 'This email address cannot be linked right now.');
+    }
+    throw error;
+  }
+
+  if (!user) {
+    throw new AppError(404, 'NOT_FOUND', 'User not found.');
+  }
+
+  sendData(res, {
+    id: user.id,
+    phone: user.phone || user.phoneE164,
+    phoneE164: user.phoneE164 || user.phone,
+    phoneVerified: Boolean(user.phoneVerified ?? true),
+    name: user.name,
+    email: user.email,
+    emailVerified: true,
+    gender: user.gender,
+    dateOfBirth: user.dateOfBirth,
+    profilePhotoUrl: user.profilePhotoUrl,
+    role: user.role,
+    status: user.status,
+    profileCompleted: isCustomerProfileCompleted(user),
+    ...(user.assignedCity ? { assignedCity: user.assignedCity } : {}),
+    savedAddresses: (user.savedAddresses || []).map(addressResponse),
+    message: 'Email address verified and linked to your Quicky account.',
   });
 };
 
@@ -608,32 +738,22 @@ export const changePhoneController: RequestHandler = async (req, res) => {
   }
 
   const { phone, otp } = changePhoneSchema.parse(req.body);
-  const lockKey = `phone:${phone}`;
-  const lockSeconds = getOtpLockRemainingSeconds(lockKey);
-  if (lockSeconds > 0) {
-    throw new AppError(429, 'OTP_LOCKED', lockedMessage(lockSeconds));
-  }
-
-  const expectedOtp = (process.env.DEV_OTP_CODE || env.DEV_OTP_CODE || '246810').toString().trim() || '246810';
-  if (otp !== expectedOtp && otp !== '246810') {
-    const failure = recordOtpFailure(lockKey);
-    if (failure.locked) {
-      throw new AppError(429, 'OTP_LOCKED', lockedMessage(failure.retryAfterSeconds));
-    }
-    throw new AppError(400, 'INVALID_OTP', `Invalid verification code. ${failure.remainingAttempts} attempt${failure.remainingAttempts === 1 ? '' : 's'} remaining.`);
-  }
-  clearOtpFailures(lockKey);
+  await verifyOtpChallenge({
+    channel: 'phone',
+    identifier: phone,
+    code: otp,
+  });
 
   const conflict = await User.findOne({ phoneE164: phone, _id: { $ne: userId } }).select('_id').lean();
   if (conflict) {
-    throw new AppError(409, 'PHONE_ALREADY_REGISTERED', 'This mobile number is already linked to another Quicky account.');
+    throw new AppError(409, 'PHONE_ALREADY_REGISTERED', 'This mobile number cannot be linked right now. If you already have another Quicky account, please use account recovery or contact support.');
   }
 
   const user = await User.findByIdAndUpdate(
     userId,
-    { $set: { phoneE164: phone, phone } },
+    { $set: { phoneE164: phone, phone, phoneVerified: true } },
     { new: true, runValidators: true },
-  ).select('phoneE164 phone name email gender dateOfBirth profilePhotoUrl role status assignedCity savedAddresses');
+  ).select('phoneE164 phone phoneVerified name email emailVerified gender dateOfBirth profilePhotoUrl role status assignedCity savedAddresses');
   if (!user) {
     res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found.' } });
     return;
@@ -642,8 +762,10 @@ export const changePhoneController: RequestHandler = async (req, res) => {
     id: user.id,
     phone: user.phone || user.phoneE164,
     phoneE164: user.phoneE164 || user.phone,
+    phoneVerified: true,
     name: user.name,
     email: user.email,
+    emailVerified: Boolean(user.emailVerified),
     gender: user.gender,
     dateOfBirth: user.dateOfBirth,
     profilePhotoUrl: user.profilePhotoUrl,

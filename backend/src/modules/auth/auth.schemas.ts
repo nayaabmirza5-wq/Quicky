@@ -19,16 +19,44 @@ export const verifyOtpSchema = z.object({
   message: 'OTP must contain six digits.',
 });
 
+const DATA_IMAGE_URL_REGEX = /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(1).max(120),
   email: z.string().trim().email('Enter a valid email address.').optional().or(z.literal('')),
   gender: z.enum(['female', 'male', 'non_binary', 'prefer_not_to_say']).optional().or(z.literal('')),
   dateOfBirth: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a valid date (YYYY-MM-DD).').optional().or(z.literal('')),
-  profilePhotoUrl: z.string().trim().url('Enter a valid image URL.').max(500).optional().or(z.literal('')),
+  profilePhotoUrl: z
+    .string()
+    .trim()
+    .max(350_000, 'Profile image is too large. Please choose a smaller photo.')
+    .refine(
+      (val) => {
+        if (!val) return true;
+        if (DATA_IMAGE_URL_REGEX.test(val)) return true;
+        try {
+          const parsed = new URL(val);
+          return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && val.length <= 500;
+        } catch {
+          return false;
+        }
+      },
+      'Upload a valid image (JPG, PNG, WebP) or enter a valid image URL.',
+    )
+    .optional(),
 }).strict();
 
 export const changePhoneSchema = z.object({
   phone: normalizedPhoneSchema,
+  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must contain six digits.'),
+}).strict();
+
+export const requestEmailLinkSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address.').max(254),
+}).strict();
+
+export const verifyEmailLinkSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address.').max(254),
   otp: z.string().trim().regex(/^\d{6}$/, 'OTP must contain six digits.'),
 }).strict();
 

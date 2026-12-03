@@ -84,8 +84,21 @@ export const CustomerReturnAndCancelPanel: React.FC<{
   const [boxImages, setBoxImages] = useState<string[]>(SAMPLE_BOX_IMAGES);
   const [faultImages, setFaultImages] = useState<string[]>(SAMPLE_FAULT_IMAGES);
   const [submittingReturn, setSubmittingReturn] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancellingOrder, setCancellingOrder] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const canDirectCancel =
+    ['placed', 'order_confirmed', 'accepted', 'preparing'].includes(order.fulfilmentStatus) &&
+    !order.deliveryPartner?.userId;
+  const isInTransitBeforeDelivery = [
+    'ready_for_pickup',
+    'delivery_partner_assigned',
+    'out_for_pickup',
+    'picked_up',
+    'out_for_delivery',
+  ].includes(order.fulfilmentStatus);
   const isDelivered = order.fulfilmentStatus === 'delivered' || order.fulfilmentStatus === 'completed';
   const isReturnLifecycle = [
     'return_requested',
@@ -132,7 +145,7 @@ export const CustomerReturnAndCancelPanel: React.FC<{
     };
   }, [isDelivered, isReturnLifecycle, order.customerPhoneE164]);
 
-  // Calculate return window (Valid up to 4 days post-status DELIVERED)
+  // Calculate return window (Valid up to 2 days post-status DELIVERED)
   const deliveredEntry = [...(order.statusHistory ?? [])]
     .reverse()
     .find((e) => e.status === 'delivered' || e.status === 'completed');
@@ -140,8 +153,8 @@ export const CustomerReturnAndCancelPanel: React.FC<{
     ? new Date(deliveredEntry.changedAt)
     : new Date(order.updatedAt || order.createdAt || Date.now());
   const daysSinceDelivery = (Date.now() - deliveredDate.getTime()) / (1000 * 60 * 60 * 24);
-  const isReturnWindowExpired = daysSinceDelivery > 4;
-  const remainingDays = Math.max(0, Math.ceil(4 - daysSinceDelivery));
+  const isReturnWindowExpired = daysSinceDelivery > 2;
+  const remainingDays = Math.max(0, Math.ceil(2 - daysSinceDelivery));
 
   const handleSaveBankAccount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,6 +259,28 @@ export const CustomerReturnAndCancelPanel: React.FC<{
 
   const reverseStepIdx = getReverseStepIndex(order.fulfilmentStatus);
 
+  const handleDirectCancel = async () => {
+    setFeedback(null);
+    setCancellingOrder(true);
+    try {
+      const updated = await api.cancelOrderDirect(order._id, cancelReason.trim() || undefined);
+      setShowCancelConfirm(false);
+      setCancelReason('');
+      setFeedback({
+        type: 'success',
+        text: 'Your order has been cancelled and stock has been restored.',
+      });
+      onOrderUpdated(updated);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to cancel order.',
+      });
+    } finally {
+      setCancellingOrder(false);
+    }
+  };
+
   return (
     <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
       {feedback && (
@@ -263,6 +298,114 @@ export const CustomerReturnAndCancelPanel: React.FC<{
           {feedback.text}
         </div>
       )}
+
+      {/* CASE A: PRE-DISPATCH DIRECT ORDER CANCELLATION */}
+      {canDirectCancel && (
+        <div className="q-card" style={{ padding: '16px', borderRadius: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--q-text-heading, #1E293B)' }}>
+                Cancel Order Before Dispatch
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--q-text-body, #475569)', marginTop: 3 }}>
+                Allowed before the shop marks this order Ready for Pickup or assigns a delivery partner.
+              </div>
+            </div>
+
+            {!showCancelConfirm && (
+              <button
+                type="button"
+                className="q-btn q-btn-danger q-btn-sm"
+                onClick={() => setShowCancelConfirm(true)}
+              >
+                Cancel Order
+              </button>
+            )}
+          </div>
+
+          {showCancelConfirm && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: 12,
+                borderRadius: 12,
+                background: 'var(--q-surface-muted, #F8FAFC)',
+                border: '1px solid var(--q-border-strong, #CBD5E1)',
+                display: 'grid',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {[
+                  'Ordered by mistake',
+                  'Need to change delivery address',
+                  'Want to modify items or quantity',
+                  'Taking longer than expected',
+                  'Changed my mind',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setCancelReason(preset)}
+                    className={`q-addr-chip${cancelReason === preset ? ' active' : ''}`}
+                    style={{ fontSize: 11.5, padding: '0.32rem 0.7rem' }}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              <label className="q-field" style={{ fontSize: 12 }}>
+                <span className="q-field-label">Reason for Cancellation (Optional)</span>
+                <input
+                  className="q-input"
+                  maxLength={300}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="Or type your own reason…"
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="q-btn q-btn-secondary q-btn-sm"
+                  disabled={cancellingOrder}
+                  onClick={() => {
+                    setShowCancelConfirm(false);
+                    setCancelReason('');
+                  }}
+                >
+                  Keep Order
+                </button>
+                <button
+                  type="button"
+                  className="q-btn q-btn-danger q-btn-sm"
+                  disabled={cancellingOrder}
+                  onClick={() => void handleDirectCancel()}
+                >
+                  {cancellingOrder ? 'Cancelling…' : 'Confirm Cancel Order'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {isInTransitBeforeDelivery && (
+        <div
+          className="q-card"
+          style={{
+            padding: '14px 16px',
+            borderRadius: 14,
+            fontSize: 12.5,
+            color: 'var(--q-text-body, #475569)',
+          }}
+        >
+          <strong style={{ color: 'var(--q-text-heading, #1E293B)' }}>Direct Cancellation Closed:</strong>{' '}
+          This order is already Ready for Pickup or out for delivery, so it can no longer be cancelled directly. Please contact City Support if you need assistance.
+        </div>
+      )}
+
       {/* CASE B: POST-DELIVERY RETURN REQUEST (2-4 Day Return Window & Mandatory Refund Details Prerequisite) */}
       {isDelivered && (
         <div
@@ -278,7 +421,7 @@ export const CustomerReturnAndCancelPanel: React.FC<{
                 🔄 Post-Delivery Return &amp; Refund Protection
               </div>
               <div style={{ fontSize: 12, color: 'var(--q-text-body, #475569)', marginTop: 3 }}>
-                Eligible within 2–4 days post-delivery ({isReturnWindowExpired ? 'Expired' : `${remainingDays} day(s) remaining in window`}).
+                Eligible within 2 days post-delivery ({isReturnWindowExpired ? 'Expired' : `${remainingDays} day(s) remaining in window`}).
               </div>
             </div>
 
@@ -1491,23 +1634,24 @@ export const DeliveryPartnerPaySlipPanel: React.FC = () => {
   return (
     <div
       style={{
-        marginTop: 20,
+        marginTop: 8,
         padding: 20,
         borderRadius: 16,
-        background: '#FFFFFF',
-        border: '1.5px solid #E2E8F0',
-        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.04)',
+        background: 'var(--dp-card, #FFFFFF)',
+        color: 'var(--dp-text, #0F172A)',
+        border: '1.5px solid var(--dp-border, #E2E8F0)',
+        boxShadow: 'var(--dp-shadow, 0 4px 16px rgba(0, 0, 0, 0.04))',
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <div>
-          <span style={{ fontSize: 11, fontWeight: 800, color: '#16A34A', textTransform: 'uppercase', letterSpacing: '0.06em', background: '#DCFCE7', padding: '3px 8px', borderRadius: 6 }}>
+          <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--dp-surface-green-text, #16A34A)', textTransform: 'uppercase', letterSpacing: '0.06em', background: 'var(--dp-surface-green, #DCFCE7)', border: '1px solid var(--dp-surface-green-border, transparent)', padding: '3px 8px', borderRadius: 6 }}>
             ✓ ZERO-PENALTY POLICY ACTIVE
           </span>
-          <h3 style={{ margin: '6px 0 0', fontSize: 18, color: '#0F172A', fontWeight: 800 }}>
-            Delivery Partner Monthly Payout & Earnings ({data.monthLabel})
+          <h3 style={{ margin: '6px 0 0', fontSize: 18, color: 'var(--dp-text, #0F172A)', fontWeight: 800 }}>
+            Delivery Partner Monthly Payout &amp; Earnings ({data.monthLabel})
           </h3>
-          <p style={{ margin: '4px 0 0', fontSize: 12, color: '#64748B' }}>
+          <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--dp-text-muted, #64748B)' }}>
             Customer delivery fee is ₹15. Guaranteed per-trip earnings with zero rider penalties.
           </p>
         </div>
@@ -1521,26 +1665,26 @@ export const DeliveryPartnerPaySlipPanel: React.FC = () => {
           gap: 12,
         }}
       >
-        <div style={{ padding: 16, borderRadius: 12, background: '#F8FAFC', border: '1px solid #CBD5E1' }}>
-          <div style={{ fontSize: 12, color: '#475569', fontWeight: 700 }}>
+        <div style={{ padding: 16, borderRadius: 12, background: 'var(--dp-card-subtle, #F8FAFC)', border: '1px solid var(--dp-border, #CBD5E1)' }}>
+          <div style={{ fontSize: 12, color: 'var(--dp-text-muted, #475569)', fontWeight: 700 }}>
             Completed Trips
           </div>
-          <div style={{ fontSize: 24, fontWeight: 900, color: '#0F172A', marginTop: 4 }}>
-            {data.completedDeliveriesCount} <span style={{ fontSize: 13, fontWeight: 600, color: '#64748B' }}>trips</span>
+          <div style={{ fontSize: 24, fontWeight: 900, color: 'var(--dp-text, #0F172A)', marginTop: 4 }}>
+            {data.completedDeliveriesCount} <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--dp-text-muted, #64748B)' }}>trips</span>
           </div>
-          <div style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+          <div style={{ fontSize: 11, color: 'var(--dp-text-muted, #64748B)', marginTop: 2 }}>
             ₹30 per forward / ₹35 per return
           </div>
         </div>
 
-        <div style={{ padding: 16, borderRadius: 12, background: '#FAF5FF', border: '1.5px solid #D8B4FE' }}>
-          <div style={{ fontSize: 12, color: '#6B21A8', fontWeight: 700 }}>
+        <div style={{ padding: 16, borderRadius: 12, background: 'var(--dp-surface-purple, #FAF5FF)', border: '1.5px solid var(--dp-surface-purple-border, #D8B4FE)' }}>
+          <div style={{ fontSize: 12, color: 'var(--dp-surface-purple-text, #6B21A8)', fontWeight: 700 }}>
             Total Payment to Rider
           </div>
-          <div style={{ fontSize: 24, fontWeight: 900, color: '#4A0E4E', marginTop: 4 }}>
+          <div style={{ fontSize: 24, fontWeight: 900, color: 'var(--dp-surface-purple-text, #4A0E4E)', marginTop: 4 }}>
             {formatRupees(data.netSettlementPaise)}
           </div>
-          <div style={{ fontSize: 11, color: '#6B21A8', fontWeight: 600, marginTop: 2 }}>
+          <div style={{ fontSize: 11, color: 'var(--dp-surface-purple-text, #6B21A8)', fontWeight: 600, marginTop: 2, opacity: 0.9 }}>
             Direct Bank / UPI Disbursement
           </div>
         </div>
@@ -1552,8 +1696,8 @@ export const DeliveryPartnerPaySlipPanel: React.FC = () => {
           marginTop: 16,
           padding: '12px 16px',
           borderRadius: 12,
-          background: '#F8FAFC',
-          border: '1px solid #E2E8F0',
+          background: 'var(--dp-card-subtle, #F8FAFC)',
+          border: '1px solid var(--dp-border, #E2E8F0)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -1565,8 +1709,8 @@ export const DeliveryPartnerPaySlipPanel: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 18 }}>🛡️</span>
           <div>
-            <strong style={{ color: '#0F172A' }}>Rider Protection Policy:</strong>{' '}
-            <span style={{ color: '#475569' }}>
+            <strong style={{ color: 'var(--dp-text, #0F172A)' }}>Rider Protection Policy:</strong>{' '}
+            <span style={{ color: 'var(--dp-text-muted, #475569)' }}>
               No fines or deductions are ever applied to riders. Consumer returns or cancellations do not reduce rider delivery pay.
             </span>
           </div>
@@ -1576,8 +1720,8 @@ export const DeliveryPartnerPaySlipPanel: React.FC = () => {
       {/* Completed Trips Breakdown */}
       {data.completedTrips && data.completedTrips.length > 0 && (
         <div style={{ marginTop: 16 }}>
-          <div style={{ fontSize: 13, fontWeight: 800, color: '#0F172A', marginBottom: 10 }}>
-            Recent Completed Trips & Payouts:
+          <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--dp-text, #0F172A)', marginBottom: 10 }}>
+            Recent Completed Trips &amp; Payouts:
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {data.completedTrips.slice(0, 10).map((trip) => (
@@ -1586,25 +1730,27 @@ export const DeliveryPartnerPaySlipPanel: React.FC = () => {
                 style={{
                   padding: '10px 14px',
                   borderRadius: 10,
-                  background: '#FFFFFF',
-                  border: '1px solid #E2E8F0',
+                  background: 'var(--dp-section, #FFFFFF)',
+                  border: '1px solid var(--dp-border, #E2E8F0)',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   fontSize: 12,
+                  gap: 8,
+                  flexWrap: 'wrap',
                 }}
               >
                 <div>
-                  <strong style={{ color: '#0F172A' }}>Order #{trip.orderReference}</strong>
-                  <span style={{ color: '#64748B', marginLeft: 8, fontSize: 11 }}>
+                  <strong style={{ color: 'var(--dp-text, #0F172A)', fontFamily: 'monospace' }}>Order #{trip.orderReference}</strong>
+                  <span style={{ color: 'var(--dp-text-muted, #64748B)', marginLeft: 8, fontSize: 11 }}>
                     {new Date(trip.completedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ padding: '2px 8px', borderRadius: 999, background: '#DCFCE7', color: '#166534', fontWeight: 800, fontSize: 11 }}>
+                  <span style={{ padding: '2px 8px', borderRadius: 999, background: 'var(--dp-surface-green, #DCFCE7)', color: 'var(--dp-surface-green-text, #166534)', border: '1px solid var(--dp-surface-green-border, transparent)', fontWeight: 800, fontSize: 11 }}>
                     ✓ Delivered
                   </span>
-                  <strong style={{ color: '#15803D', fontSize: 13 }}>
+                  <strong style={{ color: 'var(--dp-surface-green-text, #15803D)', fontSize: 13 }}>
                     + {formatRupees(trip.payoutPaise)}
                   </strong>
                 </div>

@@ -88,6 +88,7 @@ const orderItemSchema = new Schema(
     variantId: { type: Schema.Types.ObjectId },
     sku: { type: String, trim: true },
     productName: { type: String, required: true },
+    imageUrl: { type: String, trim: true },
     variantAttributes: { type: Map, of: String, default: {} },
     unitPricePaise: { type: Number, required: true, min: 1 },
     quantity: { type: Number, required: true, min: 1 },

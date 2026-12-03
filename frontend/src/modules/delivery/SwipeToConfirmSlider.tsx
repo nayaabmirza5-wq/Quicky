@@ -108,7 +108,7 @@ export const SwipeToConfirmSlider: React.FC<SwipeToConfirmSliderProps> = ({
         position: 'relative',
         width: '100%',
         height: '56px',
-        backgroundColor: '#f1f5f9',
+        backgroundColor: 'var(--dp-slider-track, #f1f5f9)',
         borderRadius: '28px',
         overflow: 'hidden',
         userSelect: 'none',
@@ -116,12 +116,6 @@ export const SwipeToConfirmSlider: React.FC<SwipeToConfirmSliderProps> = ({
         opacity: disabled ? 0.6 : 1,
         cursor: disabled ? 'not-allowed' : 'pointer',
         boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.06)',
-      }}
-      onClick={() => {
-        // Desktop click-to-confirm fallback for accessibility
-        if (!disabled && !isConfirmed && !loading && !isDragging) {
-          void handleConfirm();
-        }
       }}
     >
       {/* Background fill based on drag progress */}
@@ -151,7 +145,7 @@ export const SwipeToConfirmSlider: React.FC<SwipeToConfirmSliderProps> = ({
           justifyContent: 'center',
           fontWeight: 700,
           fontSize: '0.88rem',
-          color: isConfirmed ? '#15803d' : '#1e293b',
+          color: isConfirmed ? '#22c55e' : 'var(--dp-text, #1e293b)',
           letterSpacing: '0.02em',
           pointerEvents: 'none',
           paddingLeft: '40px',
