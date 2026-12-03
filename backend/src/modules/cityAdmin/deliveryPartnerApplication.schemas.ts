@@ -70,7 +70,7 @@ export const createDeliveryPartnerApplicationSchema = z.discriminatedUnion('vehi
 export const deliveryPartnerApplicationListSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  status: z.enum(['pending', 'approved', 'rejected', 'needs_info', 'action_required']).optional(),
+  status: z.enum(['draft', 'pending', 'approved', 'rejected', 'needs_info', 'action_required']).optional(),
 }).strict();
 
 export const reviewDeliveryPartnerApplicationSchema = z.object({
@@ -152,3 +152,59 @@ export const damohDeliveryPartnerOnboardingSchema = z.object({
 });
 
 export type DamohDeliveryPartnerOnboardingInput = z.infer<typeof damohDeliveryPartnerOnboardingSchema>;
+
+export const cityAdminRegisterDeliveryPartnerSchema = z.object({
+  saveMode: z.enum(['draft', 'pending', 'activate']).default('pending'),
+  name: z.string().trim().min(2, 'Full legal name is required.').max(120),
+  dateOfBirth: z.string().trim().max(20).optional(),
+  gender: z.string().trim().max(30).optional(),
+  phone: phoneSchema,
+  email: z.string().trim().email('Enter a valid email address.').optional().or(z.literal('')),
+  selfieUrl: z.string().trim().optional(),
+  residentialAddress: z.string().trim().max(300).optional(),
+  state: z.string().trim().max(80).optional(),
+  pincode: z.string().trim().regex(/^\d{6}$/, 'Enter a valid 6-digit PIN code.').optional().or(z.literal('')),
+  requestedLocalities: z.array(z.string().trim().min(1).max(100)).min(1).max(20).optional(),
+  identityDocType: z.string().trim().max(40).optional(),
+  identityDocNumber: z.string().trim().max(40).optional(),
+  govIdUrl: z.string().trim().optional(),
+  addressProofType: z.string().trim().max(40).optional(),
+  addressProofUrl: z.string().trim().optional(),
+  vehicleType: z.enum(['BICYCLE', 'SCOOTER', 'MOTORCYCLE', 'E_RICKSHAW', 'OTHER']).default('MOTORCYCLE'),
+  vehicleRcNumber: z.string().trim().max(30).optional(),
+  dlNumber: z.string().trim().max(30).optional(),
+  dlExpiryDate: z.string().trim().max(30).optional(),
+  dlFrontUrl: z.string().trim().optional(),
+  vehicleRcUrl: z.string().trim().optional(),
+  vehicleInsuranceUrl: z.string().trim().optional(),
+  pollutionCertUrl: z.string().trim().optional(),
+  accountHolderName: z.string().trim().max(120).optional(),
+  bankName: z.string().trim().max(150).optional(),
+  accountNumber: z.string().trim().max(34).optional(),
+  confirmAccountNumber: z.string().trim().max(34).optional(),
+  ifscCode: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'Enter a valid 11-character IFSC code.').optional().or(z.literal('')),
+  passbookDocUrl: z.string().trim().optional(),
+  emergencyContactName: z.string().trim().max(120).optional(),
+  emergencyContactRel: z.string().trim().max(50).optional(),
+  emergencyContactPhone: z.string().trim().max(16).optional(),
+  internalVerification: z.object({
+    documentsChecked: z.boolean().default(false),
+    identityStatus: z.enum(['pending', 'verified', 'correction_required']).default('pending'),
+    vehicleStatus: z.enum(['pending', 'verified', 'correction_required']).default('pending'),
+    bankStatus: z.enum(['pending', 'verified', 'correction_required']).default('pending'),
+    physicalInductionStatus: z.enum(['pending', 'completed']).default('pending'),
+    remarks: z.string().trim().max(1000).optional(),
+  }).optional(),
+}).strict().superRefine((input, ctx) => {
+  if (input.accountNumber && input.confirmAccountNumber && input.accountNumber !== input.confirmAccountNumber) {
+    ctx.addIssue({ code: 'custom', path: ['confirmAccountNumber'], message: 'Bank account numbers do not match.' });
+  }
+  if (input.saveMode === 'activate') {
+    if (!input.internalVerification?.documentsChecked) {
+      ctx.addIssue({ code: 'custom', path: ['internalVerification', 'documentsChecked'], message: 'Confirm documents checked before activating partner.' });
+    }
+    if (input.internalVerification?.physicalInductionStatus !== 'completed') {
+      ctx.addIssue({ code: 'custom', path: ['internalVerification', 'physicalInductionStatus'], message: 'Physical induction must be completed before activating partner.' });
+    }
+  }
+});

@@ -277,7 +277,7 @@ export function SellerPortal({ initialView = 'overview' }: SellerPortalProps): R
                 🌸
               </div>
               <div>
-                <strong style={{ fontSize: '1.35rem', letterSpacing: '-0.02em', display: 'block' }}>eSakhi</strong>
+                <strong style={{ fontSize: '1.35rem', letterSpacing: '-0.02em', display: 'block' }}>Quicky</strong>
                 <small style={{ fontSize: '0.7rem', letterSpacing: '0.09em', textTransform: 'uppercase', opacity: 0.85 }}>
                   ARTISAN &amp; SELLER PORTAL
                 </small>

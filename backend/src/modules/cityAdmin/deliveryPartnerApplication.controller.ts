@@ -18,6 +18,7 @@ import {
   deliveryPartnerApplicationListSchema,
   reviewDeliveryPartnerApplicationSchema,
   damohDeliveryPartnerOnboardingSchema,
+  cityAdminRegisterDeliveryPartnerSchema,
 } from './deliveryPartnerApplication.schemas.js';
 
 function cityScope(req: Parameters<RequestHandler>[0]): string {
@@ -140,7 +141,7 @@ export const reviewCityAdminDeliveryPartnerApplication: RequestHandler = async (
     result = await session.withTransaction(async () => {
       const application = await DeliveryPartnerApplication.findOne({ _id: applicationId, city: cityFilter(city) }).session(session);
       if (!application) throw new AppError(404, 'NOT_FOUND', 'Delivery partner application not found in your assigned city.');
-      if (!['pending', 'needs_info', 'action_required'].includes(application.status)) {
+      if (!['draft', 'pending', 'needs_info', 'action_required'].includes(application.status)) {
         throw new AppError(409, 'APPLICATION_ALREADY_REVIEWED', 'This delivery partner application has already been decided.');
       }
 
@@ -547,4 +548,362 @@ export const listCityAdminDeliveryPartners: RequestHandler = async (req, res) =>
   });
 
   sendPage(res, mappedPartners, query.page, query.limit, total);
+};
+
+export const registerCityAdminDeliveryPartner: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const actorId = authenticatedUserId(req);
+  const input = cityAdminRegisterDeliveryPartnerSchema.parse(req.body);
+  const actor = await User.findById(actorId).select('name').lean();
+  const actorName = actor?.name || 'City Admin';
+
+  // Prevent duplicate active or pending delivery partner registrations for the same phone
+  const existingUser = await User.findOne({ phoneE164: input.phone }).lean();
+  if (existingUser && existingUser.status !== 'active') {
+    throw new AppError(409, 'ACCOUNT_DISABLED', 'This phone number belongs to a disabled account.');
+  }
+  if (existingUser && !['customer', 'delivery_partner'].includes(existingUser.role)) {
+    throw new AppError(409, 'ROLE_CONFLICT', `This phone number already belongs to a "${existingUser.role}" account.`);
+  }
+  if (existingUser?.role === 'delivery_partner') {
+    throw new AppError(409, 'DUPLICATE_PARTNER', 'A delivery partner account is already active for this mobile number.');
+  }
+
+  const existingApp = await DeliveryPartnerApplication.findOne({
+    phoneE164: input.phone,
+    status: { $in: ['draft', 'pending', 'needs_info', 'action_required'] },
+  }).lean();
+  if (existingApp) {
+    throw new AppError(409, 'DUPLICATE_APPLICATION', 'An onboarding record for this mobile number already exists in the queue.');
+  }
+
+  // Resolve localities (default to configured localities for assigned city)
+  const settings = await Settings.findOne({ key: 'global' }).select('city serviceableLocalities').lean();
+  const defaultLocalities = settings?.serviceableLocalities?.length
+    ? settings.serviceableLocalities.slice(0, 5).map((l) => l.name)
+    : [city];
+  const localities = input.requestedLocalities?.length ? input.requestedLocalities : defaultLocalities;
+
+  // Mask & hash sensitive identity and banking numbers (never store plaintext)
+  const identityDocNumberMasked = input.identityDocNumber
+    ? `••••${input.identityDocNumber.slice(-4)}`
+    : undefined;
+  const identityDocNumberHash = input.identityDocNumber
+    ? createHash('sha256').update(input.identityDocNumber).digest('hex')
+    : undefined;
+
+  const bankDetailsPayload = input.accountNumber
+    ? {
+        accountHolderName: input.accountHolderName || input.name,
+        accountNumberMasked: `••••••••${input.accountNumber.slice(-4)}`,
+        accountNumberHash: createHash('sha256').update(input.accountNumber).digest('hex'),
+        ifscCode: input.ifscCode || undefined,
+        bankName: input.bankName || 'Partner Bank',
+        isVerified: input.internalVerification?.bankStatus === 'verified',
+      }
+    : undefined;
+
+  const targetStatus = input.saveMode === 'activate' ? 'approved' : input.saveMode;
+  const now = new Date();
+
+  const session = await mongoose.startSession();
+  let createdAppId = '';
+  let partnerUserId: string | undefined;
+
+  try {
+    await session.withTransaction(async () => {
+      const [created] = await DeliveryPartnerApplication.create(
+        [
+          {
+            name: input.name,
+            phoneE164: input.phone,
+            city,
+            requestedLocalities: localities,
+            status: targetStatus,
+            createdByAdminId: actorId,
+            ...(targetStatus === 'approved' ? { reviewedBy: actorId, reviewedAt: now } : {}),
+            dateOfBirth: input.dateOfBirth || undefined,
+            gender: input.gender || undefined,
+            email: input.email || undefined,
+            state: input.state || undefined,
+            selfieUrl: input.selfieUrl || undefined,
+            residentialAddress: input.residentialAddress || undefined,
+            pincode: input.pincode || undefined,
+            identityDocType: input.identityDocType || undefined,
+            identityDocNumberMasked,
+            identityDocNumberHash,
+            govIdUrl: input.govIdUrl || undefined,
+            addressProofType: input.addressProofType || undefined,
+            addressProofUrl: input.addressProofUrl || undefined,
+            vehicleType: input.vehicleType,
+            maxDeliveryRadiusKm: input.vehicleType === 'BICYCLE' ? 3.0 : 15.0,
+            vehicleRcNumber: input.vehicleRcNumber || undefined,
+            dlNumber: input.dlNumber || undefined,
+            dlExpiryDate: input.dlExpiryDate ? new Date(input.dlExpiryDate) : undefined,
+            dlFrontUrl: input.dlFrontUrl || undefined,
+            vehicleRcUrl: input.vehicleRcUrl || undefined,
+            vehicleInsuranceUrl: input.vehicleInsuranceUrl || undefined,
+            pollutionCertUrl: input.pollutionCertUrl || undefined,
+            passbookDocUrl: input.passbookDocUrl || undefined,
+            bankDetails: bankDetailsPayload,
+            emergencyContactName: input.emergencyContactName || undefined,
+            emergencyContactRel: input.emergencyContactRel || undefined,
+            emergencyContactPhone: input.emergencyContactPhone || undefined,
+            internalVerification: input.internalVerification ?? undefined,
+            reviewNote: input.internalVerification?.remarks || undefined,
+            statusHistory: [
+              {
+                status: targetStatus,
+                actorId,
+                actorName,
+                note: input.internalVerification?.remarks || `Registered by City Admin (${input.saveMode})`,
+                changedAt: now,
+              },
+            ],
+          },
+        ],
+        { session },
+      );
+
+      if (!created) throw new AppError(500, 'INTERNAL_ERROR', 'Failed to save delivery partner registration.');
+      createdAppId = String(created._id);
+
+      if (input.saveMode === 'activate') {
+        const partner = await User.findOneAndUpdate(
+          { phoneE164: input.phone },
+          {
+            $set: {
+              role: 'delivery_partner',
+              assignedCity: city,
+              serviceableLocalities: localities,
+              name: input.name,
+              ...(input.email ? { email: input.email } : {}),
+              isOnline: true,
+              availabilityStatus: 'available',
+              currentLocation: { latitude: 23.8415, longitude: 79.445, updatedAt: now },
+            },
+            $setOnInsert: { phoneE164: input.phone },
+          },
+          { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true, session },
+        );
+        if (!partner) throw new AppError(500, 'INTERNAL_ERROR', 'Failed to activate delivery partner user.');
+        partnerUserId = String(partner._id);
+      }
+
+      await AuditLog.create(
+        [
+          {
+            actorType: 'user',
+            actorId,
+            action: input.saveMode === 'activate' ? 'DELIVERY_PARTNER_REGISTERED_AND_ACTIVATED' : 'DELIVERY_PARTNER_REGISTERED',
+            resourceType: 'delivery_partner_application',
+            resourceId: createdAppId,
+            metadata: {
+              city,
+              partnerName: input.name,
+              vehicleType: input.vehicleType,
+              saveMode: input.saveMode,
+              status: targetStatus,
+            },
+          },
+        ],
+        { session },
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  sendData(
+    res,
+    {
+      applicationId: createdAppId,
+      partnerId: partnerUserId,
+      status: targetStatus,
+      message:
+        input.saveMode === 'activate'
+          ? `Delivery Partner "${input.name}" verified and activated in ${city}. They can now sign in.`
+          : input.saveMode === 'draft'
+            ? `Draft saved for "${input.name}".`
+            : `Registration submitted for "${input.name}" (Pending Verification).`,
+    },
+    201,
+  );
+};
+
+export const getCityAdminDeliveryPartnerDetails: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const { partnerId } = z.object({ partnerId: z.string().regex(/^[a-f\d]{24}$/i) }).parse(req.params);
+  const partner = await User.findOne({ _id: partnerId, role: 'delivery_partner', assignedCity: cityFilter(city) })
+    .select('name phoneE164 email assignedCity serviceableLocalities status isOnline availabilityStatus currentLocation createdAt')
+    .lean();
+  if (!partner) throw new AppError(404, 'NOT_FOUND', 'Delivery partner not found in your assigned District.');
+
+  const app = await DeliveryPartnerApplication.findOne({ phoneE164: partner.phoneE164 })
+    .select('-identityDocNumberHash -bankDetails.accountNumberHash')
+    .sort({ updatedAt: -1, createdAt: -1 })
+    .lean();
+
+  sendData(res, {
+    partner: {
+      _id: String(partner._id),
+      name: partner.name || app?.name || 'Delivery Partner',
+      phoneE164: partner.phoneE164,
+      email: partner.email || app?.email || '',
+      assignedCity: partner.assignedCity || city,
+      serviceableLocalities: partner.serviceableLocalities ?? [],
+      status: partner.status ?? 'active',
+      isOnline: partner.isOnline ?? true,
+      availabilityStatus: partner.availabilityStatus ?? 'available',
+      joinedAt: partner.createdAt,
+    },
+    details: app
+      ? {
+          applicationId: String(app._id),
+          verificationStatus: app.status,
+          dateOfBirth: app.dateOfBirth || '',
+          gender: app.gender || '',
+          selfieUrl: app.selfieUrl || '',
+          residentialAddress: app.residentialAddress || '',
+          state: app.state || 'Madhya Pradesh',
+          pincode: app.pincode || '',
+          identityDocType: app.identityDocType || '',
+          identityDocNumberMasked: app.identityDocNumberMasked || '',
+          govIdUrl: app.govIdUrl || '',
+          addressProofType: app.addressProofType || '',
+          addressProofUrl: app.addressProofUrl || '',
+          vehicleType: app.vehicleType || 'MOTORCYCLE',
+          vehicleRcNumber: app.vehicleRcNumber || '',
+          dlNumber: app.dlNumber || '',
+          dlExpiryDate: app.dlExpiryDate ? new Date(app.dlExpiryDate).toISOString().slice(0, 10) : '',
+          dlFrontUrl: app.dlFrontUrl || '',
+          vehicleRcUrl: app.vehicleRcUrl || '',
+          vehicleInsuranceUrl: app.vehicleInsuranceUrl || '',
+          pollutionCertUrl: app.pollutionCertUrl || '',
+          bankDetails: {
+            accountHolderName: app.bankDetails?.accountHolderName || '',
+            bankName: app.bankDetails?.bankName || '',
+            accountNumberMasked: app.bankDetails?.accountNumberMasked || '',
+            ifscCode: app.bankDetails?.ifscCode || '',
+            isVerified: Boolean(app.bankDetails?.isVerified),
+          },
+          emergencyContactName: app.emergencyContactName || '',
+          emergencyContactRel: app.emergencyContactRel || '',
+          emergencyContactPhone: app.emergencyContactPhone || '',
+          internalVerification: app.internalVerification ?? null,
+          reviewNote: app.reviewNote || '',
+        }
+      : null,
+  });
+};
+
+const updatePartnerDetailsSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  email: z.string().trim().email().optional().or(z.literal('')),
+  dateOfBirth: z.string().trim().max(20).optional(),
+  gender: z.string().trim().max(30).optional(),
+  residentialAddress: z.string().trim().max(300).optional(),
+  state: z.string().trim().max(80).optional(),
+  pincode: z.string().trim().regex(/^\d{6}$/).optional().or(z.literal('')),
+  identityDocType: z.string().trim().max(40).optional(),
+  identityDocNumber: z.string().trim().max(40).optional(),
+  addressProofType: z.string().trim().max(40).optional(),
+  vehicleType: z.enum(['BICYCLE', 'SCOOTER', 'MOTORCYCLE', 'E_RICKSHAW', 'OTHER']).optional(),
+  vehicleRcNumber: z.string().trim().max(30).optional(),
+  dlNumber: z.string().trim().max(30).optional(),
+  dlExpiryDate: z.string().trim().max(30).optional(),
+  accountHolderName: z.string().trim().max(120).optional(),
+  bankName: z.string().trim().max(150).optional(),
+  accountNumber: z.string().trim().max(34).optional(),
+  ifscCode: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/).optional().or(z.literal('')),
+  emergencyContactName: z.string().trim().max(120).optional(),
+  emergencyContactRel: z.string().trim().max(50).optional(),
+  emergencyContactPhone: z.string().trim().max(16).optional(),
+  selfieUrl: z.string().trim().optional(),
+  govIdUrl: z.string().trim().optional(),
+  addressProofUrl: z.string().trim().optional(),
+  dlFrontUrl: z.string().trim().optional(),
+  vehicleRcUrl: z.string().trim().optional(),
+  vehicleInsuranceUrl: z.string().trim().optional(),
+  pollutionCertUrl: z.string().trim().optional(),
+  remarks: z.string().trim().max(1000).optional(),
+}).strict();
+
+export const updateCityAdminDeliveryPartnerDetails: RequestHandler = async (req, res) => {
+  const city = cityScope(req);
+  const actorId = authenticatedUserId(req);
+  const { partnerId } = z.object({ partnerId: z.string().regex(/^[a-f\d]{24}$/i) }).parse(req.params);
+  const input = updatePartnerDetailsSchema.parse(req.body);
+
+  const partner = await User.findOne({ _id: partnerId, role: 'delivery_partner', assignedCity: cityFilter(city) });
+  if (!partner) throw new AppError(404, 'NOT_FOUND', 'Delivery partner not found in your assigned District.');
+
+  if (input.name) partner.name = input.name;
+  if (input.email !== undefined) partner.email = input.email || undefined;
+  await partner.save();
+
+  const updateFields: Record<string, unknown> = {
+    ...(input.name ? { name: input.name } : {}),
+    ...(input.email !== undefined ? { email: input.email || undefined } : {}),
+    ...(input.dateOfBirth !== undefined ? { dateOfBirth: input.dateOfBirth } : {}),
+    ...(input.gender !== undefined ? { gender: input.gender } : {}),
+    ...(input.residentialAddress !== undefined ? { residentialAddress: input.residentialAddress } : {}),
+    ...(input.state !== undefined ? { state: input.state } : {}),
+    ...(input.pincode !== undefined ? { pincode: input.pincode } : {}),
+    ...(input.identityDocType !== undefined ? { identityDocType: input.identityDocType } : {}),
+    ...(input.addressProofType !== undefined ? { addressProofType: input.addressProofType } : {}),
+    ...(input.vehicleType ? { vehicleType: input.vehicleType } : {}),
+    ...(input.vehicleRcNumber !== undefined ? { vehicleRcNumber: input.vehicleRcNumber } : {}),
+    ...(input.dlNumber !== undefined ? { dlNumber: input.dlNumber } : {}),
+    ...(input.dlExpiryDate ? { dlExpiryDate: new Date(input.dlExpiryDate) } : {}),
+    ...(input.emergencyContactName !== undefined ? { emergencyContactName: input.emergencyContactName } : {}),
+    ...(input.emergencyContactRel !== undefined ? { emergencyContactRel: input.emergencyContactRel } : {}),
+    ...(input.emergencyContactPhone !== undefined ? { emergencyContactPhone: input.emergencyContactPhone } : {}),
+    ...(input.selfieUrl ? { selfieUrl: input.selfieUrl } : {}),
+    ...(input.govIdUrl ? { govIdUrl: input.govIdUrl } : {}),
+    ...(input.addressProofUrl ? { addressProofUrl: input.addressProofUrl } : {}),
+    ...(input.dlFrontUrl ? { dlFrontUrl: input.dlFrontUrl } : {}),
+    ...(input.vehicleRcUrl ? { vehicleRcUrl: input.vehicleRcUrl } : {}),
+    ...(input.vehicleInsuranceUrl ? { vehicleInsuranceUrl: input.vehicleInsuranceUrl } : {}),
+    ...(input.pollutionCertUrl ? { pollutionCertUrl: input.pollutionCertUrl } : {}),
+    ...(input.remarks !== undefined ? { reviewNote: input.remarks, 'internalVerification.remarks': input.remarks } : {}),
+  };
+
+  if (input.identityDocNumber) {
+    updateFields.identityDocNumberMasked = `••••${input.identityDocNumber.slice(-4)}`;
+    updateFields.identityDocNumberHash = createHash('sha256').update(input.identityDocNumber).digest('hex');
+  }
+  if (input.accountHolderName !== undefined) updateFields['bankDetails.accountHolderName'] = input.accountHolderName;
+  if (input.bankName !== undefined) updateFields['bankDetails.bankName'] = input.bankName;
+  if (input.ifscCode !== undefined) updateFields['bankDetails.ifscCode'] = input.ifscCode;
+  if (input.accountNumber) {
+    updateFields['bankDetails.accountNumberMasked'] = `••••••••${input.accountNumber.slice(-4)}`;
+    updateFields['bankDetails.accountNumberHash'] = createHash('sha256').update(input.accountNumber).digest('hex');
+  }
+
+  await DeliveryPartnerApplication.findOneAndUpdate(
+    { phoneE164: partner.phoneE164 },
+    {
+      $set: updateFields,
+      $setOnInsert: {
+        name: partner.name || 'Delivery Partner',
+        phoneE164: partner.phoneE164,
+        city,
+        requestedLocalities: partner.serviceableLocalities?.length ? partner.serviceableLocalities : [city],
+        status: 'approved',
+      },
+    },
+    { upsert: true, new: true },
+  );
+
+  await AuditLog.create([{
+    actorType: 'user',
+    actorId,
+    action: 'DELIVERY_PARTNER_DETAILS_UPDATED',
+    resourceType: 'delivery_partner',
+    resourceId: String(partner._id),
+    metadata: { city, partnerName: partner.name, updatedFields: Object.keys(input) },
+  }]);
+
+  sendData(res, { updated: true, message: `Updated details for ${partner.name || 'Delivery Partner'}.` });
 };

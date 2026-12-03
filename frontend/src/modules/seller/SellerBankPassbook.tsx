@@ -475,8 +475,8 @@ export function SellerBankPassbook({
               <div style={{ background: '#f8fafc', padding: '0.85rem 1rem', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '0.8rem', color: '#334155', lineHeight: 1.5 }}>
                 <strong>💡 How Sellers Claim Deducted Government Taxes Back:</strong>
                 <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.25rem', display: 'grid', gap: '0.25rem' }}>
-                  <li><strong>GST TCS (GSTR-8):</strong> Login to <em>services.gst.gov.in</em> → Services → Returns → <em>TDS and TCS credit received</em>. Accept the eSakhi return entry; the amount immediately credits to your Cash Ledger.</li>
-                  <li><strong>Income Tax TDS (Form 16A):</strong> eSakhi files quarterly Form 26Q against your PAN. When you file your annual ITR, pre-filled TDS credit reduces your tax liability or is refunded to your bank account.</li>
+                  <li><strong>GST TCS (GSTR-8):</strong> Login to <em>services.gst.gov.in</em> → Services → Returns → <em>TDS and TCS credit received</em>. Accept the Quicky return entry; the amount immediately credits to your Cash Ledger.</li>
+                  <li><strong>Income Tax TDS (Form 16A):</strong> Quicky files quarterly Form 26Q against your PAN. When you file your annual ITR, pre-filled TDS credit reduces your tax liability or is refunded to your bank account.</li>
                 </ul>
               </div>
             </div>
@@ -589,7 +589,7 @@ export function SellerBankPassbook({
                     {new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                   </td>
                   <td style={{ padding: '0.85rem' }}>
-                    <strong>Monthly Summary · eSakhi DBT Payout #{settlements?.monthLabel?.replace(/\s+/g, '') || '2026-11'}</strong>
+                    <strong>Monthly Summary · Quicky DBT Payout #{settlements?.monthLabel?.replace(/\s+/g, '') || '2026-11'}</strong>
                     <div style={{ fontSize: '0.74rem', color: '#475569' }}>
                       {completedOrders} Verified Orders · {bankName} ({maskedAccount})
                     </div>

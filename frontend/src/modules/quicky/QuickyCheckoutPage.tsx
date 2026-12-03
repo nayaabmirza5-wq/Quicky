@@ -296,7 +296,17 @@ export function QuickyCheckoutPage({ lines, onClearCart }: QuickyCheckoutPagePro
       navigate('/sign-in', { state: { from: '/checkout', checkoutState: location.state } });
       return;
     }
-    const effectiveName = (customerName || user.name || '').trim();
+    const isRealName = (val?: string | null) => {
+      const t = (val || '').trim();
+      return Boolean(t && !/^User \d{4}$/.test(t));
+    };
+    const effectiveName = (
+      [customerName, selectedAddress?.name, user.name].find(isRealName) ||
+      customerName ||
+      selectedAddress?.name ||
+      user.name ||
+      ''
+    ).trim();
     if (!effectiveName) {
       setError('Please complete your profile name before placing your order.');
       return;

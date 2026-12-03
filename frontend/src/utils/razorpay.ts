@@ -119,7 +119,7 @@ export async function launchRazorpayPayment(params: LaunchRazorpayParams): Promi
       key: orderData.keyId,
       amount: orderData.amount,
       currency: orderData.currency || 'INR',
-      name: 'eSakhi Artisans',
+      name: 'Quicky Artisans',
       description: `Payment for Order #${orderReference}`,
       image: '/images/esakhi-emblem.png',
       order_id: orderData.razorpayOrderId,
@@ -142,7 +142,7 @@ export async function launchRazorpayPayment(params: LaunchRazorpayParams): Promi
         email: customerEmail || '',
       },
       notes: {
-        eSakhiOrderId: orderId,
+        QuickyOrderId: orderId,
         orderReference,
       },
       theme: {

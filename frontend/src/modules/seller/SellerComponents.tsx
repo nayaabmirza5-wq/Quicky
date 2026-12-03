@@ -60,7 +60,7 @@ export function SellerProfileView({
     return (
       <section className="seller-panel">
         <Notice tone="error">
-          We couldn’t find an approved store profile. Contact eSakhi Damoh City Admin to resolve your seller account.
+          We couldn’t find an approved store profile. Contact Quicky Damoh City Admin to resolve your seller account.
         </Notice>
       </section>
     );

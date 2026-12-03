@@ -46,6 +46,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
   const [reportingIssueOrder, setReportingIssueOrder] = useState<Order | null>(null);
   const [showRemittanceModal, setShowRemittanceModal] = useState(false);
   const [showEmergencyModal, setShowEmergencyModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
   const [citySupportPhone, setCitySupportPhone] = useState('');
   const [completedStopIndexes, setCompletedStopIndexes] = useState<number[]>([]);
 
@@ -261,7 +262,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
       return;
     }
     if (!nextOnline && parseFloat(shiftMetrics.cashInHandRupees) > 0) {
-      setError(`🔒 Cannot Go Offline: You currently hold ₹${shiftMetrics.cashInHandRupees} in unremitted cash in hand. In accordance with municipal protocol, all cash must be deposited at the City Admin Hub (using your Handshake PIN) or remitted via UPI before ending your shift.`);
+      setError(`🔒 Cannot Go Offline: You currently hold ₹${shiftMetrics.cashInHandRupees} in unremitted cash in hand. Per Quicky Hub protocol, all cash must be deposited at the City Admin Hub (using your Handshake PIN) or remitted via UPI before ending your shift.`);
       setShowRemittanceModal(true);
       return;
     }
@@ -319,7 +320,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
       if (targetStatus === 'delivered') {
         setSuccessMsg(`✓ Order #${activeDelivery.orderReference} DELIVERED & payment settled successfully!`);
       } else if (targetStatus === 'return_delivered_to_seller') {
-        setSuccessMsg(`✓ Return #${activeDelivery.orderReference} delivered back to Artisan SHG! Queued for Super Admin refund.`);
+        setSuccessMsg(`✓ Return #${activeDelivery.orderReference} delivered back to Seller! Queued for Super Admin refund.`);
       } else {
         setSuccessMsg(`✓ Order updated to ${targetStatus.replaceAll('_', ' ').toUpperCase()}`);
       }
@@ -438,7 +439,15 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
               <QuickyLogo theme={theme} height={26} />
               <span className="dp-logo-sub">DELIVERY PARTNER</span>
             </div>
-            <div className="dp-partner-meta">
+            <div
+              className="dp-partner-meta"
+              onClick={() => setShowProfileModal(true)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setShowProfileModal(true); }}
+              style={{ cursor: 'pointer' }}
+              title="View your verified Delivery Partner profile (read-only)"
+            >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                 <strong style={{ fontSize: '0.92rem', letterSpacing: '-0.01em', color: 'var(--dp-header-text)' }}>
                   {profile?.name || user.name || 'Delivery Partner'}
@@ -889,7 +898,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                   No Active Deliveries Right Now
                 </h3>
                 <p style={{ fontSize: '0.84rem', color: 'var(--dp-text-muted)', maxWidth: '410px', margin: '0.45rem auto 1rem', lineHeight: 1.55 }}>
-                  You are currently <strong style={{ color: 'var(--dp-text)' }}>{isOnline ? 'ONLINE & READY FOR DISPATCH' : 'OFFLINE'}</strong> in {profile?.assignedCity || 'Damoh'}. When an artisan marks an order ready, it will instantly alert your phone.
+                  You are currently <strong style={{ color: 'var(--dp-text)' }}>{isOnline ? 'ONLINE & READY FOR DISPATCH' : 'OFFLINE'}</strong> in {profile?.assignedCity || 'Damoh'}. When a seller marks an order ready, it will instantly alert your phone.
                 </p>
                 <div className="dp-signed-in-pill">
                   Signed in as: <strong style={{ color: 'var(--dp-text)' }}>{profile?.name || user.name || 'Delivery Partner'}</strong> · <strong style={{ color: 'var(--dp-text)' }}>{user.phone || user.phoneE164 || profile?.phoneE164}</strong>
@@ -1163,8 +1172,84 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                   </div>
                 )}
 
-                {/* STAGE A: ROUTE TO ARTISAN SELLER(S) (MULTI-STOP PICKUP MANIFEST) */}
-                {isPickupStage && (
+                {/* MANDATORY CONSOLIDATED ORDER ACCEPTANCE GATE (One Parent Order = Bulk Accept All Sellers) */}
+                {activeDelivery.fulfilmentStatus === 'delivery_partner_assigned' && (
+                  <section
+                    style={{
+                      marginBottom: '1.25rem',
+                      padding: '1.15rem',
+                      borderRadius: '14px',
+                      background: 'var(--dp-surface-purple)',
+                      border: '2px solid #7c3aed',
+                      display: 'grid',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.88rem', color: 'var(--dp-surface-purple-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        ⚡ Mandatory Order Acceptance · {effectivePickupStops.length > 1 ? `${effectivePickupStops.length} Sellers → 1 Customer` : '1 Seller → 1 Customer'}
+                      </strong>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 800, background: '#5B3FD9', color: '#ffffff', padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
+                        {activeDelivery.items.reduce((sum, i) => sum + (i.quantity || 1), 0)} Total Items
+                      </span>
+                    </div>
+
+                    <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--dp-text-muted)', lineHeight: 1.45 }}>
+                      {effectivePickupStops.length > 1
+                        ? `This Parent Order (${activeDelivery.orderReference}) combines ${effectivePickupStops.length} participating shops for ${activeDelivery.customerName}. You must accept the complete consolidated order in bulk before starting pickups.`
+                        : `Accept assigned order ${activeDelivery.orderReference} for ${activeDelivery.customerName} to unlock shop pickup & navigation.`}
+                    </p>
+
+                    <div style={{ display: 'grid', gap: '0.45rem' }}>
+                      {effectivePickupStops.map((stop, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: '0.6rem 0.75rem',
+                            borderRadius: '10px',
+                            background: 'var(--dp-card)',
+                            border: '1px solid var(--dp-border)',
+                            fontSize: '0.8rem',
+                          }}
+                        >
+                          <div style={{ fontWeight: 800, color: 'var(--dp-text)' }}>
+                            Stop {idx + 1}: {stop.sellerName}
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--dp-text-muted)' }}>
+                            {stop.address}{stop.city ? `, ${stop.city}` : ''}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busyStatus}
+                      onClick={() => void executeStatusTransition('out_for_pickup')}
+                      style={{
+                        width: '100%',
+                        padding: '0.9rem 1rem',
+                        borderRadius: '12px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #5B3FD9 0%, #7C5CE6 100%)',
+                        color: '#ffffff',
+                        fontWeight: 900,
+                        fontSize: '0.92rem',
+                        cursor: busyStatus ? 'not-allowed' : 'pointer',
+                        boxShadow: '0 4px 14px rgba(91, 63, 217, 0.35)',
+                      }}
+                    >
+                      {busyStatus
+                        ? 'Accepting Order…'
+                        : effectivePickupStops.length > 1
+                          ? `✓ Accept Complete Order (All ${effectivePickupStops.length} Sellers in Bulk)`
+                          : '✓ Accept Assigned Order'}
+                    </button>
+                  </section>
+                )}
+
+                {/* STAGE A: ROUTE TO SELLER(S) (MULTI-STOP PICKUP MANIFEST — UNLOCKED AFTER ACCEPTANCE) */}
+                {isPickupStage && activeDelivery.fulfilmentStatus !== 'delivery_partner_assigned' && (
                   <div style={{ marginBottom: '1.25rem' }}>
                     {effectivePickupStops.length > 1 ? (
                       /* MULTI-SELLER PICKUP ROUTE */
@@ -1321,7 +1406,7 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                         </div>
 
                         <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--dp-text)', margin: '0.25rem 0' }}>
-                          {activeDelivery.sellerPickup?.sellerName || 'Maitri SHG Damoh'}
+                          {activeDelivery.sellerPickup?.sellerName || 'Quicky Seller'}
                         </h4>
                         <p style={{ fontSize: '0.86rem', color: 'var(--dp-text-muted)', margin: '0.2rem 0 0.85rem', lineHeight: 1.45 }}>
                           {activeDelivery.sellerPickup?.address}, {activeDelivery.sellerPickup?.city || 'Damoh'}
@@ -1624,10 +1709,10 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
                     ) : (
                       <>
                         <strong style={{ fontSize: '0.84rem', color: 'var(--dp-surface-green-text)', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: '0.4rem' }}>
-                          🏢 STEP 2 · HAND OVER RETURN TO ARTISAN SHG
+                          🏢 STEP 2 · HAND OVER RETURN TO SELLER
                         </strong>
                         <h4 style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--dp-text)', margin: '0.25rem 0' }}>
-                          Return to: {activeDelivery.sellerPickup?.sellerName || 'Maitri SHG'}
+                          Return to: {activeDelivery.sellerPickup?.sellerName || 'Quicky Seller'}
                         </h4>
                         <p style={{ fontSize: '0.86rem', color: 'var(--dp-text-muted)', margin: '0.2rem 0 0.85rem' }}>
                           {activeDelivery.sellerPickup?.address}, {activeDelivery.sellerPickup?.city}
@@ -1784,6 +1869,78 @@ export const DeliveryPartnerCockpit: React.FC<DeliveryPartnerCockpitProps> = ({
       <footer className="dp-footer">
         Fast {profile?.assignedCity || 'Damoh'} delivery · Doorstep inspection on delivery &amp; returns
       </footer>
+
+      {/* Read-Only Verified Rider Profile Modal (City Admin Controlled) */}
+      {showProfileModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Verified Delivery Partner Profile"
+          onClick={() => setShowProfileModal(false)}
+          className="dp-modal-backdrop"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="dp-modal-panel"
+            style={{ maxWidth: 520, maxHeight: '88vh', overflowY: 'auto', display: 'grid', gap: '0.85rem' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                {profile?.onboardingDetails?.selfieUrl ? (
+                  <img
+                    src={profile.onboardingDetails.selfieUrl}
+                    alt={profile?.name || 'Partner'}
+                    style={{ width: 52, height: 52, borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--dp-accent)', flexShrink: 0 }}
+                  />
+                ) : (
+                  <span style={{ width: 52, height: 52, borderRadius: '50%', background: 'var(--dp-accent-soft)', color: 'var(--dp-accent)', display: 'grid', placeItems: 'center', fontWeight: 900, fontSize: '1.15rem', flexShrink: 0 }}>
+                    {(profile?.name || user.name || 'D').slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <div>
+                  <strong style={{ fontSize: '1.05rem', color: 'var(--dp-text)', display: 'block' }}>
+                    {profile?.name || user.name || 'Delivery Partner'}
+                  </strong>
+                  <small style={{ color: 'var(--dp-text-muted)', fontSize: '0.74rem' }}>
+                    {profile?.assignedCity || 'Damoh'} Operations Hub · {profile?.onboardingDetails?.verificationStatus?.toUpperCase() || 'ACTIVE'}
+                  </small>
+                </div>
+              </div>
+              <button type="button" className="dp-btn-outline" style={{ minHeight: 30, padding: '0.2rem 0.55rem' }} onClick={() => setShowProfileModal(false)}>
+                ✕
+              </button>
+            </div>
+
+            <div style={{ padding: '0.65rem 0.85rem', borderRadius: 10, background: 'var(--dp-surface-blue)', border: '1px solid var(--dp-surface-blue-border)', color: 'var(--dp-surface-blue-text)', fontSize: '0.76rem', fontWeight: 600 }}>
+              🔒 Read-Only Profile: Only your City Admin can update personal, identity, vehicle, or bank details.
+            </div>
+
+            <div style={{ background: 'var(--dp-card-subtle)', border: '1px solid var(--dp-border)', borderRadius: 12, padding: '0.85rem', display: 'grid', gap: '0.55rem', fontSize: '0.8rem' }}>
+              <strong style={{ fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--dp-accent)' }}>Personal &amp; Contact</strong>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Name:</span> <strong>{profile?.name || user.name || '—'}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Mobile:</span> <strong>{profile?.phoneE164 || user.phoneE164 || user.phone || '—'}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Email:</span> <strong>{profile?.email || user.email || '—'}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>DOB / Gender:</span> <strong>{[profile?.onboardingDetails?.dateOfBirth, profile?.onboardingDetails?.gender].filter(Boolean).join(' · ') || '—'}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Address:</span> <strong>{[profile?.onboardingDetails?.residentialAddress, profile?.assignedCity, profile?.onboardingDetails?.state, profile?.onboardingDetails?.pincode].filter(Boolean).join(', ') || '—'}</strong></div>
+            </div>
+
+            <div style={{ background: 'var(--dp-card-subtle)', border: '1px solid var(--dp-border)', borderRadius: 12, padding: '0.85rem', display: 'grid', gap: '0.55rem', fontSize: '0.8rem' }}>
+              <strong style={{ fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--dp-accent)' }}>Identity &amp; Vehicle</strong>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Identity Doc:</span> <strong>{profile?.onboardingDetails?.identityDocType ? `${profile.onboardingDetails.identityDocType} (${profile.onboardingDetails.identityDocNumberMasked || 'Verified'})` : '—'}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Vehicle Type:</span> <strong>{profile?.onboardingDetails?.vehicleType || '—'}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>RC Number:</span> <strong>{profile?.onboardingDetails?.vehicleRcNumber || '—'}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Driving Licence:</span> <strong>{profile?.onboardingDetails?.dlNumber || '—'}{profile?.onboardingDetails?.dlExpiryDate ? ` (Valid till ${profile.onboardingDetails.dlExpiryDate})` : ''}</strong></div>
+            </div>
+
+            <div style={{ background: 'var(--dp-card-subtle)', border: '1px solid var(--dp-border)', borderRadius: 12, padding: '0.85rem', display: 'grid', gap: '0.55rem', fontSize: '0.8rem' }}>
+              <strong style={{ fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--dp-accent)' }}>Bank &amp; Emergency Contact</strong>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Bank:</span> <strong>{profile?.onboardingDetails?.bankDetails?.bankName || '—'} {profile?.onboardingDetails?.bankDetails?.accountNumberMasked ? `(${profile.onboardingDetails.bankDetails.accountNumberMasked})` : ''}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>IFSC:</span> <strong>{profile?.onboardingDetails?.bankDetails?.ifscCode || '—'}</strong></div>
+              <div><span style={{ color: 'var(--dp-text-muted)' }}>Emergency Contact:</span> <strong>{profile?.onboardingDetails?.emergencyContactName ? `${profile.onboardingDetails.emergencyContactName} (${profile.onboardingDetails.emergencyContactRel || 'Contact'}) · ${profile.onboardingDetails.emergencyContactPhone || ''}` : '—'}</strong></div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Hub Remittance & Handshake Modal (with Auto-Refreshing TOTP PIN) */}
       {showRemittanceModal && (

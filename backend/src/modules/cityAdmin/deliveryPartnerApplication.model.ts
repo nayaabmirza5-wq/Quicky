@@ -13,7 +13,7 @@ const deliveryPartnerApplicationSchema = new Schema(
     applicantNote: { type: String, trim: true, maxlength: 1000 },
     status: {
       type: String,
-      enum: ['pending', 'approved', 'rejected', 'needs_info', 'action_required'],
+      enum: ['draft', 'pending', 'approved', 'rejected', 'needs_info', 'action_required'],
       default: 'pending',
       required: true,
     },
@@ -21,25 +21,65 @@ const deliveryPartnerApplicationSchema = new Schema(
     flaggedFields: { type: [String], default: [] },
     reviewedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     reviewedAt: Date,
+    createdByAdminId: { type: Schema.Types.ObjectId, ref: 'User' },
 
-    // Rich Biodata & "No-DL" Dynamic Vehicle Attributes
+    // Personal Information
+    dateOfBirth: { type: String, trim: true, maxlength: 20 },
+    gender: { type: String, trim: true, maxlength: 30 },
+    email: { type: String, trim: true, lowercase: true, maxlength: 120 },
+    state: { type: String, trim: true, maxlength: 80 },
     selfieUrl: { type: String, trim: true },
     emergencyContactName: { type: String, trim: true, maxlength: 120 },
     emergencyContactRel: { type: String, trim: true, maxlength: 50 },
     emergencyContactPhone: { type: String, trim: true, maxlength: 16 },
     residentialAddress: { type: String, trim: true, maxlength: 300 },
     pincode: { type: String, trim: true, maxlength: 6 },
-    vehicleType: { type: String, enum: ['BICYCLE', 'MOTORCYCLE'], default: 'BICYCLE' },
+
+    // Identity Verification (masked/hashed — never store raw ID numbers in plaintext)
+    identityDocType: { type: String, trim: true, maxlength: 40 },
+    identityDocNumberMasked: { type: String, trim: true, maxlength: 32 },
+    identityDocNumberHash: { type: String, trim: true, maxlength: 64 },
+    addressProofType: { type: String, trim: true, maxlength: 40 },
+    addressProofUrl: { type: String, trim: true },
+
+    // Vehicle Information
+    vehicleType: { type: String, enum: ['BICYCLE', 'SCOOTER', 'MOTORCYCLE', 'E_RICKSHAW', 'OTHER'], default: 'BICYCLE' },
     maxDeliveryRadiusKm: { type: Number, default: 3.0 },
     dlNumber: { type: String, trim: true, maxlength: 30 },
     dlExpiryDate: Date,
     vehicleRcNumber: { type: String, trim: true, maxlength: 30 },
 
-    // Document URLs
+    // Document Uploads / References
     govIdUrl: { type: String, trim: true },
     dlFrontUrl: { type: String, trim: true },
     dlBackUrl: { type: String, trim: true },
+    vehicleRcUrl: { type: String, trim: true },
+    vehicleInsuranceUrl: { type: String, trim: true },
+    pollutionCertUrl: { type: String, trim: true },
     passbookDocUrl: { type: String, trim: true },
+
+    // Internal City Admin Verification
+    internalVerification: {
+      documentsChecked: { type: Boolean, default: false },
+      identityStatus: { type: String, enum: ['pending', 'verified', 'correction_required'], default: 'pending' },
+      vehicleStatus: { type: String, enum: ['pending', 'verified', 'correction_required'], default: 'pending' },
+      bankStatus: { type: String, enum: ['pending', 'verified', 'correction_required'], default: 'pending' },
+      physicalInductionStatus: { type: String, enum: ['pending', 'completed'], default: 'pending' },
+      remarks: { type: String, trim: true, maxlength: 1000 },
+    },
+
+    statusHistory: {
+      type: [
+        {
+          status: { type: String, required: true },
+          actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+          actorName: { type: String, trim: true },
+          note: { type: String, trim: true, maxlength: 1000 },
+          changedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
 
     // Double-entry Banking & Payout Parameters
     bankDetails: {

@@ -89,16 +89,22 @@ export const CustomerReturnAndCancelPanel: React.FC<{
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const anySellerReady = (order.subOrders || []).some(
+    (sub) => sub.prepStatus === 'ready_for_pickup' || sub.prepStatus === 'picked_up',
+  );
   const canDirectCancel =
     ['placed', 'order_confirmed', 'accepted', 'preparing'].includes(order.fulfilmentStatus) &&
+    !anySellerReady &&
     !order.deliveryPartner?.userId;
-  const isInTransitBeforeDelivery = [
-    'ready_for_pickup',
-    'delivery_partner_assigned',
-    'out_for_pickup',
-    'picked_up',
-    'out_for_delivery',
-  ].includes(order.fulfilmentStatus);
+  const isInTransitBeforeDelivery =
+    anySellerReady ||
+    [
+      'ready_for_pickup',
+      'delivery_partner_assigned',
+      'out_for_pickup',
+      'picked_up',
+      'out_for_delivery',
+    ].includes(order.fulfilmentStatus);
   const isDelivered = order.fulfilmentStatus === 'delivered' || order.fulfilmentStatus === 'completed';
   const isReturnLifecycle = [
     'return_requested',

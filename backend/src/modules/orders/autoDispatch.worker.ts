@@ -7,9 +7,10 @@ import { logger } from '../../utils/logger.js';
 import { haversineDistanceKm } from './order.transitions.js';
 import { resolveOrderSellerPickup } from './order.controller.js';
 import { calculateRiderPickupRoute, isValidCoordinatePair } from './deliveryPricing.service.js';
+import { evaluateParentOrderReadiness } from './orderReadiness.js';
 
-const SLA_BREACH_THRESHOLD_MS = 25 * 60 * 1000; // 25 minutes
-const SLA_CRITICAL_AUTO_UNASSIGN_MS = 35 * 60 * 1000; // 35 minutes
+const PARTNER_REMINDER_MS = 5 * 60 * 1000; // 5 minutes acceptance reminder
+const CITY_ADMIN_ESCALATION_MS = 10 * 60 * 1000; // 10 minutes without acceptance -> notify City Admin (NO auto-reassignment)
 
 /**
  * Autonomous Smart Dispatch:
@@ -20,14 +21,10 @@ export async function autoAssignBestPartnerForOrder(order: any): Promise<boolean
   const isReturn =
     order.fulfilmentStatus === 'return_accepted' ||
     Boolean(order.returnRequest && (order.returnRequest.status === 'accepted' || order.returnRequest.status === 'requested'));
-  const isForward = [
-    'ready_for_pickup',
-    'delivery_failed',
-    'placed',
-    'order_confirmed',
-    'accepted',
-    'preparing',
-  ].includes(order.fulfilmentStatus);
+
+  // Strict Quicky Rule: Forward assignment ONLY when ALL participating Sellers are Ready for Pickup and no active Partner is already assigned
+  const readiness = evaluateParentOrderReadiness(order);
+  const isForward = !isReturn && readiness.isEligibleForPartnerAssignment;
 
   if (!isReturn && !isForward) return false;
 
@@ -176,61 +173,99 @@ export async function autoAssignBestPartnerForOrder(order: any): Promise<boolean
     assignedBy: assignedByActorId,
   };
 
-  order.deliveryPartner = partnerPayload;
-  order.deliveryStatus = 'ASSIGNED';
-
-  if (isReturn) {
-    order.fulfilmentStatus = 'return_partner_assigned';
-    if (!order.returnRequest) {
-      order.returnRequest = { status: 'partner_assigned' } as any;
-    } else {
-      order.returnRequest.status = 'partner_assigned';
-    }
-    order.returnRequest.reverseDeliveryPartner = partnerPayload;
-    order.statusHistory.push({
-      status: 'return_partner_assigned',
-      changedAt: assignedAt,
-      actorType: 'system',
-      note: `Autonomous Reverse Dispatch: Nearest available delivery partner ${chosenPartner.name} (${chosenPartner.phoneE164}) auto-assigned (${best.distanceKm.toFixed(1)} km away, load: ${best.currentLoad + 1}/4) for reverse pickup.`,
+  let updatedPickupStops = order.pickupStops;
+  if (
+    !isReturn &&
+    Array.isArray(order.pickupStops) &&
+    order.pickupStops.length > 1 &&
+    isValidCoordinatePair(partnerPayload.latitude, partnerPayload.longitude) &&
+    isValidCoordinatePair(order.address?.latitude, order.address?.longitude) &&
+    order.pickupStops.every((stop: any) => stop.pickedUp || isValidCoordinatePair(stop.latitude, stop.longitude))
+  ) {
+    const route = calculateRiderPickupRoute({
+      riderLocation: { latitude: partnerPayload.latitude, longitude: partnerPayload.longitude },
+      shops: order.pickupStops.map((stop: any) => ({
+        ...(typeof stop.toObject === 'function' ? stop.toObject() : stop),
+        sellerId: stop.sellerId ? String(stop.sellerId) : String(stop.stopIndex),
+      })),
+      customerLocation: { latitude: order.address.latitude, longitude: order.address.longitude },
     });
-  } else {
-    // Independently sequence multi-shop pickup stops from the assigned rider's current location -> nearest shops -> customer
-    if (
-      Array.isArray(order.pickupStops) &&
-      order.pickupStops.length > 1 &&
-      isValidCoordinatePair(partnerPayload.latitude, partnerPayload.longitude) &&
-      isValidCoordinatePair(order.address?.latitude, order.address?.longitude) &&
-      order.pickupStops.every((stop: any) => stop.pickedUp || isValidCoordinatePair(stop.latitude, stop.longitude))
-    ) {
-      const route = calculateRiderPickupRoute({
-        riderLocation: { latitude: partnerPayload.latitude, longitude: partnerPayload.longitude },
-        shops: order.pickupStops.map((stop: any) => ({
-          ...(typeof stop.toObject === 'function' ? stop.toObject() : stop),
-          sellerId: stop.sellerId ? String(stop.sellerId) : String(stop.stopIndex),
-        })),
-        customerLocation: { latitude: order.address.latitude, longitude: order.address.longitude },
-      });
-      const completedStops = order.pickupStops.filter((s: any) => s.pickedUp);
-      order.pickupStops = [
-        ...completedStops,
-        ...route.orderedStops.map((entry, idx) => ({
-          ...entry.stop,
-          stopIndex: completedStops.length + idx + 1,
-        })),
-      ];
-    }
-    order.fulfilmentStatus = 'delivery_partner_assigned';
-    order.statusHistory.push({
-      status: 'delivery_partner_assigned',
-      changedAt: assignedAt,
-      actorType: 'system',
-      note: `Autonomous Smart Dispatch: Assigned to nearest on-duty delivery partner ${chosenPartner.name} (${chosenPartner.phoneE164}) (${best.distanceKm.toFixed(1)} km away, load: ${best.currentLoad + 1}/4).`,
-    });
+    const completedStops = order.pickupStops.filter((s: any) => s.pickedUp);
+    updatedPickupStops = [
+      ...completedStops,
+      ...route.orderedStops.map((entry, idx) => ({
+        ...entry.stop,
+        stopIndex: completedStops.length + idx + 1,
+      })),
+    ];
   }
 
-  await order.save();
+  // Atomic assignment lock: prevents duplicate assignments under concurrent Seller readiness updates
+  const atomicFilter: Record<string, unknown> = isReturn
+    ? {
+        _id: order._id,
+        fulfilmentStatus: 'return_accepted',
+        $or: [
+          { 'returnRequest.reverseDeliveryPartner.userId': { $exists: false } },
+          { 'returnRequest.reverseDeliveryPartner.userId': null },
+        ],
+      }
+    : {
+        _id: order._id,
+        fulfilmentMethod: 'delivery',
+        fulfilmentStatus: { $in: ['ready_for_pickup', 'delivery_failed'] },
+        'subOrders.prepStatus': { $nin: ['placed', 'confirmed', 'preparing', 'cancelled'] },
+        $or: [
+          { deliveryPartner: { $exists: false } },
+          { deliveryPartner: null },
+          { 'deliveryPartner.userId': { $exists: false } },
+          { 'deliveryPartner.userId': null },
+          { fulfilmentStatus: 'delivery_failed' },
+        ],
+      };
+
+  const atomicUpdate: Record<string, unknown> = isReturn
+    ? {
+        $set: {
+          deliveryPartner: partnerPayload,
+          deliveryStatus: 'ASSIGNED',
+          fulfilmentStatus: 'return_partner_assigned',
+          'returnRequest.status': 'partner_assigned',
+          'returnRequest.reverseDeliveryPartner': partnerPayload,
+        },
+        $push: {
+          statusHistory: {
+            status: 'return_partner_assigned',
+            changedAt: assignedAt,
+            actorType: 'system',
+            note: `Autonomous Reverse Dispatch: Nearest available delivery partner ${chosenPartner.name} (${chosenPartner.phoneE164}) auto-assigned (${best.distanceKm.toFixed(1)} km away, load: ${best.currentLoad + 1}/4) for reverse pickup.`,
+          },
+        },
+      }
+    : {
+        $set: {
+          deliveryPartner: partnerPayload,
+          deliveryStatus: 'ASSIGNED',
+          fulfilmentStatus: 'delivery_partner_assigned',
+          ...(updatedPickupStops ? { pickupStops: updatedPickupStops } : {}),
+        },
+        $push: {
+          statusHistory: {
+            status: 'delivery_partner_assigned',
+            changedAt: assignedAt,
+            actorType: 'system',
+            note: `Autonomous Smart Dispatch: Single Delivery Partner ${chosenPartner.name} (${chosenPartner.phoneE164}) assigned for all ${readiness.totalSellers} participating seller(s) (${best.distanceKm.toFixed(1)} km away, load: ${best.currentLoad + 1}/4).`,
+          },
+        },
+      };
+
+  const lockedOrder = await Order.findOneAndUpdate(atomicFilter, atomicUpdate, { new: true });
+  if (!lockedOrder) {
+    // Another concurrent call already assigned a partner or a seller is not ready
+    return false;
+  }
   logger.info(
-    `AutoDispatch: Successfully assigned order #${order.orderReference} (${isReturn ? 'Reverse' : 'Forward'}) to ${chosenPartner.name} (${chosenPartner.phoneE164})`,
+    `AutoDispatch: Atomically assigned order #${order.orderReference} (${isReturn ? 'Reverse' : 'Forward'}) to ${chosenPartner.name} (${chosenPartner.phoneE164})`,
   );
 
   try {
@@ -274,6 +309,7 @@ export async function autoDispatchPendingOrders(): Promise<number> {
       {
         fulfilmentMethod: 'delivery',
         fulfilmentStatus: { $in: ['ready_for_pickup', 'delivery_failed'] },
+        'subOrders.prepStatus': { $nin: ['placed', 'confirmed', 'preparing', 'cancelled'] },
         $or: [
           { deliveryPartner: { $exists: false } },
           { deliveryPartner: null },
@@ -312,73 +348,70 @@ export async function autoDispatchPendingOrders(): Promise<number> {
 }
 
 export async function monitorSlaAndAutoEscalate(): Promise<number> {
-  const activeOrders = await Order.find({
+  const pendingAcceptanceOrders = await Order.find({
     fulfilmentMethod: 'delivery',
-    fulfilmentStatus: { $in: ['delivery_partner_assigned', 'out_for_pickup', 'picked_up', 'out_for_delivery'] },
+    fulfilmentStatus: 'delivery_partner_assigned',
     'deliveryPartner.assignedAt': { $exists: true },
   });
 
-  if (!activeOrders.length) return 0;
+  if (!pendingAcceptanceOrders.length) return 0;
 
   const now = Date.now();
   let escalatedCount = 0;
 
-  for (const order of activeOrders) {
+  for (const order of pendingAcceptanceOrders) {
     const orderDoc = order as any;
     const assignedTime = orderDoc.deliveryPartner?.assignedAt
       ? new Date(orderDoc.deliveryPartner.assignedAt).getTime()
       : new Date(orderDoc.createdAt).getTime();
 
     const elapsed = now - assignedTime;
+    const partnerName = orderDoc.deliveryPartner?.name || 'Delivery Partner';
 
-    if (elapsed > SLA_CRITICAL_AUTO_UNASSIGN_MS) {
-      const formerPartnerId = orderDoc.deliveryPartner?.userId;
-      const formerPartnerName = orderDoc.deliveryPartner?.name || 'Rider';
-
-      // Zero-Penalty Policy: No fines levied against delivery partners. Simply unassign & re-dispatch.
-      orderDoc.deliveryPartner = null;
-      orderDoc.deliveryStatus = 'UNASSIGNED';
-      orderDoc.fulfilmentStatus = 'ready_for_pickup';
-      orderDoc.statusHistory.push({
-        status: 'ready_for_pickup',
-        changedAt: new Date(),
-        actorType: 'system',
-        note: `Automated SLA Failover: Partner ${formerPartnerName} was inactive >35 min. Order auto-unassigned and returned to dispatch queue.`,
-      });
-
-      await orderDoc.save();
-      escalatedCount += 1;
-
-      await AuditLog.create([
-        {
-          actorType: 'system',
-          action: 'order.sla_auto_unassigned',
-          resourceType: 'order',
-          resourceId: String(orderDoc._id),
-          metadata: {
-            orderReference: orderDoc.orderReference,
-            unassignedPartnerId: formerPartnerId ? String(formerPartnerId) : null,
-            elapsedMinutes: Math.round(elapsed / 60000),
-          },
-        },
-      ]).catch(() => null);
-    } else if (elapsed > SLA_BREACH_THRESHOLD_MS) {
-      const hasWarning = orderDoc.statusHistory?.some((h: any) => h.note?.includes('SLA_BREACH_WARNING'));
-      if (!hasWarning) {
+    // At 10 minutes without acceptance: notify City Admin for manual reassignment (DO NOT auto-reassign)
+    if (elapsed >= CITY_ADMIN_ESCALATION_MS) {
+      const alreadyEscalated = orderDoc.statusHistory?.some((h: any) =>
+        h.note?.includes('CITY_ADMIN_ESCALATION_10M'),
+      );
+      if (!alreadyEscalated) {
         orderDoc.statusHistory.push({
-          status: orderDoc.fulfilmentStatus,
+          status: 'delivery_partner_assigned',
           changedAt: new Date(),
           actorType: 'system',
-          note: `SLA_BREACH_WARNING: In-transit duration has exceeded 25 minutes. Automated monitoring active.`,
+          note: `CITY_ADMIN_ESCALATION_10M: Delivery Partner ${partnerName} has not accepted within 10 minutes. City Admin notified for manual reassignment (auto-reassignment disabled).`,
+        });
+        await orderDoc.save().catch(() => null);
+        escalatedCount += 1;
+
+        await AuditLog.create([
+          {
+            actorType: 'system',
+            action: 'order.partner_acceptance_timeout_city_admin_notified',
+            resourceType: 'order',
+            resourceId: String(orderDoc._id),
+            metadata: {
+              orderReference: orderDoc.orderReference,
+              partnerId: orderDoc.deliveryPartner?.userId ? String(orderDoc.deliveryPartner.userId) : null,
+              elapsedMinutes: Math.round(elapsed / 60000),
+            },
+          },
+        ]).catch(() => null);
+      }
+    } else if (elapsed >= PARTNER_REMINDER_MS) {
+      // At 5 minutes without acceptance: send Partner reminder
+      const alreadyReminded = orderDoc.statusHistory?.some((h: any) =>
+        h.note?.includes('PARTNER_ACCEPTANCE_REMINDER_5M'),
+      );
+      if (!alreadyReminded) {
+        orderDoc.statusHistory.push({
+          status: 'delivery_partner_assigned',
+          changedAt: new Date(),
+          actorType: 'system',
+          note: `PARTNER_ACCEPTANCE_REMINDER_5M: Sent 5-minute acceptance reminder to Delivery Partner ${partnerName}.`,
         });
         await orderDoc.save().catch(() => null);
       }
     }
-  }
-
-  if (escalatedCount > 0) {
-    logger.warn(`SLA Monitoring: Auto-unassigned ${escalatedCount} unresponsive deliveries for immediate re-dispatch.`);
-    await autoDispatchPendingOrders().catch(() => null);
   }
 
   return escalatedCount;

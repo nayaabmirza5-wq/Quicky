@@ -42,7 +42,7 @@ async function start(): Promise<void> {
       });
     });
   }, 15_000);
-  server.listen(env.PORT, () => logger.info('eSakhi API listening', { port: env.PORT }));
+  server.listen(env.PORT, () => logger.info('Quicky API listening', { port: env.PORT }));
 }
 
 async function shutdown(signal: string): Promise<void> {

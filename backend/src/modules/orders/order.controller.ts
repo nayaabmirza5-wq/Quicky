@@ -14,6 +14,7 @@ import { Settings } from '../settings/settings.model.js';
 import { SellerApplication } from '../seller/sellerApplication.model.js';
 import { Seller } from '../../models/Seller.js';
 import { Order, DELIVERY_EXCEPTION_REASON_CODES, RIDER_REQUESTED_ACTIONS } from './order.model.js';
+import { evaluateParentOrderReadiness } from './orderReadiness.js';
 import { PenaltyLedger } from './penaltyLedger.model.js';
 import {
   cancellationRequestSchema,
@@ -34,6 +35,7 @@ import {
   returnRequestInputSchema,
   reverseOrderPartnerStatusSchema,
 } from './order.schemas.js';
+import { DeliveryPartnerApplication } from '../cityAdmin/deliveryPartnerApplication.model.js';
 import { createOrder, resolveOrderPartnerPayoutPaise } from './order.service.js';
 import { calculateRiderPickupRoute, isValidCoordinatePair } from './deliveryPricing.service.js';
 import { enqueueOrderStatusNotification } from '../notifications/orderNotification.service.js';
@@ -345,11 +347,16 @@ export const cancelOrderDirect: RequestHandler = async (req, res) => {
       const order = await Order.findOne({ _id: id, customerId }).session(session);
       if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found.');
 
-      if (!canCustomerDirectCancel(order.fulfilmentStatus) || Boolean(order.deliveryPartner?.userId)) {
+      const anySellerReady = (order.subOrders || []).some(
+        (sub) => sub.prepStatus === 'ready_for_pickup' || sub.prepStatus === 'picked_up',
+      );
+      if (!canCustomerDirectCancel(order.fulfilmentStatus) || anySellerReady || Boolean(order.deliveryPartner?.userId)) {
         throw new AppError(
           409,
           'DIRECT_CANCEL_NOT_ALLOWED',
-          'Direct cancellation is only allowed before the seller marks the order Ready for Pickup and before a partner is assigned.',
+          anySellerReady
+            ? 'Cancellation window is closed because at least one seller has already marked their items Ready for Pickup.'
+            : 'Direct cancellation is only allowed before any seller marks the order Ready for Pickup and before a partner is assigned.',
         );
       }
 
@@ -538,6 +545,7 @@ export const requestOrderCancellation: RequestHandler = async (req, res) => {
       _id: id,
       customerId: authenticatedUserId(req),
       fulfilmentStatus: { $in: ['placed', 'order_confirmed', 'accepted'] },
+      'subOrders.prepStatus': { $nin: ['ready_for_pickup', 'picked_up'] },
       'cancellationRequest.requestedAt': { $exists: false },
     },
     {
@@ -684,7 +692,15 @@ export const assignDeliveryPartner: RequestHandler = async (req, res) => {
   const actorId = authenticatedUserId(req);
   const order = await Order.findOne({ _id: id, fulfilmentMethod: 'delivery', fulfilmentStatus: { $in: ['ready_for_pickup', 'delivery_partner_assigned', 'out_for_pickup', 'delivery_failed'] } });
   if (!order || !canAssignDeliveryPartner(order.fulfilmentStatus, Boolean(order.deliveryPartner))) {
-    throw new AppError(409, 'DELIVERY_PARTNER_NOT_ALLOWED', 'A delivery partner can only be assigned to an unassigned delivery order being prepared or delivered, or reassigned after a failed delivery attempt.');
+    throw new AppError(409, 'DELIVERY_PARTNER_NOT_ALLOWED', 'A delivery partner can only be assigned to an unassigned delivery order once all sellers are Ready for Pickup, or reassigned after a failed delivery attempt.');
+  }
+  const readiness = evaluateParentOrderReadiness(order as any);
+  if (!readiness.allSellersReady) {
+    throw new AppError(
+      409,
+      'SELLERS_NOT_ALL_READY',
+      `Cannot assign a Delivery Partner yet: only ${readiness.readySellers} of ${readiness.totalSellers} sellers are Ready for Pickup.`,
+    );
   }
 
   if (!input.partnerId && (!input.name || !input.phone)) {
@@ -781,8 +797,15 @@ export const bulkAssignDeliveryPartner: RequestHandler = async (req, res) => {
         fulfilmentMethod: 'delivery',
         fulfilmentStatus: { $in: ['ready_for_pickup', 'delivery_partner_assigned', 'out_for_pickup', 'delivery_failed'] },
       }).session(session);
-      if (orders.length !== input.orderIds.length || orders.some((order) => !canAssignDeliveryPartner(order.fulfilmentStatus, Boolean(order.deliveryPartner)))) {
-        throw new AppError(409, 'DELIVERY_PARTNER_NOT_ALLOWED', 'One or more selected orders are ineligible: assigned orders can only be reassigned after a failed delivery attempt.');
+      if (
+        orders.length !== input.orderIds.length ||
+        orders.some(
+          (order) =>
+            !canAssignDeliveryPartner(order.fulfilmentStatus, Boolean(order.deliveryPartner)) ||
+            !evaluateParentOrderReadiness(order as any).allSellersReady,
+        )
+      ) {
+        throw new AppError(409, 'DELIVERY_PARTNER_NOT_ALLOWED', 'One or more selected orders are ineligible: all participating sellers must be Ready for Pickup before Delivery Partner assignment.');
       }
 
       const assigned = [];
@@ -896,18 +919,25 @@ export const getPartnerProfile: RequestHandler = async (req, res) => {
         ? 'available'
         : (partner.availabilityStatus ?? 'available');
 
-  const unremittedOrders = await Order.find({
-    ...partnerFilter,
-    fulfilmentStatus: { $in: ['delivered', 'completed'] },
-    $or: [{ paymentMethod: 'cash' }, { 'doorstepPayment.mode': 'cash' }],
-    'doorstepPayment.remittedToCityAdmin': { $ne: true },
-  }).select('totalPaise').lean();
+  const [unremittedOrders, onboardingApp] = await Promise.all([
+    Order.find({
+      ...partnerFilter,
+      fulfilmentStatus: { $in: ['delivered', 'completed'] },
+      $or: [{ paymentMethod: 'cash' }, { 'doorstepPayment.mode': 'cash' }],
+      'doorstepPayment.remittedToCityAdmin': { $ne: true },
+    }).select('totalPaise').lean(),
+    DeliveryPartnerApplication.findOne({ phoneE164: partner.phoneE164 })
+      .select('-identityDocNumberHash -bankDetails.accountNumberHash')
+      .sort({ updatedAt: -1, createdAt: -1 })
+      .lean(),
+  ]);
   const unremittedCashPaise = unremittedOrders.reduce((acc, curr) => acc + (curr.totalPaise || 0), 0);
 
   sendData(res, {
     _id: String(partner._id),
-    name: partner.name || 'Delivery Partner',
+    name: partner.name || onboardingApp?.name || 'Delivery Partner',
     phoneE164: partner.phoneE164,
+    email: (partner as any).email || onboardingApp?.email || '',
     assignedCity: partner.assignedCity || 'Damoh',
     serviceableLocalities: partner.serviceableLocalities ?? [],
     isOnline,
@@ -925,6 +955,34 @@ export const getPartnerProfile: RequestHandler = async (req, res) => {
       longitude: partner.currentLocation?.longitude ?? 79.445,
       updatedAt: partner.currentLocation?.updatedAt ?? new Date(),
     },
+    onboardingDetails: onboardingApp
+      ? {
+          verificationStatus: onboardingApp.status,
+          dateOfBirth: onboardingApp.dateOfBirth || '',
+          gender: onboardingApp.gender || '',
+          selfieUrl: onboardingApp.selfieUrl || '',
+          residentialAddress: onboardingApp.residentialAddress || '',
+          state: onboardingApp.state || 'Madhya Pradesh',
+          pincode: onboardingApp.pincode || '',
+          identityDocType: onboardingApp.identityDocType || '',
+          identityDocNumberMasked: onboardingApp.identityDocNumberMasked || '',
+          addressProofType: onboardingApp.addressProofType || '',
+          vehicleType: onboardingApp.vehicleType || 'MOTORCYCLE',
+          vehicleRcNumber: onboardingApp.vehicleRcNumber || '',
+          dlNumber: onboardingApp.dlNumber || '',
+          dlExpiryDate: onboardingApp.dlExpiryDate ? new Date(onboardingApp.dlExpiryDate).toISOString().slice(0, 10) : '',
+          bankDetails: {
+            accountHolderName: onboardingApp.bankDetails?.accountHolderName || '',
+            bankName: onboardingApp.bankDetails?.bankName || '',
+            accountNumberMasked: onboardingApp.bankDetails?.accountNumberMasked || '',
+            ifscCode: onboardingApp.bankDetails?.ifscCode || '',
+            isVerified: Boolean(onboardingApp.bankDetails?.isVerified),
+          },
+          emergencyContactName: onboardingApp.emergencyContactName || '',
+          emergencyContactRel: onboardingApp.emergencyContactRel || '',
+          emergencyContactPhone: onboardingApp.emergencyContactPhone || '',
+        }
+      : null,
   });
 };
 
@@ -1125,7 +1183,7 @@ export const listPartnerDeliveryHistory: RequestHandler = async (req, res) => {
 
 export const updatePartnerOrderStatus: RequestHandler = async (req, res) => {
   const { id } = orderIdParamsSchema.parse(req.params);
-  const { status, note, paymentCollected, reasonCode, reasonNotes, proofImageUrl, riderRequestedAction, deliveryOtp, paymentMode, upiUtr } = z.object({
+  const { status, note, paymentCollected, reasonCode, reasonNotes, proofImageUrl, riderRequestedAction, deliveryOtp, paymentMode, upiUtr, pickupStopIndex } = z.object({
     status: z.enum([
       'out_for_pickup',
       'picked_up',
@@ -1144,6 +1202,7 @@ export const updatePartnerOrderStatus: RequestHandler = async (req, res) => {
     deliveryOtp: z.string().trim().max(6).optional(),
     paymentMode: z.enum(['cash', 'upi_qr', 'prepaid_online']).optional(),
     upiUtr: z.string().trim().max(30).optional(),
+    pickupStopIndex: z.coerce.number().int().min(1).optional(),
   }).strict().parse(req.body);
   const partnerId = authenticatedUserId(req);
   const partnerUser = (req as any).user;
@@ -1224,6 +1283,50 @@ export const updatePartnerOrderStatus: RequestHandler = async (req, res) => {
 
       let nextFulfilmentStatusVal: string = status;
       const returnSubUpdates: Record<string, unknown> = {};
+      // Multi-shop pickup tracking: record per-seller pickup and only complete pickup / allow out_for_delivery after all stops are collected
+      if (status === 'picked_up' && Array.isArray(order.pickupStops) && order.pickupStops.length > 0) {
+        const nowPicked = new Date();
+        const updatedStops = order.pickupStops.map((stop: any, idx: number) => {
+          const obj = typeof stop.toObject === 'function' ? stop.toObject() : { ...stop };
+          if (pickupStopIndex !== undefined) {
+            if (obj.stopIndex === pickupStopIndex || idx + 1 === pickupStopIndex) {
+              return { ...obj, pickedUp: true, pickedUpAt: nowPicked };
+            }
+            return obj;
+          }
+          return { ...obj, pickedUp: true, pickedUpAt: obj.pickedUpAt || nowPicked };
+        });
+        returnSubUpdates.pickupStops = updatedStops;
+
+        if (Array.isArray(order.subOrders) && order.subOrders.length > 0) {
+          const pickedSellerIds = new Set(
+            updatedStops.filter((s: any) => s.pickedUp && s.sellerId).map((s: any) => String(s.sellerId)),
+          );
+          returnSubUpdates.subOrders = order.subOrders.map((sub: any) => {
+            const obj = typeof sub.toObject === 'function' ? sub.toObject() : { ...sub };
+            if (pickupStopIndex === undefined || pickedSellerIds.has(String(obj.sellerId))) {
+              return { ...obj, prepStatus: 'picked_up', pickedUpAt: obj.pickedUpAt || nowPicked };
+            }
+            return obj;
+          });
+        }
+
+        const allStopsPicked = updatedStops.every((s: any) => Boolean(s.pickedUp));
+        if (!allStopsPicked) {
+          // Keep Parent Order in out_for_pickup until ALL participating Seller stops are collected
+          nextFulfilmentStatusVal = 'out_for_pickup';
+        }
+      } else if (status === 'out_for_delivery' && Array.isArray(order.pickupStops) && order.pickupStops.length > 1) {
+        const uncollectedCount = order.pickupStops.filter((s: any) => !s.pickedUp).length;
+        if (uncollectedCount > 0 && priorStatus !== 'picked_up') {
+          throw new AppError(
+            409,
+            'PENDING_SELLER_PICKUPS',
+            `Cannot start Out for Delivery: ${uncollectedCount} seller pickup stop(s) are still uncollected.`,
+          );
+        }
+      }
+
       if (status === 'return_picked_up' && order.returnRequest) {
         returnSubUpdates['returnRequest.status'] = 'picked_up';
         returnSubUpdates['returnRequest.reverseDeliveryPartner.pickedUpAt'] = new Date();

@@ -35,13 +35,16 @@ function resolveFeature(feature: PhotonFeature): ResolvedAddress | null {
   if (typeof longitude !== 'number' || typeof latitude !== 'number'
       || longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) return null;
 
-  const houseNumber = getString(properties, 'housenumber');
-  const street = getString(properties, 'street', 'road');
-  const area = getString(properties, 'suburb', 'neighbourhood', 'quarter', 'locality');
+  const placeName = getString(properties, 'name');
   const villageOrCity = getString(properties, 'city', 'town', 'village');
   const district = getString(properties, 'district', 'county');
   const state = getString(properties, 'state');
   const postalCode = getString(properties, 'postcode');
+  const street = getString(properties, 'street', 'road');
+  const area = getString(properties, 'suburb', 'neighbourhood', 'quarter', 'locality')
+    || (placeName && placeName !== villageOrCity && placeName !== district ? placeName : undefined);
+  const houseNumber = getString(properties, 'housenumber')
+    || (placeName && placeName !== area && placeName !== villageOrCity && placeName !== district ? placeName : undefined);
   const formattedAddress = [
     houseNumber,
     street,
@@ -70,7 +73,7 @@ async function requestPhoton(path: string): Promise<PhotonFeature[]> {
   const url = new URL(path, env.GEOCODER_BASE_URL);
   try {
     const response = await fetch(url, {
-      headers: { Accept: 'application/json', 'User-Agent': 'eSakhi/1.0 address lookup' },
+      headers: { Accept: 'application/json', 'User-Agent': 'Quicky/1.0 address lookup' },
       signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) {

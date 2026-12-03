@@ -457,7 +457,7 @@ export function SellerProfileManagementView({
                     className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 cursor-not-allowed"
                   />
                 </div>
-                <p className="text-[10px] text-emerald-600 font-bold mt-1">✓ OTP Authenticated on eSakhi</p>
+                <p className="text-[10px] text-emerald-600 font-bold mt-1">✓ OTP Authenticated on Quicky</p>
               </div>
 
               <div>
@@ -597,7 +597,7 @@ export function SellerProfileManagementView({
                   <div>
                     <strong className="text-xs text-slate-900 block font-bold">Non-GST / Enrolment ID</strong>
                     <span className="text-[11px] text-slate-500 leading-relaxed block mt-0.5">
-                      Intra-state e-commerce exemption under Section 24 CGST Act. 0% GST on bills. eSakhi files GSTR-8 TCS & 194-O TDS.
+                      Intra-state e-commerce exemption under Section 24 CGST Act. 0% GST on bills. Quicky files GSTR-8 TCS & 194-O TDS.
                     </span>
                   </div>
                 </label>

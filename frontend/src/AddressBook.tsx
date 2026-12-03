@@ -206,29 +206,48 @@ function AddressForm({
       async ({ coords }) => {
         try {
           const suggestion = await api.reverseAddress(coords.latitude, coords.longitude);
+          const detectedCity = suggestion.villageOrCity || suggestion.district || 'Damoh';
+          const detectedStreetArea = [suggestion.street, suggestion.area]
+            .filter((part, idx, arr) => Boolean(part) && arr.indexOf(part) === idx)
+            .join(', ') || detectedCity;
+          const detectedHouse = suggestion.houseNumber || `Near ${detectedStreetArea}`;
+
           setValues((prev) => ({
             ...prev,
             latitude: coords.latitude,
             longitude: coords.longitude,
             locationAccuracyMeters: coords.accuracy,
             postalCode: suggestion.postalCode || prev.postalCode || '470661',
-            city: suggestion.villageOrCity || suggestion.district || 'Damoh',
-            villageOrCity: suggestion.villageOrCity || suggestion.district || 'Damoh',
-            district: suggestion.district || 'Damoh',
+            city: detectedCity,
+            villageOrCity: detectedCity,
+            district: suggestion.district || detectedCity,
             state: suggestion.state || 'Madhya Pradesh',
-            area: suggestion.area || prev.area,
-            street: suggestion.street || prev.street,
-            houseNumber: suggestion.houseNumber || prev.houseNumber,
+            area: detectedStreetArea,
+            street: suggestion.street || detectedStreetArea,
+            locality: detectedStreetArea,
+            houseNumber: prev.houseNumber.trim() || detectedHouse,
+            landmark: prev.landmark.trim() || (suggestion.area && suggestion.area !== detectedCity ? `Near ${suggestion.area}` : prev.landmark),
             formattedAddress: suggestion.formattedAddress,
           }));
-          setGpsMessage(`Doorstep location detected (${suggestion.area || suggestion.villageOrCity || 'Damoh'})`);
+          setFieldErrors({});
+          setGpsMessage(`Doorstep location detected (${detectedStreetArea}, ${detectedCity}) — review or edit house no. if needed.`);
         } catch {
           setValues((prev) => ({
             ...prev,
             latitude: coords.latitude,
             longitude: coords.longitude,
+            postalCode: prev.postalCode || '470661',
+            city: prev.city || 'Damoh',
+            villageOrCity: prev.villageOrCity || 'Damoh',
+            district: prev.district || 'Damoh',
+            state: prev.state || 'Madhya Pradesh',
+            area: prev.area || 'Damoh',
+            street: prev.street || 'Damoh',
+            locality: prev.locality || 'Damoh',
+            houseNumber: prev.houseNumber.trim() || 'Near Pinned GPS Location',
           }));
-          setGpsMessage('Coordinates pinned. Please verify your house and street details.');
+          setFieldErrors({});
+          setGpsMessage('GPS coordinates pinned and mandatory fields pre-filled. Please verify your house and street details.');
         } finally {
           setLocating(false);
         }

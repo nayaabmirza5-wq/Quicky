@@ -399,7 +399,7 @@ export const MeeshoSlipModal: React.FC<MeeshoSlipModalProps> = ({
 
   // Scannable QR Code Payload (human-readable verified receipt when scanned with any phone camera / Google Lens)
   const qrVerificationPayload = [
-    `=== eSAKHI VERIFIED ${documentTitle} ===`,
+    `=== QUICKY VERIFIED ${documentTitle} ===`,
     `Invoice No: ${invoiceNo}`,
     `Order ID: ${ref}`,
     `Date: ${formattedDate}`,
@@ -661,7 +661,7 @@ export const MeeshoSlipModal: React.FC<MeeshoSlipModalProps> = ({
           {/* Left: Brand & Retail Barcode */}
           <div style={{ textAlign: 'left' }}>
             <div style={{ fontWeight: 900, fontSize: '14px', letterSpacing: '0.05em', marginBottom: '4px', fontFamily: 'Arial, sans-serif' }}>
-              eSAKHI RETAIL SLIP
+              QUICKY RETAIL SLIP
             </div>
             <SvgBarcode
               value={ref}
@@ -950,7 +950,7 @@ export const MeeshoSlipModal: React.FC<MeeshoSlipModalProps> = ({
           <div style={{ fontWeight: 800 }}>Statutory Declaration:</div>
           <div style={{ fontStyle: 'italic', marginTop: '2px', lineHeight: 1.45 }}>
             {isGstRegistered
-              ? '“Certified that the particulars given above are true and correct, and the amount indicated represents the price actually charged. Goods supplied strictly within Madhya Pradesh (Intra-State). eSakhi Marketplace Technologies Pvt. Ltd. collects and deposits GST TCS under Section 52 via monthly GSTR-8 into the seller’s GST Cash Ledger.”'
+              ? '“Certified that the particulars given above are true and correct, and the amount indicated represents the price actually charged. Goods supplied strictly within Madhya Pradesh (Intra-State). Quicky Marketplace Technologies Pvt. Ltd. collects and deposits GST TCS under Section 52 via monthly GSTR-8 into the seller’s GST Cash Ledger.”'
               : '“Certified that the seller is exempt from GST registration under Notification No. 34/2023-CT and supplies goods strictly within Madhya Pradesh through an e-commerce operator. No GST has been charged on this Bill of Supply. Section 52 GST TCS does not apply.”'}
           </div>
         </div>
@@ -973,7 +973,7 @@ export const MeeshoSlipModal: React.FC<MeeshoSlipModalProps> = ({
           <div>
             <SvgBarcode value={invoiceNo} height={30} width={160} label={`*${invoiceNo}*`} />
             <div style={{ fontSize: '9.5px', marginTop: '3px' }}>
-              Customer Support: +91 76270-49855 | support@esakhi.in
+              Customer Support: +91 76270-49855 | support@quicky.in
             </div>
           </div>
 
@@ -988,6 +988,11 @@ export const MeeshoSlipModal: React.FC<MeeshoSlipModalProps> = ({
 
       {/* Responsive & Print-specific CSS */}
       <style>{`
+        #meesho-printable-sheet th,
+        #meesho-printable-sheet td {
+          color: #000000 !important;
+          background: transparent !important;
+        }
         @media screen and (max-width: 680px) {
           .meesho-sheet {
             padding: 14px 10px !important;

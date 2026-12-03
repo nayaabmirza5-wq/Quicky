@@ -767,7 +767,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
         totalTcsInr,
       ];
     });
-    exportCsvFile(`eSakhi_GSTR8_TCS_and_Enrolment_Return_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    exportCsvFile(`Quicky_GSTR8_TCS_and_Enrolment_Return_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
   const handleExportForm26QCsv = () => {
@@ -804,7 +804,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
         isAbove5L ? 'Form 26Q / Form 16A (Sec 194-O)' : 'Exempt u/s 194-O Proviso',
       ];
     });
-    exportCsvFile(`eSakhi_Form26Q_Sec194O_TDS_Return_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    exportCsvFile(`Quicky_Form26Q_Sec194O_TDS_Return_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
   const loadSettlementData = async () => {
@@ -1623,7 +1623,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                       2. Section 52 GST TCS (0.5% · GSTR-8 Table 3)
                     </strong>
                     <span style={{ color: '#15803d' }}>
-                      For <strong>GSTIN-registered sellers</strong>, eSakhi deducts <strong>0.5% TCS</strong> (0.25% CGST + 0.25% SGST) on net taxable value and deposits it by the 10th of the following month via <strong>GSTR-8</strong>. Sellers claim 100% of this back in their <strong>GST Electronic Cash Ledger</strong>.
+                      For <strong>GSTIN-registered sellers</strong>, Quicky deducts <strong>0.5% TCS</strong> (0.25% CGST + 0.25% SGST) on net taxable value and deposits it by the 10th of the following month via <strong>GSTR-8</strong>. Sellers claim 100% of this back in their <strong>GST Electronic Cash Ledger</strong>.
                     </span>
                   </div>
                   <div style={{ padding: '14px', borderRadius: '12px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', fontSize: '12px', lineHeight: 1.5 }}>
@@ -1631,7 +1631,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                       3. Non-GST Enrolment ID Artisans (Notification 34/2023-CT)
                     </strong>
                     <span style={{ color: '#b45309' }}>
-                      SHGs and small artisans with a Government <strong>Enrolment ID</strong> (e.g. <code>ENR-MP-470661-0012</code>) issue a <strong>0% GST Bill of Supply</strong> and have <strong>₹0 GST TCS deducted</strong>. eSakhi reports their Enrolment ID and state-wise outward supply total to the Government in <strong>GSTR-8 Table 4B</strong>.
+                      SHGs and small artisans with a Government <strong>Enrolment ID</strong> (e.g. <code>ENR-MP-470661-0012</code>) issue a <strong>0% GST Bill of Supply</strong> and have <strong>₹0 GST TCS deducted</strong>. Quicky reports their Enrolment ID and state-wise outward supply total to the Government in <strong>GSTR-8 Table 4B</strong>.
                     </span>
                   </div>
                 </div>
@@ -1987,7 +1987,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                 >
                   {/* Dynamic QR Code for PhonePe/GPay/Paytm */}
                   {(() => {
-                    const upiString = `upi://pay?pa=${encodeURIComponent(payoutModalData.bankAccount.upiId!)}&pn=${encodeURIComponent(payoutModalData.name)}&am=${(payoutModalData.netLockedPayablePaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`eSakhi-${payoutModalData.city}`)}`;
+                    const upiString = `upi://pay?pa=${encodeURIComponent(payoutModalData.bankAccount.upiId!)}&pn=${encodeURIComponent(payoutModalData.name)}&am=${(payoutModalData.netLockedPayablePaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Quicky-${payoutModalData.city}`)}`;
                     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(upiString)}`;
                     return (
                       <div style={{ textAlign: 'center' }}>
@@ -2011,7 +2011,7 @@ export const SuperAdminAssistedPayoutDeskPage: React.FC<{ initialTab?: Beneficia
                       Scan the QR code directly from your mobile banking app, or click below to launch UPI intent directly with the locked amount:
                     </p>
                     <a
-                      href={`upi://pay?pa=${encodeURIComponent(payoutModalData.bankAccount.upiId)}&pn=${encodeURIComponent(payoutModalData.name)}&am=${(payoutModalData.netLockedPayablePaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`eSakhi-${payoutModalData.city}`)}`}
+                      href={`upi://pay?pa=${encodeURIComponent(payoutModalData.bankAccount.upiId)}&pn=${encodeURIComponent(payoutModalData.name)}&am=${(payoutModalData.netLockedPayablePaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Quicky-${payoutModalData.city}`)}`}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -2321,39 +2321,17 @@ export const CityAdminRaiseTicketModal: React.FC<{ isOpen: boolean; onClose: () 
   };
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(15, 23, 42, 0.65)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 9999,
-        padding: '20px',
-      }}
-    >
-      <div
-        style={{
-          backgroundColor: '#ffffff',
-          borderRadius: '16px',
-          maxWidth: '600px',
-          width: '100%',
-          maxHeight: '90vh',
-          overflowY: 'auto',
-          padding: '28px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-        }}
-      >
+    <div className="city-admin-modal-backdrop" style={{ zIndex: 9999 }}>
+      <div className="city-admin-modal-card" style={{ maxWidth: '600px', padding: '28px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
           <div>
-            <span style={{ fontSize: '12px', fontWeight: 700, color: '#4338ca', backgroundColor: '#eef2ff', padding: '3px 8px', borderRadius: '6px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ca-plum, #4338ca)', backgroundColor: 'var(--ca-plum-soft, #eef2ff)', padding: '3px 8px', borderRadius: '6px' }}>
               CITY ADMIN ESCALATION DESK
             </span>
-            <h2 style={{ fontSize: '19px', fontWeight: 800, margin: '6px 0 0 0', color: '#0f172a' }}>
+            <h2 style={{ fontSize: '19px', fontWeight: 800, margin: '6px 0 0 0', color: 'var(--ca-text, #0f172a)' }}>
               Raise Ticket / Dispute to Super Admin
             </h2>
-            <p style={{ fontSize: '13px', color: '#64748b', margin: '4px 0 0 0' }}>
+            <p style={{ fontSize: '13px', color: 'var(--ca-muted, #64748b)', margin: '4px 0 0 0' }}>
               Direct line to Super Admin for area disputes, seller complaints, delivery transit damages, or payout questions.
             </p>
           </div>
@@ -2363,7 +2341,7 @@ export const CityAdminRaiseTicketModal: React.FC<{ isOpen: boolean; onClose: () 
               background: 'transparent',
               border: 'none',
               fontSize: '20px',
-              color: '#64748b',
+              color: 'var(--ca-muted, #64748b)',
               cursor: 'pointer',
             }}
           >
@@ -2372,7 +2350,7 @@ export const CityAdminRaiseTicketModal: React.FC<{ isOpen: boolean; onClose: () 
         </div>
 
         {successTicket ? (
-          <div style={{ textAlign: 'center', padding: '30px 20px', backgroundColor: '#f0fdf4', borderRadius: '12px', color: '#166534' }}>
+          <div style={{ textAlign: 'center', padding: '30px 20px', backgroundColor: 'var(--ca-green-soft, #f0fdf4)', border: '1px solid var(--ca-green-border, #bbf7d0)', borderRadius: '12px', color: 'var(--ca-green-text, #166534)' }}>
             <div style={{ fontSize: '36px', marginBottom: '8px' }}>✓</div>
             <h3 style={{ fontSize: '17px', fontWeight: 800, margin: '0 0 6px 0' }}>Escalation Ticket Submitted!</h3>
             <p style={{ fontSize: '13px', margin: 0 }}>
@@ -2383,7 +2361,7 @@ export const CityAdminRaiseTicketModal: React.FC<{ isOpen: boolean; onClose: () 
           <form onSubmit={handleSubmit}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--ca-text-soft, #334155)', marginBottom: '6px' }}>
                   Issue Category *
                 </label>
                 <select
@@ -2398,7 +2376,7 @@ export const CityAdminRaiseTicketModal: React.FC<{ isOpen: boolean; onClose: () 
                     fontWeight: 600,
                   }}
                 >
-                  <option value="seller_dispute">Artisan Seller Dispute</option>
+                  <option value="seller_dispute">Seller Dispute</option>
                   <option value="delivery_dispute">Delivery Partner Dispute</option>
                   <option value="customer_claim">Customer Return Claim</option>
                   <option value="payout_query">Payout / Salary Query</option>
@@ -2508,7 +2486,7 @@ export const CityAdminRaiseTicketModal: React.FC<{ isOpen: boolean; onClose: () 
                     fontSize: '13px',
                   }}
                 >
-                  <option value="seller">Seller / Artisan</option>
+                  <option value="seller">Seller / Shop</option>
                   <option value="delivery_partner">Delivery Partner</option>
                   <option value="customer">Customer</option>
                 </select>
@@ -2541,32 +2519,15 @@ export const CityAdminRaiseTicketModal: React.FC<{ isOpen: boolean; onClose: () 
               <button
                 type="button"
                 onClick={onClose}
-                style={{
-                  padding: '10px 18px',
-                  borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  backgroundColor: '#ffffff',
-                  color: '#475569',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                className="city-admin-secondary-button"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting || !subject.trim() || !description.trim()}
-                style={{
-                  padding: '10px 24px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  backgroundColor: '#4338ca',
-                  color: '#ffffff',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  cursor: submitting ? 'not-allowed' : 'pointer',
-                }}
+                className="city-admin-gradient-button"
+                style={{ opacity: submitting || !subject.trim() || !description.trim() ? 0.6 : 1 }}
               >
                 {submitting ? 'Submitting…' : 'Submit Ticket to Super Admin'}
               </button>

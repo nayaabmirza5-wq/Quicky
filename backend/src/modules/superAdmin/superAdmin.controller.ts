@@ -750,7 +750,7 @@ export const createSuperAdminCityAdmin: RequestHandler = async (req, res) => {
             ...(input.residentialAddress?.trim() ? { residentialAddress: input.residentialAddress.trim() } : {}),
             ...(input.aadhaarNumber?.trim() ? { aadhaarNumber: input.aadhaarNumber.trim() } : {}),
             compensationRate: input.compensationRate?.trim() || '5% commission on completed city orders',
-            payerText: input.payerText?.trim() || 'Super Admin / eSakhi Platform',
+            payerText: input.payerText?.trim() || 'Super Admin / Quicky Platform',
             bankAccount: {
               accountHolderName: input.bankAccount.accountHolderName.trim(),
               accountNumber: input.bankAccount.accountNumber.trim(),

@@ -121,7 +121,19 @@ function lookupPincode(pin: string): { city: string; state: string } | null {
   return null;
 }
 
-export function SellerOnboardingWizard(): ReactNode {
+export interface SellerOnboardingWizardProps {
+  cityAdminMode?: boolean;
+  assignedCity?: string;
+  onCityAdminComplete?: (sellerName: string) => void;
+  onCancel?: () => void;
+}
+
+export function SellerOnboardingWizard({
+  cityAdminMode = false,
+  assignedCity,
+  onCityAdminComplete,
+  onCancel,
+}: SellerOnboardingWizardProps = {}): ReactNode {
   const navigate = useNavigate();
   const { user, reloadUser, setSession } = useAuth();
 
@@ -142,17 +154,18 @@ export function SellerOnboardingWizard(): ReactNode {
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Step 1: Contact Details
+  // Step 1: Contact Details (do not prefill from City Admin's own profile in cityAdminMode)
   const [mobile, setMobile] = useState(() => {
+    if (cityAdminMode) return '';
     const raw = (user?.phoneE164 || user?.phone || '').replace(/\D/g, '');
     return raw.length >= 10 ? raw.slice(-10) : '';
   });
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState('');
-  const [mobileVerified, setMobileVerified] = useState(Boolean(user?.phoneE164 || user?.phone));
+  const [mobileVerified, setMobileVerified] = useState(() => cityAdminMode || Boolean(user?.phoneE164 || user?.phone));
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
-  const [email, setEmail] = useState(user?.email || '');
+  const [email, setEmail] = useState(cityAdminMode ? '' : (user?.email || ''));
 
   // Step 2: Category, Tax & FSSAI
   const [selectedCategory, setSelectedCategory] = useState('grocery');
@@ -168,7 +181,7 @@ export function SellerOnboardingWizard(): ReactNode {
   const [addressType, setAddressType] = useState<'shop' | 'warehouse' | 'home'>('shop');
   const [pincode, setPincode] = useState('470661');
   const [pincodeVerified, setPincodeVerified] = useState(true);
-  const [city, setCity] = useState('Damoh');
+  const [city, setCity] = useState(assignedCity || 'Damoh');
   const [stateName, setStateName] = useState('Madhya Pradesh');
   const [building, setBuilding] = useState('');
   const [street, setStreet] = useState('');
@@ -178,7 +191,7 @@ export function SellerOnboardingWizard(): ReactNode {
   const [gpsStatus, setGpsStatus] = useState('');
 
   // Step 4: Bank Details
-  const [accountHolderName, setAccountHolderName] = useState(user?.name || '');
+  const [accountHolderName, setAccountHolderName] = useState(cityAdminMode ? '' : (user?.name || ''));
   const [bankName, setBankName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [confirmAccountNumber, setConfirmAccountNumber] = useState('');
@@ -189,7 +202,7 @@ export function SellerOnboardingWizard(): ReactNode {
 
   // Step 5: Store Profile & Operating Hours
   const [storeName, setStoreName] = useState('');
-  const [ownerName, setOwnerName] = useState(user?.name || '');
+  const [ownerName, setOwnerName] = useState(cityAdminMode ? '' : (user?.name || ''));
   const [storeDescription, setStoreDescription] = useState('');
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [openTime, setOpenTime] = useState('09:30');
@@ -201,6 +214,7 @@ export function SellerOnboardingWizard(): ReactNode {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (cityAdminMode) return;
     if (user) {
       const digits = (user.phoneE164 || user.phone || '').replace(/\D/g, '');
       if (digits.length >= 10 && !mobile) {
@@ -212,7 +226,7 @@ export function SellerOnboardingWizard(): ReactNode {
       if (user.name && !accountHolderName) setAccountHolderName(user.name);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user?.id, cityAdminMode]);
 
   const activeCategoryObj = CATEGORIES.find((c) => c.id === selectedCategory) || CATEGORIES[0];
   const isFoodCategory = activeCategoryObj.isFood;
@@ -380,7 +394,7 @@ export function SellerOnboardingWizard(): ReactNode {
 
     if (step === 1) {
       if (!/^[6-9]\d{9}$/.test(mobile)) next.mobile = 'Enter a valid 10-digit Indian mobile number.';
-      else if (!mobileVerified) next.mobile = 'Please verify your mobile number with OTP to continue.';
+      else if (!cityAdminMode && !mobileVerified) next.mobile = 'Please verify your mobile number with OTP to continue.';
       if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
         next.email = 'Enter a valid email address.';
       }
@@ -444,8 +458,7 @@ export function SellerOnboardingWizard(): ReactNode {
       const effectivePan = (panNumber || (taxType === 'GSTIN' ? taxNumber.trim().toUpperCase().slice(2, 12) : '')).toUpperCase();
       const weeklyOffDays = DAYS_OF_WEEK.filter((d) => !openDays.includes(d)).map((d) => DAY_FULL_MAP[d] || d);
 
-      const res = await api.onboardSeller({
-        phone: normalizePhoneE164(mobile),
+      const commonPayload = {
         taxDetails: {
           hasGst: taxType === 'GSTIN',
           ...(taxType === 'GSTIN' ? { gstin: taxNumber.trim().toUpperCase() } : {}),
@@ -470,7 +483,7 @@ export function SellerOnboardingWizard(): ReactNode {
           bankName: bankName.trim() || 'Verified Bank',
           accountNumber: accountNumber.trim(),
           ifscCode: ifsc.trim().toUpperCase(),
-          accountType: 'SAVINGS',
+          accountType: 'SAVINGS' as const,
         },
         supplierDetails: {
           shgName: storeName.trim(),
@@ -489,6 +502,25 @@ export function SellerOnboardingWizard(): ReactNode {
           weeklyOffDays,
           isClosedOverride: false,
         },
+      };
+
+      if (cityAdminMode) {
+        await api.createCityAdminSeller({
+          name: ownerName.trim(),
+          phone: normalizePhoneE164(mobile),
+          email: email.trim().toLowerCase(),
+          shgName: storeName.trim(),
+          category: activeCategoryObj.backendCategory,
+          address: `${building.trim()}, ${street.trim()}`,
+          ...commonPayload,
+        });
+        onCityAdminComplete?.(storeName.trim());
+        return;
+      }
+
+      const res = await api.onboardSeller({
+        phone: normalizePhoneE164(mobile),
+        ...commonPayload,
       });
 
       const token = res.token || res.accessToken;
@@ -523,29 +555,42 @@ export function SellerOnboardingWizard(): ReactNode {
     : 'ST';
 
   return (
-    <div className="qs-shell">
-      {/* Top Bar — Exact Match to seller.pdf pp. 3–4 (Light & Dark) */}
-      <header className="qs-topbar">
-        <div className="qs-topbar-inner" style={{ maxWidth: 960 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-            <Link to="/" aria-label="Quicky Home" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
-              <QuickyLogo theme={theme} height={28} />
-            </Link>
-            <span className="qs-pill-hub">Seller Hub • 0% Penalty</span>
-          </div>
+    <div className="qs-shell" style={cityAdminMode ? { minHeight: 'auto', background: 'transparent' } : undefined}>
+      {!cityAdminMode ? (
+        <header className="qs-topbar">
+          <div className="qs-topbar-inner" style={{ maxWidth: 960 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+              <Link to="/" aria-label="Quicky Home" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+                <QuickyLogo theme={theme} height={28} />
+              </Link>
+              <span className="qs-pill-hub">Seller Hub • 0% Penalty</span>
+            </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            {!isSubmitted && (
-              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--qs-text-body)' }}>
-                Step <strong style={{ color: 'var(--qs-text)' }}>{currentStep}</strong> of 5
-              </span>
-            )}
-            <QuickyThemeToggle theme={theme} onChange={handleThemeChange} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              {!isSubmitted && (
+                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--qs-text-body)' }}>
+                  Step <strong style={{ color: 'var(--qs-text)' }}>{currentStep}</strong> of 5
+                </span>
+              )}
+              <QuickyThemeToggle theme={theme} onChange={handleThemeChange} />
+            </div>
           </div>
+        </header>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.85rem 1.25rem', borderBottom: '1px solid var(--ca-border)', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '0.96rem', color: 'var(--ca-text)' }}>Direct Seller Onboarding · {assignedCity || 'Damoh'}</strong>
+            <span className="qs-pill-hub">Step {currentStep} of 5</span>
+          </div>
+          {onCancel && (
+            <button type="button" className="city-admin-secondary-button" onClick={onCancel}>
+              ✕ Cancel Onboarding
+            </button>
+          )}
         </div>
-      </header>
+      )}
 
-      <main style={{ flex: 1, width: '100%', maxWidth: 640, margin: '0 auto', padding: '1.75rem 1rem 3rem' }}>
+      <main style={{ flex: 1, width: '100%', maxWidth: 680, margin: '0 auto', padding: cityAdminMode ? '1.25rem 1rem 2rem' : '1.75rem 1rem 3rem' }}>
         {!isSubmitted ? (
           <>
             {/* 5-Step Horizontal Stepper (seller.pdf pp. 3–4) */}
@@ -603,7 +648,7 @@ export function SellerOnboardingWizard(): ReactNode {
                         <label className="qs-label" style={{ margin: 0 }} htmlFor="seller-reg-mobile">
                           Mobile Number <span style={{ color: 'var(--q-error)' }}>*</span>
                         </label>
-                        {mobileVerified && (
+                        {!cityAdminMode && mobileVerified && (
                           <span className="q-badge q-badge-success">
                             <CheckCircle2 size={12} /> Verified
                           </span>
@@ -635,7 +680,7 @@ export function SellerOnboardingWizard(): ReactNode {
                             type="tel"
                             inputMode="numeric"
                             maxLength={10}
-                            disabled={mobileVerified}
+                            disabled={!cityAdminMode && mobileVerified}
                             value={mobile}
                             onChange={(e) => {
                               setMobile(e.target.value.replace(/\D/g, ''));
@@ -646,7 +691,7 @@ export function SellerOnboardingWizard(): ReactNode {
                           />
                         </div>
 
-                        {!mobileVerified && (
+                        {!cityAdminMode && !mobileVerified && (
                           <button
                             type="button"
                             className="q-btn q-btn-secondary"

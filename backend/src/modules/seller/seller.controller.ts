@@ -31,6 +31,7 @@ import {
 import { encryptBankAccountNumber, extractMaskedBankDetails } from '../../utils/bankCrypto.js';
 import { enqueueOrderStatusNotification } from '../notifications/orderNotification.service.js';
 import { autoAssignOrderById, autoDispatchPendingOrders } from '../orders/autoDispatch.worker.js';
+import { evaluateParentOrderReadiness, toSubOrderPrepStatus } from '../orders/orderReadiness.js';
 import { logger } from '../../utils/logger.js';
 
 const DEFAULT_5_INSPECTION_IMAGES = [
@@ -219,11 +220,25 @@ function sellerOrderSummary(order: {
   const outForDeliveryAt = findStatusTime('out_for_delivery');
   const deliveredAt = findStatusTime('delivered') ?? findStatusTime('completed');
 
+  const mySubOrder = Array.isArray((order as any).subOrders)
+    ? (order as any).subOrders.find((sub: any) => String(sub.sellerId) === order.sellerId)
+    : undefined;
+  const isPreDispatchParent = ['placed', 'order_confirmed', 'accepted', 'preparing', 'ready_for_pickup'].includes(order.fulfilmentStatus);
+  const effectiveSellerStatus =
+    mySubOrder && isPreDispatchParent
+      ? mySubOrder.prepStatus === 'confirmed'
+        ? 'accepted'
+        : mySubOrder.prepStatus === 'picked_up'
+          ? 'picked_up'
+          : mySubOrder.prepStatus
+      : order.fulfilmentStatus;
+
   return {
     _id: order._id,
     orderReference: order.orderReference,
     fulfilmentMethod: order.fulfilmentMethod,
-    fulfilmentStatus: order.fulfilmentStatus,
+    fulfilmentStatus: effectiveSellerStatus,
+    parentFulfilmentStatus: order.fulfilmentStatus,
     paymentMethod: order.paymentMethod || 'cash',
     paymentStatus: order.paymentStatus,
     totalPaise: order.totalPaise ?? items.reduce((sum, item) => sum + item.lineTotalPaise, 0),
@@ -337,11 +352,13 @@ export const getSellerDashboard: RequestHandler = async (req, res) => {
     Order.aggregate([
       { $match: { ...sellerOrderFilterQuery, paymentStatus: 'confirmed', fulfilmentStatus: { $ne: 'cancelled' }, createdAt: { $gte: monthStart } } },
       { $unwind: '$items' },
+      { $match: { $or: [{ 'items.sellerId': sellerObjectId }, { 'items.sellerId': null, 'sellerPickup.sellerId': sellerObjectId }] } },
       { $group: { _id: null, totalPaise: { $sum: '$items.lineTotalPaise' } } },
     ]),
     Order.aggregate([
       { $match: { ...sellerOrderFilterQuery, paymentStatus: 'confirmed', fulfilmentStatus: { $ne: 'cancelled' }, createdAt: { $gte: trendStart } } },
       { $unwind: '$items' },
+      { $match: { $or: [{ 'items.sellerId': sellerObjectId }, { 'items.sellerId': null, 'sellerPickup.sellerId': sellerObjectId }] } },
       {
         $group: {
           _id: { year: { $year: '$createdAt' }, month: { $month: '$createdAt' } },
@@ -352,6 +369,7 @@ export const getSellerDashboard: RequestHandler = async (req, res) => {
     Order.aggregate([
       { $match: { ...sellerOrderFilterQuery, paymentStatus: 'confirmed', fulfilmentStatus: { $ne: 'cancelled' } } },
       { $unwind: '$items' },
+      { $match: { $or: [{ 'items.sellerId': sellerObjectId }, { 'items.sellerId': null, 'sellerPickup.sellerId': sellerObjectId }] } },
       {
         $group: {
           _id: '$items.productId',
@@ -384,7 +402,7 @@ export const getSellerDashboard: RequestHandler = async (req, res) => {
     Order.find({ ...sellerOrderFilterQuery, fulfilmentStatus: { $nin: [...terminalStatuses] } })
       .sort({ createdAt: -1 })
       .limit(5)
-      .select('orderReference fulfilmentMethod fulfilmentStatus paymentMethod paymentStatus totalPaise deliveryFeePaise customerName customerPhoneE164 address sellerPickup deliveryOtp items.sellerId items.productName items.quantity items.unitPricePaise items.lineTotalPaise items.variantAttributes deliveryPartner.name deliveryPartner.phoneE164 deliveryPartner.distanceKm deliveryPartner.assignedAt preDispatchInspection returnRequest statusHistory createdAt')
+      .select('orderReference fulfilmentMethod fulfilmentStatus paymentMethod paymentStatus totalPaise deliveryFeePaise customerName customerPhoneE164 address sellerPickup subOrders deliveryOtp items.sellerId items.productName items.quantity items.unitPricePaise items.lineTotalPaise items.variantAttributes deliveryPartner.name deliveryPartner.phoneE164 deliveryPartner.distanceKm deliveryPartner.assignedAt preDispatchInspection returnRequest statusHistory createdAt')
       .lean(),
     SellerApplication.findOne({ sellerId, status: 'approved' })
       .sort({ reviewedAt: -1, createdAt: -1 })
@@ -1420,8 +1438,8 @@ export const generateEnrolmentId: RequestHandler = async (req, res) => {
     status: "ACTIVE_EXEMPT",
     notificationNumber: "Notification No. 34/2023 - Central Tax (Dated 31.07.2023)",
     turnoverThreshold: "₹40,00,000 (Goods Intra-State)",
-    exemptionScope: "Legal Intra-State E-Commerce Supply via Electronic Commerce Operator (eSakhi)",
-    certificateNumber: `ESAKHI/GSTN/ENR-34/2026/MP/${refHash}`,
+    exemptionScope: "Legal Intra-State E-Commerce Supply via Electronic Commerce Operator (Quicky)",
+    certificateNumber: `QUICKY/GSTN/ENR-34/2026/MP/${refHash}`,
     isGovernmentLiveRegistered: Boolean(process.env.GSTN_GSP_API_KEY),
     governmentRegistrationUrl: 'https://reg.gst.gov.in/registration/generateuid',
     generatedAt: new Date().toISOString(),
@@ -1626,6 +1644,19 @@ export const updateSellerAvailability: RequestHandler = async (req, res) => {
     { new: true },
   ).lean();
   if (!updated) throw new AppError(404, 'SELLER_NOT_FOUND', 'Seller profile not found.');
+  await AuditLog.create([
+    {
+      actorId: sellerId,
+      action: 'seller.shop.availability_changed',
+      resourceType: 'seller',
+      resourceId: sellerId,
+      metadata: {
+        previousValue: isOpen ? 'Closed' : 'Open',
+        newValue: isOpen ? 'Open' : 'Closed',
+        isOpen,
+      },
+    },
+  ]).catch(() => null);
   sendData(res, {
     isOpen,
     isClosedOverride: !isOpen,
@@ -1847,6 +1878,10 @@ export const adjustSellerInventory: RequestHandler = async (req, res) => {
       if (!product) {
         throw new AppError(409, 'INVENTORY_UPDATE_FAILED', 'Product or variant was not found, or stock cannot become negative.');
       }
+      const newStock = variantId
+        ? (product.variants.find((v: any) => String(v._id) === variantId)?.stock ?? 0)
+        : product.stock;
+      const previousStock = newStock - quantityChange;
       await InventoryAdjustment.create([{
         productId,
         ...(variantId ? { variantId } : {}),
@@ -1859,7 +1894,16 @@ export const adjustSellerInventory: RequestHandler = async (req, res) => {
         action: 'seller.inventory.adjusted',
         resourceType: 'product',
         resourceId: productId,
-        metadata: { quantityChange, variantId: variantId ?? null, reason },
+        metadata: {
+          productName: product.name,
+          sellerId,
+          field: 'stock',
+          previousValue: previousStock,
+          newValue: newStock,
+          quantityChange,
+          variantId: variantId ?? null,
+          reason,
+        },
       }], { session });
       updatedProduct = product;
     });
@@ -1896,7 +1940,7 @@ export const listSellerOrders: RequestHandler = async (req, res) => {
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
-      .select('orderReference fulfilmentMethod fulfilmentStatus paymentMethod paymentStatus totalPaise deliveryFeePaise customerName customerPhoneE164 address sellerPickup deliveryOtp items.sellerId items.productName items.quantity items.unitPricePaise items.lineTotalPaise items.variantAttributes deliveryPartner.name deliveryPartner.phoneE164 deliveryPartner.distanceKm deliveryPartner.assignedAt preDispatchInspection returnRequest statusHistory createdAt')
+      .select('orderReference fulfilmentMethod fulfilmentStatus paymentMethod paymentStatus totalPaise deliveryFeePaise customerName customerPhoneE164 address sellerPickup subOrders deliveryOtp items.sellerId items.productName items.quantity items.unitPricePaise items.lineTotalPaise items.variantAttributes deliveryPartner.name deliveryPartner.phoneE164 deliveryPartner.distanceKm deliveryPartner.assignedAt preDispatchInspection returnRequest statusHistory createdAt')
       .lean(),
     Order.countDocuments(filter),
     Seller.findOne({ userId: sellerId }).lean(),
@@ -2092,6 +2136,7 @@ export const updateSellerOrderStatus: RequestHandler = async (req, res) => {
   const { orderId } = sellerOrderParamsSchema.parse(req.params);
   const { status, note, inspectionImageUrls, inspectionNote } = sellerOrderStatusUpdateSchema.parse(req.body);
 
+  let shouldTriggerAutoAssign = false;
   const session = await mongoose.startSession();
   let updatedSummary: ReturnType<typeof sellerOrderSummary> | undefined;
   try {
@@ -2101,7 +2146,19 @@ export const updateSellerOrderStatus: RequestHandler = async (req, res) => {
         throw new AppError(404, 'NOT_FOUND', 'Order not found for your seller account.');
       }
 
-      const priorStatus = order.fulfilmentStatus;
+      const subOrders = Array.isArray(order.subOrders) ? order.subOrders : [];
+      const mySubOrder = subOrders.find((sub) => String(sub.sellerId) === sellerId);
+      const isMultiSeller = subOrders.length > 1;
+
+      const mapPrepToSellerStatus = (prep?: string): string => {
+        if (prep === 'confirmed') return 'accepted';
+        if (prep === 'preparing') return 'preparing';
+        if (prep === 'ready_for_pickup') return 'ready_for_pickup';
+        if (prep === 'picked_up') return 'picked_up';
+        return 'placed';
+      };
+
+      const priorStatus = mySubOrder ? mapPrepToSellerStatus(mySubOrder.prepStatus) : order.fulfilmentStatus;
       if (priorStatus === status) {
         updatedSummary = sellerOrderSummary({ ...order.toObject(), sellerId });
         return;
@@ -2155,26 +2212,65 @@ export const updateSellerOrderStatus: RequestHandler = async (req, res) => {
         };
       }
 
+      // Update ONLY this Seller's sub-order status (never touch other Sellers' sub-orders)
+      const now = new Date();
+      if (mySubOrder) {
+        const nextPrep = toSubOrderPrepStatus(status as 'accepted' | 'preparing' | 'ready_for_pickup' | 'completed');
+        mySubOrder.prepStatus = nextPrep;
+        if (nextPrep === 'confirmed' && !mySubOrder.confirmedAt) mySubOrder.confirmedAt = now;
+        if (nextPrep === 'ready_for_pickup') {
+          if (!mySubOrder.confirmedAt) mySubOrder.confirmedAt = now;
+          mySubOrder.readyAt = now;
+        }
+        if (nextPrep === 'picked_up') mySubOrder.pickedUpAt = now;
+      }
+
+      const readiness = evaluateParentOrderReadiness(order as any);
+
+      // Determine Parent Order fulfilmentStatus under the strict All-Sellers-Ready rule
+      let nextParentStatus: string = status;
+      if (isMultiSeller) {
+        if (status === 'ready_for_pickup') {
+          if (readiness.allSellersReady) {
+            nextParentStatus = 'ready_for_pickup';
+          } else {
+            // Keep parent order in 'preparing' until EVERY participating seller is Ready for Pickup
+            nextParentStatus = 'preparing';
+          }
+        } else if (status === 'accepted' || status === 'preparing') {
+          if (!['ready_for_pickup', 'delivery_partner_assigned', 'out_for_pickup', 'picked_up', 'out_for_delivery', 'delivered', 'completed'].includes(order.fulfilmentStatus)) {
+            nextParentStatus = status === 'preparing' || order.fulfilmentStatus === 'preparing' ? 'preparing' : 'accepted';
+          } else {
+            nextParentStatus = order.fulfilmentStatus;
+          }
+        }
+      }
+
+      const sellerLabel = mySubOrder?.sellerName || user?.name || 'Seller';
       const defaultNote = status === 'ready_for_pickup'
-        ? (order.fulfilmentMethod === 'delivery'
-          ? 'Seller attached 5 pre-dispatch inspection photos, packed the order, and marked it Ready for Pickup. Alerted City Admin to assign nearest available Delivery Partner.'
-          : 'Seller marked order Ready for Pickup.')
+        ? (isMultiSeller && !readiness.allSellersReady
+          ? `${sellerLabel} marked their items Ready for Pickup (${readiness.readySellers}/${readiness.totalSellers} sellers ready). Waiting for remaining ${readiness.pendingSellers} seller(s) before assigning a Delivery Partner.`
+          : order.fulfilmentMethod === 'delivery'
+            ? (isMultiSeller
+              ? `All ${readiness.totalSellers} participating sellers are Ready for Pickup. Initiating single Delivery Partner assignment for the consolidated Parent Order.`
+              : 'Seller attached 5 pre-dispatch inspection photos, packed the order, and marked it Ready for Pickup. Initiating Delivery Partner assignment.')
+            : 'Seller marked order Ready for Pickup.')
         : status === 'accepted'
-          ? 'Seller accepted the order.'
+          ? `${sellerLabel} accepted their items.`
           : status === 'preparing'
-            ? 'Seller started preparing the order.'
+            ? `${sellerLabel} started preparing their items.`
             : 'Seller marked customer pickup completed.';
 
-      order.fulfilmentStatus = status;
+      order.fulfilmentStatus = nextParentStatus as any;
       order.statusHistory.push({
-        status,
-        changedAt: new Date(),
+        status: nextParentStatus as any,
+        changedAt: now,
         actorType: 'user',
         actorId: new mongoose.Types.ObjectId(sellerId),
         note: note || defaultNote,
       });
       await order.save({ session });
-      await enqueueOrderStatusNotification(order, status, session);
+      await enqueueOrderStatusNotification(order, nextParentStatus as any, session);
       await AuditLog.create([{
         actorId: sellerId,
         action: 'seller.order.status_updated',
@@ -2183,10 +2279,18 @@ export const updateSellerOrderStatus: RequestHandler = async (req, res) => {
         metadata: {
           orderReference: order.orderReference,
           priorStatus,
-          status,
+          sellerStatus: status,
+          parentStatus: nextParentStatus,
+          readySellers: readiness.readySellers,
+          totalSellers: readiness.totalSellers,
+          allSellersReady: readiness.allSellersReady,
           fulfilmentMethod: order.fulfilmentMethod,
         },
       }], { session });
+      shouldTriggerAutoAssign =
+        status === 'ready_for_pickup' &&
+        order.fulfilmentMethod === 'delivery' &&
+        readiness.isEligibleForPartnerAssignment;
       updatedSummary = sellerOrderSummary({ ...order.toObject(), sellerId });
     });
   } finally {
@@ -2196,7 +2300,7 @@ export const updateSellerOrderStatus: RequestHandler = async (req, res) => {
   if (!updatedSummary) {
     throw new AppError(500, 'INTERNAL_ERROR', 'The order status could not be updated.');
   }
-  if (status === 'ready_for_pickup') {
+  if (shouldTriggerAutoAssign) {
     void autoAssignOrderById(orderId).catch(() => null);
   }
   sendData(res, updatedSummary);
